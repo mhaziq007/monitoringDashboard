@@ -179,6 +179,27 @@ clicked, and never stores it in the browser.
 
 ---
 
+### 2.6 Rotate the Agent Key
+- **Endpoint**: `POST /api/agent-key/rotate`
+- **Auth Required**: Yes, plus the current password (it counts toward the sign-in rate limit).
+- **Request Body**: `{ "current_password": "...", "keep_old_hours": 24 }`. `keep_old_hours`
+  is `24` (the old key keeps working for a day while nodes are updated) or `0`
+  (it stops at once, for a key that may have leaked).
+- **Success Response**: `{ "agent_auth_key": "<new key>", "previous_valid_until": 1765400000.0, "on_old_key": ["nas", "pi"] }`
+- **Error Responses**: `400` (no password or another grace), `403` (wrong password), `429` (rate limited).
+- Update a Linux node with `sudo ./scripts/install-agent.sh --key <new key>` from its
+  agent folder (its other settings are kept); a Windows node by re-running
+  `install-agent.ps1 -Server <url> -Key <new key>`.
+
+### 2.7 Agent Key Status
+- **Endpoint**: `GET /api/agent-key/status`
+- **Auth Required**: Yes
+- **Response**: `{ "previous_valid_until": 1765400000.0, "on_old_key": ["nas"] }` while an
+  old key is still accepted (`on_old_key` lists the nodes whose latest report used it),
+  else `{ "previous_valid_until": null, "on_old_key": [] }`.
+
+---
+
 ## 3. Telemetry & Device Endpoints
 
 ### 3.1 Report Metrics (Agent Ingestion)

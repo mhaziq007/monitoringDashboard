@@ -209,6 +209,48 @@
                 <button type="button" class="btn btn--quiet" id="backup-download">Download a backup now</button>
             </div>
         </section>
+
+        <section class="panel settings" aria-labelledby="agentkey-title">
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="agentkey-title">Agent key</div>
+                    <div class="panel__sub">The shared key every node's agent sends with its reports.</div>
+                </div>
+            </div>
+            <div class="settings__body">
+                <p class="backup__status" id="agentkey-status">Loading…</p>
+                <details class="backup__setup">
+                    <summary>Make a new agent key</summary>
+                    <form class="settings__body" id="agentkey-form">
+                        <label class="check">
+                            <input type="checkbox" id="agentkey-keep" checked>
+                            <span>Keep the old key working for 24 hours while I update the nodes</span>
+                        </label>
+                        <p class="field__hint">Untick this if the old key may have leaked: it then stops at once, and every node drops off until it has the new key.</p>
+                        <div class="field">
+                            <label for="agentkey-password">Current password</label>
+                            <input type="password" id="agentkey-password" autocomplete="current-password" required>
+                        </div>
+                        <div class="settings__actions">
+                            <button type="submit" class="btn" id="agentkey-submit">Make a new key</button>
+                        </div>
+                    </form>
+                    <div id="agentkey-result" hidden>
+                        <p class="field__hint">On each Linux node, from its agent folder (the rest of its settings are kept):</p>
+                        <pre class="backup__command" id="agentkey-linux"></pre>
+                        <div class="backup__actions">
+                            <button type="button" class="link-btn link-btn--quiet" id="agentkey-copy-linux">Copy the command</button>
+                        </div>
+                        <p class="field__hint">On each Windows node, from an elevated PowerShell in its agent folder:</p>
+                        <pre class="backup__command" id="agentkey-windows"></pre>
+                        <div class="backup__actions">
+                            <button type="button" class="link-btn link-btn--quiet" id="agentkey-copy-windows">Copy the command</button>
+                        </div>
+                        <p class="field__hint">The key is shown only here and now; the <b>Agent key</b> button in the top bar copies it again any time.</p>
+                    </div>
+                </details>
+            </div>
+        </section>
         </div>
     </div>
 </main>

@@ -1244,18 +1244,92 @@ async def backup_report(payload: dict, request: Request):
 async def get_agent_key_endpoint(current_user: str = Depends(get_current_user)):
     return {"agent_auth_key": get_agent_auth_key()}
 
+# --- Agent key rotation --------------------------------------------------------
+# A new key can leave the old one working for a while, so nodes can be moved
+# over one by one instead of all dropping off at once. Kept in the settings
+# table as agent_key_previous: {"key": ..., "until": epoch seconds}.
+
+AGENT_KEY_GRACE_HOURS = (0, 24)    # choices offered: cut the old key off now, or keep it a day
+old_key_hosts: set = set()         # nodes whose latest report used the old key
+
+def read_previous_agent_key(now: float) -> Optional[dict]:
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute("SELECT value FROM settings WHERE key = 'agent_key_previous'").fetchone()
+    conn.close()
+    previous = json.loads(row[0]) if row else None
+    return previous if previous and previous.get("until", 0) > now else None
+
+def agent_key_status(now: float) -> dict:
+    previous = read_previous_agent_key(now)
+    return {
+        "previous_valid_until": previous["until"] if previous else None,
+        "on_old_key": sorted(old_key_hosts) if previous else [],
+    }
+
+@app.get("/api/agent-key/status")
+async def get_agent_key_status(current_user: str = Depends(get_current_user)):
+    return await asyncio.to_thread(agent_key_status, time.time())
+
+@app.post("/api/agent-key/rotate")
+async def rotate_agent_key(payload: dict, request: Request, current_user: str = Depends(get_current_user)):
+    """A new agent key: {"current_password": "...", "keep_old_hours": 24 | 0}.
+    Every node needs the new key; with keep_old_hours the old one still works
+    for that long, otherwise nodes drop off until they have the new one."""
+    current_password = payload.get("current_password")
+    if not isinstance(current_password, str) or not current_password:
+        raise HTTPException(status_code=400, detail="Enter your current password")
+    keep = payload.get("keep_old_hours", 0)
+    if keep not in AGENT_KEY_GRACE_HOURS or isinstance(keep, bool):
+        raise HTTPException(status_code=400, detail="keep_old_hours must be 0 or 24")
+
+    ip = client_ip(request)
+    wait = login_limiter.begin(ip, current_user, time.time())
+    if wait:
+        raise too_many_attempts(wait)
+    if await asyncio.to_thread(_check_password, current_user, current_password) is None:
+        raise HTTPException(status_code=403, detail="Your current password is wrong")
+    login_limiter.succeeded(ip, current_user)
+
+    def rotate():
+        now = time.time()
+        old, new = get_agent_auth_key(), secrets.token_hex(16)
+        conn = sqlite3.connect(DB_PATH)
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('agent_auth_key', ?)", (new,))
+            if keep and old:
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('agent_key_previous', ?)",
+                             (json.dumps({"key": old, "until": now + keep * 3600}),))
+            else:
+                conn.execute("DELETE FROM settings WHERE key = 'agent_key_previous'")
+        conn.close()
+        return new
+
+    new_key = await asyncio.to_thread(rotate)
+    # Every node reported with the old key until now; each drops off this list
+    # with its first report on the new one.
+    old_key_hosts.clear()
+    old_key_hosts.update(devices)
+    return {"agent_auth_key": new_key, **await asyncio.to_thread(agent_key_status, time.time())}
+
 
 # Secured Dashboard Metrics Endpoints
 
 @app.post("/api/report")
 async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     stored_key = get_agent_auth_key()
-    if not x_agent_key or not stored_key or not secrets.compare_digest(x_agent_key, stored_key):
-        raise HTTPException(status_code=401, detail="Unauthorized agent key")
+    on_new_key = bool(x_agent_key and stored_key and secrets.compare_digest(x_agent_key, stored_key))
+    if not on_new_key:
+        previous = await asyncio.to_thread(read_previous_agent_key, time.time()) if x_agent_key else None
+        if not previous or not secrets.compare_digest(x_agent_key, previous["key"]):
+            raise HTTPException(status_code=401, detail="Unauthorized agent key")
 
     hostname = data.get("hostname")
     if not hostname:
         return {"status": "error", "message": "Missing hostname"}
+    if on_new_key:
+        old_key_hosts.discard(hostname)
+    else:
+        old_key_hosts.add(hostname)
     
     current_time = time.time()
     # Preserving latency from background ping loop if already present
@@ -1289,6 +1363,7 @@ async def forget_device(hostname: str, current_user: str = Depends(get_current_u
     """Drop a retired or renamed node. One still running an agent comes back."""
     if devices.pop(hostname, None) is None:
         raise HTTPException(status_code=404, detail="Unknown device")
+    old_key_hosts.discard(hostname)
     await persist_devices_snapshot()
 
     def drop_history():

@@ -301,3 +301,77 @@ def test_api_answers_are_never_cached_and_pages_are_revalidated(client):
     assert client.get("/api/auth/status").headers["cache-control"] == "no-store"
     assert client.get("/js/api.js").headers["cache-control"] == "no-cache"
     assert client.get("/").headers["cache-control"] == "no-cache"
+
+
+# --- Agent key rotation ---------------------------------------------------------
+
+def report_with(c, key, hostname="nas"):
+    return c.post("/api/report", json={"hostname": hostname, "cpu_usage": 5}, headers={"X-Agent-Key": key})
+
+
+@pytest.fixture
+def signed_in(client):
+    main.devices.clear()
+    main.old_key_hosts.clear()
+    client.headers["Authorization"] = f"Bearer {login(client).json()['token']}"
+    yield client
+    main.devices.clear()
+    main.old_key_hosts.clear()
+
+
+def rotate(c, keep, password=PASSWORD):
+    return c.post("/api/agent-key/rotate", json={"current_password": password, "keep_old_hours": keep})
+
+
+def test_rotation_needs_the_password_and_a_known_grace(signed_in):
+    old = main.get_agent_auth_key()
+    assert rotate(signed_in, 0, password="not-it").status_code == 403
+    assert signed_in.post("/api/agent-key/rotate", json={"keep_old_hours": 0}).status_code == 400
+    assert rotate(signed_in, 12).status_code == 400
+    assert rotate(signed_in, True).status_code == 400
+    assert main.get_agent_auth_key() == old
+    assert TestClient(main.app).post("/api/agent-key/rotate", json={}).status_code == 401
+
+
+def test_rotating_without_grace_cuts_the_old_key_off(signed_in):
+    old = main.get_agent_auth_key()
+    r = rotate(signed_in, 0)
+    assert r.status_code == 200
+    new = r.json()["agent_auth_key"]
+    assert new != old and new == main.get_agent_auth_key()
+    assert r.json()["previous_valid_until"] is None
+    assert report_with(signed_in, old).status_code == 401
+    assert report_with(signed_in, new).status_code == 200
+
+
+def test_rotating_with_grace_tracks_nodes_still_on_the_old_key(signed_in, monkeypatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(main.time, "time", lambda: now[0])
+    old = main.get_agent_auth_key()
+    report_with(signed_in, old, "nas")
+    report_with(signed_in, old, "pi")
+
+    r = rotate(signed_in, 24).json()
+    new = r["agent_auth_key"]
+    assert r["previous_valid_until"] == now[0] + 24 * 3600
+    assert r["on_old_key"] == ["nas", "pi"]
+
+    assert report_with(signed_in, old, "nas").status_code == 200     # still accepted
+    assert report_with(signed_in, new, "pi").status_code == 200
+    assert signed_in.get("/api/agent-key/status").json()["on_old_key"] == ["nas"]
+
+    signed_in.delete("/api/devices/nas")
+    assert signed_in.get("/api/agent-key/status").json()["on_old_key"] == []
+
+    now[0] += 24 * 3600 + 1
+    assert report_with(signed_in, old, "nas").status_code == 401
+    assert signed_in.get("/api/agent-key/status").json() == {"previous_valid_until": None, "on_old_key": []}
+
+
+def test_a_second_rotation_retires_the_first_old_key(signed_in):
+    first = main.get_agent_auth_key()
+    second = rotate(signed_in, 24).json()["agent_auth_key"]
+    third = rotate(signed_in, 24).json()["agent_auth_key"]
+    assert report_with(signed_in, first).status_code == 401
+    assert report_with(signed_in, second).status_code == 200
+    assert report_with(signed_in, third).status_code == 200
