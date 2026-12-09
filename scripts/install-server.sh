@@ -9,20 +9,31 @@
 # Options:
 #   --user <name>   system user to run the service as (default: current sudo user)
 #   --port <port>   port to listen on (default: 8000)
+#   --trusted-proxy <ip[,ip]>
+#                   reverse proxy addresses whose X-Forwarded-For is believed
+#                   (default: 127.0.0.1). Set it when the proxy runs on another
+#                   machine, so the sign-in rate limit sees real client addresses.
 #
 set -euo pipefail
 
 SERVICE_NAME="homelab-dashboard"
 PORT=8000
 RUN_USER="${SUDO_USER:-$(id -un)}"
+TRUSTED_PROXY="127.0.0.1"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --user) RUN_USER="$2"; shift 2 ;;
         --port) PORT="$2"; shift 2 ;;
+        --trusted-proxy) TRUSTED_PROXY="$2"; shift 2 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
+
+if [[ ! "$TRUSTED_PROXY" =~ ^[0-9A-Fa-f:.,/*]+$ ]]; then
+    echo "--trusted-proxy takes IP addresses separated by commas, e.g. 192.168.0.20" >&2
+    exit 1
+fi
 
 if [[ $EUID -ne 0 ]]; then
     echo "This script needs root to install the systemd unit. Re-run with sudo." >&2
@@ -102,7 +113,7 @@ After=network.target
 Type=simple
 User=$RUN_USER
 WorkingDirectory=$BACKEND_DIR
-ExecStart=$VENV_DIR/bin/uvicorn main:app --host 0.0.0.0 --port $PORT --timeout-graceful-shutdown 1
+ExecStart=$VENV_DIR/bin/uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips $TRUSTED_PROXY --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=5
 

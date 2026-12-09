@@ -62,7 +62,7 @@ def client(tmp_path, monkeypatch):
         sent.append((title, message, tone))
     monkeypatch.setattr(main, "deliver", deliver)
     c = TestClient(main.app)
-    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret123"}).json()["token"]
+    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret-1234"}).json()["token"]
     c.headers["Authorization"] = f"Bearer {token}"
     c.sent = sent
     return c

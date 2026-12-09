@@ -2,11 +2,13 @@
 
 import { agentKey } from './api.js';
 import { logout } from './auth.js';
+import { mountAccount } from './account.js';
 import { mountThemeToggle } from './theme.js';
 
 export function mountShell() {
     mountAgentKey();
     mountThemeToggle();
+    mountAccount();
     checkServerVersion();
     setInterval(checkServerVersion, 10 * 60 * 1000);
 

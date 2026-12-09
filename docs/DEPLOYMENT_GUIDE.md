@@ -277,7 +277,40 @@ The SQLite database stores user password hashes, active sessions, and power hist
   sqlite3 /opt/homelab-dashboard/backend/history.db ".backup '/backup/history-$(date +%F).db'"
   ```
 
-### 5.2 Firewall Rules (`ufw`)
+### 5.2 Exposing the Dashboard on the Internet
+
+The sign-in page is the only thing between the internet and your lab's
+details, so before pointing a domain at it:
+
+1. **Create the admin account first.** Until one exists, anyone who reaches
+   the page can create it.
+2. **Serve it over HTTPS only**, through Caddy, Nginx (section 3) or a
+   Cloudflare Tunnel. Never port-forward 8000 itself: that is plain HTTP, so
+   your password and session would cross the internet readable.
+3. **Use a long password** (the dashboard asks for 10 characters at least; a
+   passphrase is better). Change it from the account button (the user icon in
+   the top bar), which also signs out every other browser.
+4. **Let the server see real client addresses.** Failed sign-ins are limited
+   per client address (5 in 15 minutes) and per username (20 in 15 minutes).
+   Behind a proxy, uvicorn only believes the proxy's `X-Forwarded-For` when the
+   proxy connects from an address it trusts, `127.0.0.1` by default. If the
+   proxy (or `cloudflared`) runs on another machine or in a container, every
+   visitor looks like that one address and shares one limit: five wrong
+   guesses by anyone locks everyone out for 15 minutes. Install with
+   `--trusted-proxy`, naming the proxy's address:
+   ```bash
+   sudo ./scripts/install-server.sh --trusted-proxy 192.168.0.20
+   ```
+   Never trust `*` when the port can be reached by anything but the proxy:
+   anyone could then send a made-up `X-Forwarded-For` and get a fresh limit
+   with every request (the per-username limit still applies).
+5. **Optionally keep agent traffic off the public side.** If every agent
+   reports over the LAN or a VPN, have the proxy refuse `/api/report` and
+   `/api/backup/` from outside, so only the browser endpoints are public.
+   Check-in pings (`/ping/...`) must stay reachable for jobs that call in
+   from outside.
+
+### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash
 sudo ufw default deny incoming

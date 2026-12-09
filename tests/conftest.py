@@ -3,6 +3,23 @@
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "backend"))
 sys.path.insert(0, os.path.join(ROOT, "agent"))
+
+
+@pytest.fixture(autouse=True)
+def fast_auth(monkeypatch):
+    """Real password hashing takes most of a second on purpose; tests that are
+    not about it use a cheap work factor. Each test also starts with no
+    failed sign-ins on record."""
+    import auth
+    import main
+    monkeypatch.setattr(auth, "ITERATIONS", 1000)
+    auth._dummy.cache_clear()
+    main.login_limiter.clear()
+    yield
+    auth._dummy.cache_clear()
+    main.login_limiter.clear()
