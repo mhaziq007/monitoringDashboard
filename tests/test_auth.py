@@ -223,3 +223,81 @@ def test_no_cross_origin_access(client):
 def test_oversized_bodies_are_refused(client):
     r = client.post("/ping/whatever/fail", content=b"x" * (main.MAX_BODY + 1))
     assert r.status_code == 413
+
+
+# --- Event stream tickets -------------------------------------------------------
+
+def ticket(c, token):
+    r = c.post("/api/stream/ticket", headers=bearer(token))
+    assert r.status_code == 200 and r.json()["expires_in"] == auth.StreamTickets.LIFETIME
+    return r.json()["ticket"]
+
+
+def test_the_stream_needs_a_ticket(client):
+    token = login(client).json()["token"]
+    assert client.get("/api/stream").status_code == 401
+    assert client.get("/api/stream?token=made-up").status_code == 401
+    assert client.get("/api/stream?ticket=made-up").status_code == 401
+    assert client.post("/api/stream/ticket").status_code == 401
+
+
+def test_a_ticket_opens_the_stream_once_and_it_ends_with_the_session(client, monkeypatch):
+    token = login(client).json()["token"]
+    url = f"/api/stream?ticket={ticket(client, token)}"
+    # Live when the stream opens, gone at its first recheck, so the stream
+    # ends by itself (the test client reads a response to its end).
+    answers = iter(["admin"])
+    monkeypatch.setattr(main, "verify_session_key", lambda key: next(answers, None))
+    monkeypatch.setattr(main, "STREAM_SESSION_RECHECK", 0)
+    r = client.get(url)
+    assert r.status_code == 200
+    assert r.text.startswith("event: init")
+    assert client.get(url).status_code == 401   # used up
+
+
+def test_tickets_expire_and_die_with_their_session():
+    tickets = auth.StreamTickets()
+    one = tickets.issue("session-a", 0)
+    assert tickets.redeem(one, auth.StreamTickets.LIFETIME) is None
+    two = tickets.issue("session-a", 100)
+    assert tickets.redeem(two, 101) == "session-a"
+    assert tickets.redeem(two, 101) is None
+    tickets.MAX = 3
+    for i in range(10):
+        tickets.issue(f"s{i}", 200)
+    assert len(tickets._tickets) <= 3
+
+
+def test_a_signed_out_sessions_ticket_is_refused(client):
+    token = login(client).json()["token"]
+    url = f"/api/stream?ticket={ticket(client, token)}"
+    client.post("/api/auth/logout", json={"token": token})
+    assert client.get(url).status_code == 401
+
+
+# --- Agent key and first run ----------------------------------------------------
+
+def test_sign_in_no_longer_hands_out_the_agent_key(client):
+    body = login(client).json()
+    assert "agent_auth_key" not in body
+    key = client.get("/api/auth/agent-key", headers=bearer(body["token"])).json()["agent_auth_key"]
+    assert key == main.get_agent_auth_key()
+
+
+@pytest.mark.parametrize("address, allowed", [
+    ("127.0.0.1", True), ("192.168.0.50", True), ("10.1.2.3", True), ("100.101.102.103", True),
+    ("::1", True), ("fd00::5", True), ("", True), ("8.8.8.8", False), ("2606:4700::1111", False),
+])
+def test_first_run_registration_only_from_the_local_network(tmp_path, monkeypatch, address, allowed):
+    monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "new.db"))
+    monkeypatch.setattr(main, "client_ip", lambda request: address)
+    main.init_db()
+    r = TestClient(main.app).post("/api/auth/register", json={"username": "admin", "password": PASSWORD})
+    assert r.status_code == (200 if allowed else 403)
+    assert bool(db("SELECT username FROM users")) == allowed
+
+
+def test_api_answers_are_never_cached_and_pages_are_revalidated(client):
+    assert client.get("/api/auth/status").headers["cache-control"] == "no-store"
+    assert client.get("/js/api.js").headers["cache-control"] == "no-cache"
+    assert client.get("/").headers["cache-control"] == "no-cache"

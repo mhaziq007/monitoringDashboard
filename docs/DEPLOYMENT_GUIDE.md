@@ -282,8 +282,12 @@ The SQLite database stores user password hashes, active sessions, and power hist
 The sign-in page is the only thing between the internet and your lab's
 details, so before pointing a domain at it:
 
-1. **Create the admin account first.** Until one exists, anyone who reaches
-   the page can create it.
+1. **Create the admin account first, from your LAN.** First-run registration
+   is only accepted from local addresses (LAN, loopback, Tailscale), so a
+   stranger cannot claim a fresh install, but only if the server sees real
+   client addresses (point 4). On a VPS with no LAN, register through an SSH
+   tunnel: `ssh -L 8000:127.0.0.1:8000 <server>`, then open
+   `http://localhost:8000`.
 2. **Serve it over HTTPS only**, through Caddy, Nginx (section 3) or a
    Cloudflare Tunnel. Never port-forward 8000 itself: that is plain HTTP, so
    your password and session would cross the internet readable.

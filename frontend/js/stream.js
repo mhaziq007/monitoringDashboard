@@ -1,6 +1,6 @@
 /* Server-Sent Events client with backoff, shared by the devices and services pages. */
 
-import { streamUrl } from './api.js';
+import { streamUrl, token, Unauthorized } from './api.js';
 import { setLinkState } from './shell.js';
 
 const RECONNECT_MIN = 2000;
@@ -15,9 +15,30 @@ export function connectStream(handlers) {
     let backoff = RECONNECT_MIN;
     let retryTimer = null;
 
-    function open() {
+    function retry() {
+        setLinkState('down');
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(open, backoff);
+        // Ease off a server that is down rather than hammering it every 3s.
+        backoff = Math.min(backoff * 2, RECONNECT_MAX);
+    }
+
+    async function open() {
         setLinkState('idle');
-        source = new EventSource(streamUrl());
+        let url;
+        try {
+            url = await streamUrl();
+        } catch (err) {
+            if (err instanceof Unauthorized) {
+                // Signed out elsewhere, expired or password changed: back to sign-in.
+                token.clear();
+                window.location.reload();
+                return;
+            }
+            retry();
+            return;
+        }
+        source = new EventSource(url);
 
         source.onopen = () => {
             backoff = RECONNECT_MIN;
@@ -34,13 +55,10 @@ export function connectStream(handlers) {
             });
         }
 
+        // A ticket works once, so every reconnect fetches a new one.
         source.onerror = () => {
-            setLinkState('down');
             source.close();
-            clearTimeout(retryTimer);
-            retryTimer = setTimeout(open, backoff);
-            // Ease off a server that is down rather than hammering it every 3s.
-            backoff = Math.min(backoff * 2, RECONNECT_MAX);
+            retry();
         };
     }
 

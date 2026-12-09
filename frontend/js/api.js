@@ -1,20 +1,15 @@
 /* Thin transport layer: token storage plus a fetch that carries the session. */
 
 const TOKEN_KEY = 'auth_token';
-const AGENT_KEY = 'agent_auth_key';
+
+// Older versions kept the agent key in localStorage; it is now fetched only
+// when copied, so drop any copy left behind.
+localStorage.removeItem('agent_auth_key');
 
 export const token = {
     get:   () => localStorage.getItem(TOKEN_KEY),
     set:   (value) => localStorage.setItem(TOKEN_KEY, value),
-    clear: () => {
-        localStorage.removeItem(TOKEN_KEY);
-        localStorage.removeItem(AGENT_KEY);
-    },
-};
-
-export const agentKey = {
-    get: () => localStorage.getItem(AGENT_KEY),
-    set: (value) => localStorage.setItem(AGENT_KEY, value),
+    clear: () => localStorage.removeItem(TOKEN_KEY),
 };
 
 /** Raised when the server rejects the session, so callers can bail out. */
@@ -48,4 +43,14 @@ export async function getJson(path) {
     return response.json();
 }
 
-export const streamUrl = () => `${base}/api/stream?token=${encodeURIComponent(token.get() || '')}`;
+/**
+ * URL to open the event stream with. EventSource cannot send headers, so it
+ * carries a single-use ticket that expires in seconds rather than the session
+ * token, which would otherwise sit in proxy access logs for its 14 days.
+ */
+export async function streamUrl() {
+    const response = await api('/api/stream/ticket', { method: 'POST' });
+    if (!response.ok) throw new Error(`Stream ticket responded ${response.status}`);
+    const { ticket } = await response.json();
+    return `${base}/api/stream?ticket=${encodeURIComponent(ticket)}`;
+}
