@@ -7,6 +7,7 @@ import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { esc, uptime } from './format.js';
 import { startBackupPanel, loadBackup } from './backup-panel.js';
+import { startAgentKeyPanel } from './agent-key-panel.js';
 
 let active = [];
 let history = [];
@@ -258,6 +259,7 @@ async function start() {
     $('telegram-chats').addEventListener('change', (event) => { $('telegram-chat').value = event.target.value; });
 
     startBackupPanel();
+    startAgentKeyPanel();
     await Promise.all([loadAlerts(), loadSettings()]);
 
     connectStream({

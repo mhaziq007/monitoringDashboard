@@ -1665,6 +1665,7 @@ body.is-arranging * {
 
 .backup__status[data-tone='ok'] { color: var(--ok); }
 .backup__status[data-tone='crit'] { color: var(--crit); }
+.backup__status[data-tone='warn'] { color: var(--warn); }
 
 .backup__setup summary {
     cursor: pointer;
