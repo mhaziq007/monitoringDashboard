@@ -1,6 +1,7 @@
 /* Auth overlay: first-run registration, sign in, sign out. Shared by both pages. */
 
 import { api, postJson, token, Unauthorized } from './api.js';
+import { setRole } from './role.js';
 
 let isFirstRun = false;
 
@@ -64,7 +65,10 @@ export async function ensureAuthenticated() {
         // flashes into view and then bounces back to the login screen.
         try {
             const response = await api('/api/auth/me');
-            if (response.ok) return true;
+            if (response.ok) {
+                setRole((await response.json()).role);
+                return true;
+            }
         } catch (err) {
             if (!(err instanceof Unauthorized)) {
                 // Server unreachable rather than session expired: let the page

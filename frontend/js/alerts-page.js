@@ -8,6 +8,7 @@ import { toast } from './toast.js';
 import { esc, uptime } from './format.js';
 import { startBackupPanel, loadBackup } from './backup-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
+import { isAdmin } from './role.js';
 
 let active = [];
 let history = [];
@@ -144,6 +145,7 @@ function fillForm() {
 }
 
 async function loadSettings() {
+    if (!isAdmin()) return;   // notification settings are admin-only
     try {
         settings = await getJson('/api/settings/notifications');
         fillForm();
@@ -258,8 +260,10 @@ async function start() {
     $('telegram-find').addEventListener('click', findChats);
     $('telegram-chats').addEventListener('change', (event) => { $('telegram-chat').value = event.target.value; });
 
-    startBackupPanel();
-    startAgentKeyPanel();
+    if (isAdmin()) {
+        startBackupPanel();
+        startAgentKeyPanel();
+    }
     await Promise.all([loadAlerts(), loadSettings()]);
 
     connectStream({
@@ -270,7 +274,7 @@ async function start() {
             render();
             loadAlerts();
             loadSettings();
-            loadBackup();   // a backup report changes its check-in's alert
+            if (isAdmin()) loadBackup();   // a backup report changes its check-in's alert
         },
     });
 

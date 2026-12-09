@@ -33,12 +33,18 @@ export async function loadBackup() {
     }
 }
 
-async function download() {
+async function download(event) {
+    event.preventDefault();
     const button = $('backup-download');
+    const password = $('backup-download-password');
     button.disabled = true;
     button.textContent = 'Making a snapshot…';
     try {
-        const response = await api('/api/backup/snapshot');
+        const response = await api('/api/backup/download', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ current_password: password.value }),
+        });
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
             throw new Error(data.detail || `the server answered ${response.status}`);
@@ -50,6 +56,7 @@ async function download() {
         });
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+        password.value = '';
     } catch (err) {
         toast(`Could not download a backup: ${err.message}`, { tone: 'crit' });
     } finally {
@@ -72,7 +79,7 @@ async function rotate() {
 }
 
 export function startBackupPanel() {
-    $('backup-download').addEventListener('click', download);
+    $('backup-download-form').addEventListener('submit', download);
     $('backup-rotate').addEventListener('click', rotate);
     $('backup-copy').addEventListener('click', async () => {
         toast(await copy(command(backup.key)) ? 'Command copied' : 'Could not copy; select the command instead',

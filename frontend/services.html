@@ -4,16 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0a0a0d">
-<script>
-    // Apply the saved theme before first paint; js/theme.js handles changes.
-    try {
-        var choice = localStorage.getItem('theme');
-        document.documentElement.dataset.theme = choice === 'light' || choice === 'dark' ? choice
-            : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-    } catch (e) {
-        document.documentElement.dataset.theme = 'dark';
-    }
-</script>
+<script src="js/theme-boot.js"></script>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -45,7 +36,7 @@
         </nav>
 
         <div class="topbar__right">
-            <button class="key-chip" id="agent-key" type="button" title="Copy the agent auth key" hidden>
+            <button class="key-chip" id="agent-key" type="button" data-admin title="Copy the agent auth key" hidden>
                 <i class="fa-solid fa-key"></i>
                 <span class="key-chip__value" id="agent-key-value">——</span>
             </button>
@@ -132,13 +123,13 @@
             <p class="section-head__sub">Backups and scheduled jobs that report in; a late or failed one alerts</p>
         </div>
         <div class="section-head__tools">
-            <button type="button" class="btn btn--quiet btn--small" id="checkin-add">
+            <button type="button" class="btn btn--quiet btn--small" id="checkin-add" data-admin>
                 <i class="fa-solid fa-plus"></i>Add a check-in
             </button>
         </div>
     </div>
 
-    <form class="panel checkin-form" id="checkin-form" autocomplete="off" hidden>
+    <form class="panel checkin-form" id="checkin-form" autocomplete="off" hidden data-admin>
         <div class="field">
             <label for="checkin-name">Name</label>
             <input type="text" id="checkin-name" maxlength="60" required placeholder="Backup to OCI">
@@ -155,7 +146,7 @@
     </form>
 
     <div class="checkin-list" id="checkin-list"></div>
-    <p class="checkin-help">
+    <p class="checkin-help" data-admin>
         A job calls its ping URL when it finishes, and <code>/fail</code> on the end when it fails; a failure's
         request body (the end of a log, say) goes into the alert. For example:
         <code>backup.sh &amp;&amp; curl -fsS -m 10 --retry 3 URL || curl -fsS -m 10 --data-raw "$(tail -5 backup.log)" URL/fail</code>

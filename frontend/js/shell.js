@@ -4,6 +4,7 @@ import { getJson, token } from './api.js';
 import { logout } from './auth.js';
 import { mountAccount } from './account.js';
 import { mountThemeToggle } from './theme.js';
+import { isAdmin } from './role.js';
 
 export function mountShell() {
     mountAgentKey();
@@ -24,7 +25,7 @@ export function mountShell() {
 function mountAgentKey() {
     const chip = document.getElementById('agent-key');
     const value = document.getElementById('agent-key-value');
-    if (!chip || !value || !token.get()) return;
+    if (!chip || !value || !token.get() || !isAdmin()) return;
 
     const LABEL = 'Agent key';
     chip.hidden = false;

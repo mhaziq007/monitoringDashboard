@@ -16,10 +16,13 @@ frontend/
 │   ├── layout.css        # Page shell, topbar, fleet summary strips, responsive grid
 │   └── components.css    # Node cards, meters, drawers, toasts, modals, buttons
 └── js/
+    ├── theme-boot.js     # Applies the saved theme before first paint (classic script in <head>)
     ├── config.js         # Central constants: thresholds, hysteresis, tariff, timeouts
     ├── format.js         # String escaping, byte/speed/uptime formatting, icon mapper
     ├── api.js            # Fetch abstraction, token management, SSE stream URL builder
-    ├── auth.js           # First-run admin setup overlay & sign-in / sign-out
+    ├── auth.js           # First-run admin setup overlay & sign-in / sign-out; sets the role
+    ├── role.js           # admin or viewer: elements marked data-admin are hidden from viewers
+    ├── account.js        # Account dialog: own username/password; Users section for admins
     ├── shell.js          # Shared topbar header, agent key copy-to-clipboard, SSE link state
     ├── stream.js         # Resilient EventSource client with exponential backoff
     ├── charts.js         # High-DPI Canvas sparklines & interactive power trend chart
@@ -27,6 +30,17 @@ frontend/
     ├── devices.js        # Controller for index.html (grid, drawer, alert triggers)
     └── services-page.js  # Controller for services.html (categorized grid, summary stats)
 ```
+
+**No inline scripts.** The server's Content-Security-Policy allows scripts only
+from these files (`script-src 'self'`), so pages must not use `<script>` blocks,
+`onclick=`-style attributes or `eval`; wire events with `addEventListener`.
+Inline `style=` attributes are fine. `tests/test_auth.py` checks the pages.
+
+**Read-only accounts.** After sign-in `auth.js` puts the role on
+`<html data-role="admin|viewer">`. Mark anything that changes a setting or shows
+a secret with `data-admin` and CSS hides it from viewers; skip the request
+behind it with `isAdmin()` from `role.js`. The server enforces the same rule,
+so this only keeps the page tidy.
 
 ---
 

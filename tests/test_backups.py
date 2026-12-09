@@ -46,7 +46,7 @@ def test_a_snapshot_is_a_checked_gzip_of_the_whole_database(client, tmp_path):
     conn.close()
 
 
-def test_snapshots_need_the_backup_key_or_a_session(client):
+def test_snapshots_need_the_backup_key_or_the_password(client):
     key = client.get("/api/backup").json()["key"]
     anonymous = TestClient(main.app)
     assert anonymous.get("/api/backup/snapshot").status_code == 401
@@ -57,7 +57,14 @@ def test_snapshots_need_the_backup_key_or_a_session(client):
     by_key = anonymous.get("/api/backup/snapshot", headers={"X-Backup-Key": key})
     assert by_key.status_code == 200
     assert hashlib.sha256(by_key.content).hexdigest() == by_key.headers["X-Backup-SHA256"]
-    assert client.get("/api/backup/snapshot").status_code == 200   # the browser's download
+    # A browser's session alone is not enough: it posts the password.
+    assert client.get("/api/backup/snapshot").status_code == 401
+    assert client.post("/api/backup/download", json={}).status_code == 400
+    assert client.post("/api/backup/download", json={"current_password": "not-it"}).status_code == 403
+    download = client.post("/api/backup/download", json={"current_password": "secret-1234"})
+    assert download.status_code == 200
+    assert hashlib.sha256(download.content).hexdigest() == download.headers["X-Backup-SHA256"]
+    assert anonymous.post("/api/backup/download", json={"current_password": "secret-1234"}).status_code == 401
     rotated = client.post("/api/backup/key").json()["key"]
     assert rotated != key
     assert anonymous.get("/api/backup/snapshot", headers={"X-Backup-Key": key}).status_code == 401
