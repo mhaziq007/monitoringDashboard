@@ -1,6 +1,6 @@
 /* Auth overlay: first-run registration, sign in, sign out. Shared by both pages. */
 
-import { api, postJson, token, agentKey, Unauthorized } from './api.js';
+import { api, postJson, token, Unauthorized } from './api.js';
 
 let isFirstRun = false;
 
@@ -42,7 +42,6 @@ async function onSubmit(event) {
 
         const data = await response.json();
         token.set(data.token);
-        if (data.agent_auth_key) agentKey.set(data.agent_auth_key);
 
         // Reload rather than hand-wiring the post-login state: one code path
         // to reason about, and the page is static anyway.
@@ -64,12 +63,8 @@ export async function ensureAuthenticated() {
         // Confirm the stored token is still valid, otherwise the dashboard
         // flashes into view and then bounces back to the login screen.
         try {
-            const response = await api('/api/auth/agent-key');
-            if (response.ok) {
-                const data = await response.json();
-                if (data.agent_auth_key) agentKey.set(data.agent_auth_key);
-                return true;
-            }
+            const response = await api('/api/auth/me');
+            if (response.ok) return true;
         } catch (err) {
             if (!(err instanceof Unauthorized)) {
                 // Server unreachable rather than session expired: let the page

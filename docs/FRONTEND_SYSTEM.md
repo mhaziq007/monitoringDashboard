@@ -118,6 +118,6 @@ Rather than downloading external `.wav` or `.mp3` audio files, the dashboard syn
 ---
 
 ### 3.5 Resilient SSE Connection Client (`stream.js`)
-- Subscribes to `/api/stream?token=<token>`.
+- Subscribes to `/api/stream?ticket=<ticket>`, fetching a single-use ticket (`POST /api/stream/ticket`) before every connect; the session token never goes in a URL. A `401` for the ticket means the session ended, so the page returns to sign-in.
 - Updates the topbar indicator dot (`Connecting`, `Live`, `Reconnecting`).
 - Implements exponential backoff on error: starts at 2,000ms and caps at 30,000ms (`RECONNECT_MAX`) to prevent hammering the server during a restart or network outage.

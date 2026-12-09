@@ -55,7 +55,7 @@ sequenceDiagram
     participant Backend as Dashboard Server (FastAPI)
     participant Browser as Web Browser Dashboard
 
-    Browser->>Backend: Connect to SSE (GET /api/stream?token=...)
+    Browser->>Backend: Connect to SSE (GET /api/stream?ticket=...)
     Backend-->>Browser: Stream initial state (init, services_init)
 
     loop Every 5 seconds

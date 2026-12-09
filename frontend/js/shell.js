@@ -1,6 +1,6 @@
 /* Topbar wiring shared by every page: agent key, theme, sign out, link indicator. */
 
-import { agentKey } from './api.js';
+import { getJson, token } from './api.js';
 import { logout } from './auth.js';
 import { mountAccount } from './account.js';
 import { mountThemeToggle } from './theme.js';
@@ -16,27 +16,45 @@ export function mountShell() {
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
 }
 
+/**
+ * The agent key chip. The key is fetched only when copied and never kept in
+ * the page or in localStorage, so it is not lying around for a script or a
+ * shared computer to pick up.
+ */
 function mountAgentKey() {
     const chip = document.getElementById('agent-key');
     const value = document.getElementById('agent-key-value');
-    const key = agentKey.get();
-    if (!chip || !value || !key) return;
+    if (!chip || !value || !token.get()) return;
 
+    const LABEL = 'Agent key';
     chip.hidden = false;
-    value.textContent = key;
+    value.textContent = LABEL;
+
+    const flash = (text) => {
+        chip.classList.toggle('is-copied', text === 'Copied');
+        value.textContent = text;
+        setTimeout(() => {
+            chip.classList.remove('is-copied');
+            value.textContent = LABEL;
+        }, 1600);
+    };
 
     chip.addEventListener('click', async () => {
+        let key;
+        try {
+            key = (await getJson('/api/auth/agent-key')).agent_auth_key;
+        } catch {
+            return flash('Unavailable');
+        }
         try {
             await navigator.clipboard.writeText(key);
         } catch {
-            return; // Clipboard denied (non-HTTPS origin); leave the chip alone.
-        }
-        chip.classList.add('is-copied');
-        value.textContent = 'Copied';
-        setTimeout(() => {
-            chip.classList.remove('is-copied');
+            // Clipboard denied (plain HTTP away from localhost): show it to copy by hand.
             value.textContent = key;
-        }, 1600);
+            setTimeout(() => { value.textContent = LABEL; }, 15000);
+            return;
+        }
+        flash('Copied');
     });
 }
 

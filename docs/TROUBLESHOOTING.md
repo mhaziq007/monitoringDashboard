@@ -40,7 +40,7 @@ This document provides resolutions for common operational issues, hardware senso
 - **Cause**: The `AGENT_KEY` string in `agent/agent.py` does not match the `agent_auth_key` generated on the dashboard server.
 - **Resolution**:
   1. Log in to the Web UI as administrator.
-  2. Click the **Key** badge in the top right header to copy the master Agent Key.
+  2. Click the **Agent key** badge in the top right header to copy the master Agent Key. On plain HTTP away from localhost the browser blocks the clipboard, so the key is shown on the badge for 15 seconds to copy by hand.
   3. Update `AGENT_KEY = "<COPIED_KEY>"` in `agent.py` on the client host.
   4. Restart the agent: `sudo systemctl restart homelab-agent.service`.
 

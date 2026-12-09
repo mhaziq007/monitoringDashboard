@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import math
 import os
@@ -99,9 +100,17 @@ class HardeningMiddleware:
                     return {"type": "http.disconnect"}
             return message
 
+        # API answers hold lab details and keys: kept out of every cache. Pages
+        # and scripts are revalidated on each load (a cheap 304 when nothing
+        # changed), so a browser never runs stale modules after an update.
+        cache = b"no-store" if scope["path"].startswith("/api/") else b"no-cache"
+
         async def with_headers(message):
             if message["type"] == "http.response.start":
-                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS
+                headers = list(message.get("headers", []))
+                if not any(name.lower() == b"cache-control" for name, _ in headers):
+                    headers.append((b"cache-control", cache))
+                message["headers"] = headers + SECURITY_HEADERS
             await send(message)
 
         await self.app(scope, capped_receive, with_headers)
@@ -263,14 +272,18 @@ def get_agent_auth_key() -> str:
 
 def verify_session_token(token: str) -> Optional[str]:
     """Verifies a session token. Returns username if valid, otherwise None."""
-    if not token:
+    return verify_session_key(auth.session_key(token)) if token else None
+
+def verify_session_key(key: str) -> Optional[str]:
+    """The username of a live session, by its stored key (auth.session_key)."""
+    if not key:
         return None
     try:
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         current_time = time.time()
         cursor.execute("SELECT username FROM sessions WHERE token = ? AND expires_at > ?",
-                       (auth.session_key(token), current_time))
+                       (key, current_time))
         row = cursor.fetchone()
         conn.close()
         return row[0] if row else None
@@ -761,7 +774,7 @@ def _session_for(username: str) -> dict:
             session = _open_session(conn, username)
     finally:
         conn.close()
-    return {**session, "agent_auth_key": get_agent_auth_key()}
+    return session
 
 def _check_password(username: str, password: str) -> Optional[str]:
     """The stored username when the password is right, else None. Runs in a
@@ -792,9 +805,23 @@ def _credentials(payload: dict):
         raise HTTPException(status_code=400, detail="Missing username or password")
     return username.strip(), password
 
+def is_local_address(host: str) -> bool:
+    """A loopback, private (LAN), CGNAT/Tailscale or link-local address.
+    uvicorn always gives an IP; no address at all means a Unix socket (or a
+    test client), which is local too."""
+    try:
+        return not ipaddress.ip_address(host).is_global
+    except ValueError:
+        return True
+
 @app.post("/api/auth/register")
-async def register(payload: dict):
-    """First run only: creates the one admin account, then refuses."""
+async def register(payload: dict, request: Request):
+    """First run only: creates the one admin account, then refuses. Only from
+    the local network, so a dashboard put online before its account was made
+    cannot be claimed by whoever finds it first."""
+    if not is_local_address(client_ip(request)):
+        raise HTTPException(status_code=403, detail="Create the admin account from your local network, "
+                                                    "not over the internet.")
     username, password = _credentials(payload)
     problem = auth.username_problem(username) or auth.password_problem(password, username)
     if problem:
@@ -903,7 +930,7 @@ async def change_account(payload: dict, request: Request, current_user: str = De
     login_limiter.succeeded(ip, current_user)
     if outcome == "taken":
         raise HTTPException(status_code=409, detail="That username is taken")
-    return {**outcome, "agent_auth_key": get_agent_auth_key()}
+    return outcome
 
 @app.post("/api/auth/logout")
 async def logout(payload: dict):
@@ -1414,11 +1441,24 @@ async def get_services_endpoint(current_user: str = Depends(get_current_user)):
     return get_sanitized_services()
 
 STREAM_SESSION_RECHECK = 30   # seconds
+stream_tickets = auth.StreamTickets()
+
+@app.post("/api/stream/ticket")
+async def stream_ticket(authorization: str = Header(None), current_user: str = Depends(get_current_user)):
+    """A single-use ticket, good for 30 seconds, to open /api/stream with."""
+    ticket = stream_tickets.issue(auth.session_key(bearer_token(authorization)), time.time())
+    return {"ticket": ticket, "expires_in": auth.StreamTickets.LIFETIME}
 
 @app.get("/api/stream")
-async def message_stream(request: Request, token: str = Query(None)):
-    username = verify_session_token(token)
-    if not username:
+async def message_stream(request: Request, ticket: str = Query(None), token: str = Query(None)):
+    session = stream_tickets.redeem(ticket, time.time())
+    if session is None and token:
+        # Pages from before tickets, still in a browser's cache, send the
+        # session token itself. They put it in the URL either way, so taking
+        # it adds no exposure; it only keeps them working until they reload.
+        # TODO: remove once every browser has picked up the ticket version.
+        session = auth.session_key(token)
+    if not session or not await asyncio.to_thread(verify_session_key, session):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Unauthorized stream connection"
@@ -1449,7 +1489,7 @@ async def message_stream(request: Request, token: str = Query(None)):
                 # session is signed out, expires or loses its password.
                 if time.time() - checked >= STREAM_SESSION_RECHECK:
                     checked = time.time()
-                    if not await asyncio.to_thread(verify_session_token, token):
+                    if not await asyncio.to_thread(verify_session_key, session):
                         break
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=10.0)

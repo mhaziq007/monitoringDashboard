@@ -2,7 +2,7 @@
    on every page. The server signs every session out on a change and hands
    this browser a fresh one, so the page reloads with it afterwards. */
 
-import { api, token, agentKey, Unauthorized } from './api.js';
+import { api, token, Unauthorized } from './api.js';
 
 const MIN_PASSWORD = 10;   // auth.PASSWORD_LENGTH in backend/auth.py
 
@@ -126,7 +126,6 @@ async function onSubmit(event) {
             return;
         }
         token.set(data.token);
-        if (data.agent_auth_key) agentKey.set(data.agent_auth_key);
         submitEl.querySelector('span').textContent = 'Saved';
         // The open event stream still holds the old session; start over with the new one.
         window.location.reload();

@@ -147,3 +147,37 @@ class LoginLimiter:
 
     def clear(self):
         self._hits.clear()
+
+
+class StreamTickets:
+    """Short-lived, single-use tickets for opening the event stream.
+
+    EventSource cannot send headers, so the stream is opened with a ticket
+    in its URL rather than the session token: URLs end up in proxy access
+    logs, and a used or 30-second-old ticket is worth nothing there.
+    """
+
+    LIFETIME = 30   # seconds
+    MAX = 1000      # outstanding tickets kept at most
+
+    def __init__(self):
+        self._tickets: Dict[str, Tuple[str, float]] = {}   # ticket -> (session key, expires)
+
+    def issue(self, session: str, now: float) -> str:
+        for ticket in [t for t, (_, expires) in self._tickets.items() if expires <= now]:
+            del self._tickets[ticket]
+        while len(self._tickets) >= self.MAX:
+            del self._tickets[next(iter(self._tickets))]
+        ticket = secrets.token_urlsafe(24)
+        self._tickets[ticket] = (session, now + self.LIFETIME)
+        return ticket
+
+    def redeem(self, ticket: Optional[str], now: float) -> Optional[str]:
+        """The session key the ticket was issued for, once; None otherwise."""
+        found = self._tickets.pop(ticket, None) if ticket else None
+        if found is None or found[1] <= now:
+            return None
+        return found[0]
+
+    def clear(self):
+        self._tickets.clear()

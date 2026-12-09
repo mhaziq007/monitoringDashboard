@@ -59,7 +59,11 @@ Returns whether an administrator account has already been registered.
 Registers the single master administrative account. Once an admin user exists, this endpoint is permanently locked.
 
 - **Endpoint**: `POST /api/auth/register`
-- **Auth Required**: No
+- **Auth Required**: No, but only from the local network: loopback, private (LAN),
+  CGNAT/Tailscale and link-local addresses. A request from a public address gets
+  `403`, so a dashboard put online before its account exists cannot be claimed by
+  a stranger. Behind a proxy this relies on the proxy being trusted (see
+  `--trusted-proxy` in DEPLOYMENT_GUIDE.md).
 - **Request Body**:
 ```json
 {
@@ -75,13 +79,12 @@ Registers the single master administrative account. Once an admin user exists, t
 {
   "token": "4f9b8c2a1d0e...",
   "username": "admin",
-  "expires_at": 1725184800.0,
-  "agent_auth_key": "3e809ca82bd1b490df35696e25314821"
+  "expires_at": 1725184800.0
 }
 ```
 - **Error Responses**:
   - `400 Bad Request`: Validation failure (missing fields, username/password too short).
-  - `403 Forbidden`: Registration disabled because an admin account already exists.
+  - `403 Forbidden`: An admin account already exists, or the request came from a public address.
 
 ---
 
@@ -102,8 +105,7 @@ Authenticates an administrator and creates a new 14-day session.
 {
   "token": "7a3b4c5d6e7f8a9b...",
   "username": "admin",
-  "expires_at": 1726394400.0,
-  "agent_auth_key": "3e809ca82bd1b490df35696e25314821"
+  "expires_at": 1726394400.0
 }
 ```
 - **Error Responses**:
@@ -162,7 +164,9 @@ Destroys the active session token in the database.
 ---
 
 ### 2.5 Retrieve Agent Master Key
-Returns the master `agent_auth_key` needed to configure client agents.
+Returns the master `agent_auth_key` needed to configure client agents. Sign-in
+responses do not include it; the dashboard fetches it only when the key chip is
+clicked, and never stores it in the browser.
 
 - **Endpoint**: `GET /api/auth/agent-key`
 - **Auth Required**: Yes (`Bearer <token>`)
@@ -529,8 +533,16 @@ Copies of this dashboard's own database. A node's agent (see the agent guide, 2.
 ### 4.1 Server-Sent Events Stream
 Establishes a persistent, unidirectionally streamed HTTP connection.
 
-- **Endpoint**: `GET /api/stream`
-- **Auth Required**: Query parameter `?token=<session_token>`
+- **Endpoint**: `GET /api/stream?ticket=<ticket>`
+- **Auth Required**: A stream ticket. `EventSource` cannot send headers, so rather
+  than putting the 14-day session token in the URL (where proxy access logs keep
+  it), get a ticket first:
+  - `POST /api/stream/ticket` with `Authorization: Bearer <token>` →
+    `{ "ticket": "…", "expires_in": 30 }`
+  - A ticket opens one stream, within 30 seconds; get a new one for each
+    reconnect. A used, expired or made-up ticket gets `401`.
+- **Session checks**: the stream ends within 30 seconds of its session being
+  signed out, expiring or being replaced by a password change.
 - **Content-Type**: `text/event-stream`
 - **Keep-Alive Ping**: `: ping\n\n` sent every 10 seconds if no events occur.
 
