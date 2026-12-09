@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import ipaddress
 import json
 import math
@@ -53,7 +54,15 @@ RUNNING_COMMIT = read_git_commit()
 
 # No /docs, /redoc or /openapi.json: a public map of every endpoint helps
 # nobody but someone probing the server. docs/API_REFERENCE.md has the API.
-app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None)
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    await startup_event()
+    yield
+    await shutdown_event()
+
+
+app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan)
 
 # The pages are served from this same origin, so no CORS: other websites'
 # scripts get no readable answer from this API.
@@ -710,7 +719,6 @@ async def alerts_loop():
         except Exception as e:
             print(f"Error in alerts loop: {e}")
 
-@app.on_event("startup")
 async def startup_event():
     init_db()
     # Alerts still open from before a restart: tracked again, not re-sent.
@@ -727,7 +735,6 @@ async def startup_event():
     asyncio.create_task(check_services_loop())
     asyncio.create_task(alerts_loop())
 
-@app.on_event("shutdown")
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
     await persist_devices_snapshot()
