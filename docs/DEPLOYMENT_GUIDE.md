@@ -308,7 +308,13 @@ details, so before pointing a domain at it:
    Never trust `*` when the port can be reached by anything but the proxy:
    anyone could then send a made-up `X-Forwarded-For` and get a fresh limit
    with every request (the per-username limit still applies).
-5. **Optionally keep agent traffic off the public side.** If every agent
+5. **Give scripts and agents a read-only account.** Anything that signs in
+   automatically (a reporting script, an AI agent) should not hold the admin
+   password: in **Account → Users**, add a user with **Read-only** access. It
+   sees the dashboard but changes nothing, and is never shown a key, token,
+   notification setting or the database. Have it use the LAN address, not
+   the public one.
+6. **Optionally keep agent traffic off the public side.** If every agent
    reports over the LAN or a VPN, have the proxy refuse `/api/report` and
    `/api/backup/` from outside, so only the browser endpoints are public.
    Check-in pings (`/ping/...`) must stay reachable for jobs that call in

@@ -4,16 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0a0a0d">
-<script>
-    // Apply the saved theme before first paint; js/theme.js handles changes.
-    try {
-        var choice = localStorage.getItem('theme');
-        document.documentElement.dataset.theme = choice === 'light' || choice === 'dark' ? choice
-            : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-    } catch (e) {
-        document.documentElement.dataset.theme = 'dark';
-    }
-</script>
+<script src="js/theme-boot.js"></script>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -45,7 +36,7 @@
         </nav>
 
         <div class="topbar__right">
-            <button class="key-chip" id="agent-key" type="button" title="Copy the agent auth key" hidden>
+            <button class="key-chip" id="agent-key" type="button" data-admin title="Copy the agent auth key" hidden>
                 <i class="fa-solid fa-key"></i>
                 <span class="key-chip__value" id="agent-key-value">——</span>
             </button>
@@ -84,7 +75,7 @@
             <div class="stat__value" id="stat-day">0</div>
             <div class="stat__foot">Alerts raised</div>
         </div>
-        <div class="stat" id="stat-delivery-card">
+        <div class="stat" id="stat-delivery-card" data-admin>
             <span class="stat__label eyebrow"><i class="fa-solid fa-paper-plane"></i>Notifications</span>
             <div class="stat__value" id="stat-delivery">Off</div>
             <div class="stat__foot" id="stat-delivery-foot">Set up a channel below</div>
@@ -111,7 +102,7 @@
         </div>
 
         <div class="alerts-side">
-        <form class="panel settings" id="notify-form" autocomplete="off">
+        <form class="panel settings" id="notify-form" autocomplete="off" data-admin>
             <div class="panel__head">
                 <div>
                     <div class="panel__title">Notifications</div>
@@ -184,7 +175,7 @@
             </div>
         </form>
 
-        <section class="panel settings" aria-labelledby="backup-title">
+        <section class="panel settings" aria-labelledby="backup-title" data-admin>
             <div class="panel__head">
                 <div>
                     <div class="panel__title" id="backup-title">Dashboard backup</div>
@@ -206,11 +197,18 @@
                     </div>
                     <p class="field__hint">Its agent then saves a copy each night after 03:00 (and right away if today's is missing), keeps 14, and reports here. A failed or missing backup alerts like a late check-in. To restore, stop the dashboard, unzip a copy over <code>backend/history.db</code> and start it again.</p>
                 </details>
-                <button type="button" class="btn btn--quiet" id="backup-download">Download a backup now</button>
+                <form class="backup__download" id="backup-download-form">
+                    <div class="field">
+                        <label for="backup-download-password">Your password</label>
+                        <input type="password" id="backup-download-password" autocomplete="current-password" required>
+                        <p class="field__hint">The copy holds every key and token here, so it asks for your password.</p>
+                    </div>
+                    <button type="submit" class="btn btn--quiet" id="backup-download">Download a backup now</button>
+                </form>
             </div>
         </section>
 
-        <section class="panel settings" aria-labelledby="agentkey-title">
+        <section class="panel settings" aria-labelledby="agentkey-title" data-admin>
             <div class="panel__head">
                 <div>
                     <div class="panel__title" id="agentkey-title">Agent key</div>

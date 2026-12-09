@@ -1667,6 +1667,50 @@ body.is-arranging * {
 .backup__status[data-tone='crit'] { color: var(--crit); }
 .backup__status[data-tone='warn'] { color: var(--warn); }
 
+/* Read-only accounts (js/role.js): admin controls are not shown. The server
+   refuses a viewer's changes either way. */
+[data-role='viewer'] [data-admin] { display: none !important; }
+
+.backup__download {
+    display: grid;
+    gap: var(--s-3);
+}
+
+/* Users, in the account dialog (admins only). */
+.users {
+    margin-top: var(--s-6);
+    padding-top: var(--s-5);
+    border-top: 1px solid var(--border);
+    text-align: left;
+}
+
+.users__title {
+    font-size: var(--t-16);
+    font-weight: 600;
+    margin: 0 0 var(--s-2);
+}
+
+.users__list {
+    list-style: none;
+    margin: var(--s-4) 0;
+    padding: 0;
+    display: grid;
+    gap: var(--s-2);
+}
+
+.users__item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-2) var(--s-3);
+    padding: var(--s-2) 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.users__name { font-weight: 600; }
+.users__you { color: var(--fg-muted); font-weight: 400; }
+.users__sessions { color: var(--fg-muted); font-size: var(--t-12); margin-right: auto; }
+
 .backup__setup summary {
     cursor: pointer;
     font-size: var(--t-12);

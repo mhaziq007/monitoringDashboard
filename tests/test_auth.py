@@ -168,7 +168,7 @@ def test_changing_the_username(client):
                          json={"current_password": PASSWORD, "username": "  haziq  "})
     assert changed.status_code == 200 and changed.json()["username"] == "haziq"
     fresh = changed.json()["token"]
-    assert client.get("/api/auth/me", headers=bearer(fresh)).json() == {"username": "haziq"}
+    assert client.get("/api/auth/me", headers=bearer(fresh)).json() == {"username": "haziq", "role": "admin"}
     assert login(client).status_code == 401
     assert login(client, username="haziq").status_code == 200
 
@@ -215,6 +215,23 @@ def test_responses_carry_security_headers(client):
     assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
 
 
+def test_scripts_run_only_from_the_servers_own_files(client):
+    import pathlib, re
+    policy = client.get("/").headers["content-security-policy"]
+    script_src = re.search(r"script-src ([^;]*)", policy).group(1).split()
+    assert script_src == ["'self'"]
+    # So the pages must not depend on anything the policy blocks.
+    frontend = pathlib.Path(main.__file__).resolve().parent.parent / "frontend"
+    for page in frontend.glob("*.html"):
+        html = page.read_text(encoding="utf-8")
+        assert not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html), f"inline script in {page.name}"
+        assert not re.search(r"\son[a-z]+=", html), f"inline handler in {page.name}"
+    for script in frontend.glob("js/*.js"):
+        js = script.read_text(encoding="utf-8")
+        assert not re.search(r"\son[a-z]+=[\"']", js), f"inline handler in {script.name}"
+        assert "eval(" not in js and "new Function" not in js, script.name
+
+
 def test_no_cross_origin_access(client):
     r = client.get("/api/auth/status", headers={"Origin": "https://evil.example"})
     assert "access-control-allow-origin" not in r.headers
@@ -237,6 +254,8 @@ def test_the_stream_needs_a_ticket(client):
     token = login(client).json()["token"]
     assert client.get("/api/stream").status_code == 401
     assert client.get("/api/stream?token=made-up").status_code == 401
+    # The session token itself no longer opens it (it did, for a while, for cached pages).
+    assert client.get(f"/api/stream?token={token}").status_code == 401
     assert client.get("/api/stream?ticket=made-up").status_code == 401
     assert client.post("/api/stream/ticket").status_code == 401
 
@@ -375,3 +394,136 @@ def test_a_second_rotation_retires_the_first_old_key(signed_in):
     assert report_with(signed_in, first).status_code == 401
     assert report_with(signed_in, second).status_code == 200
     assert report_with(signed_in, third).status_code == 200
+
+
+# --- Users and roles ------------------------------------------------------------
+
+VIEWER_PASSWORD = "viewer-password-1"
+
+
+def add_user(c, username="hermes", password=VIEWER_PASSWORD, role="viewer", current=PASSWORD):
+    return c.post("/api/users", json={"username": username, "password": password, "role": role,
+                                      "current_password": current})
+
+
+@pytest.fixture
+def viewer(signed_in):
+    """(admin client, viewer client)"""
+    assert add_user(signed_in).status_code == 200
+    v = TestClient(main.app)
+    v.headers["Authorization"] = f"Bearer {login(v, 'hermes', VIEWER_PASSWORD).json()['token']}"
+    return signed_in, v
+
+
+def test_accounts_from_before_roles_become_admins(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "history.db"))
+    conn = sqlite3.connect(main.DB_PATH)
+    with conn:
+        conn.execute("CREATE TABLE users (username TEXT PRIMARY KEY, password_hash TEXT, salt TEXT, created_at REAL)")
+        conn.execute("INSERT INTO users VALUES ('old-admin', 'x', 'y', 1)")
+    conn.close()
+    main.init_db()
+    assert db("SELECT username, role FROM users") == [("old-admin", "admin")]
+
+
+def test_admins_add_viewers_with_their_password(signed_in):
+    assert add_user(signed_in, current="not-it").status_code == 403
+    assert add_user(signed_in, current="").status_code == 400
+    assert add_user(signed_in, role="owner").status_code == 400
+    assert add_user(signed_in, password="short").status_code == 400
+    assert add_user(signed_in, username="x").status_code == 400
+    listed = add_user(signed_in)
+    assert listed.status_code == 200
+    assert [(u["username"], u["role"], u["you"]) for u in listed.json()] == [
+        ("admin", "admin", True), ("hermes", "viewer", False)]
+    assert add_user(signed_in).status_code == 409
+    me = TestClient(main.app).get("/api/auth/me", headers=bearer(login(signed_in, "hermes", VIEWER_PASSWORD).json()["token"]))
+    assert me.json() == {"username": "hermes", "role": "viewer"}
+
+
+def test_a_viewer_reads_the_dashboard(viewer):
+    _, v = viewer
+    for path in ("/api/devices", "/api/services", "/api/alerts", "/api/mutes", "/api/settings/disk-alerts",
+                 "/api/checkins", "/api/power-history", "/api/lab-power", "/api/services/history"):
+        assert v.get(path).status_code == 200, path
+    assert v.post("/api/stream/ticket").status_code == 200
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("GET", "/api/auth/agent-key", None),
+    ("GET", "/api/agent-key/status", None),
+    ("POST", "/api/agent-key/rotate", {"current_password": VIEWER_PASSWORD, "keep_old_hours": 0}),
+    ("GET", "/api/backup", None),
+    ("POST", "/api/backup/key", None),
+    ("POST", "/api/backup/download", {"current_password": VIEWER_PASSWORD}),
+    ("GET", "/api/settings/notifications", None),
+    ("PUT", "/api/settings/notifications", {}),
+    ("POST", "/api/notifications/test", {"channel": "ntfy"}),
+    ("POST", "/api/notifications/telegram/chats", {"token": "x"}),
+    ("PUT", "/api/settings/disk-alerts", {"hostname": "nas", "mount": "/", "percent": 90}),
+    ("PUT", "/api/mutes/nas", {"minutes": 60}),
+    ("DELETE", "/api/mutes/nas", None),
+    ("POST", "/api/checkins", {"name": "x", "every": 3600, "grace": 60}),
+    ("PUT", "/api/checkins/1", {"name": "y"}),
+    ("DELETE", "/api/checkins/1", None),
+    ("DELETE", "/api/devices/nas", None),
+    ("GET", "/api/users", None),
+    ("POST", "/api/users", {"username": "sneaky", "password": "sneaky-password", "role": "admin",
+                            "current_password": VIEWER_PASSWORD}),
+    ("PUT", "/api/users/admin/password", {"new_password": "taken-over-1", "current_password": VIEWER_PASSWORD}),
+    ("DELETE", "/api/users/admin", {"current_password": VIEWER_PASSWORD}),
+])
+def test_a_viewer_changes_nothing_and_sees_no_secret(viewer, method, path, body):
+    _, v = viewer
+    r = v.request(method, path, json=body) if body is not None else v.request(method, path)
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == "This account is read-only"
+
+
+def test_viewers_see_check_ins_without_their_tokens(viewer):
+    admin, v = viewer
+    made = admin.post("/api/checkins", json={"name": "Nightly", "every": 86400, "grace": 3600}).json()
+    assert made["token"]
+    assert "token" in admin.get("/api/checkins").json()[0]
+    seen = v.get("/api/checkins").json()[0]
+    assert seen["name"] == "Nightly" and "token" not in seen
+
+
+def test_a_viewer_may_change_its_own_password(viewer):
+    _, v = viewer
+    r = v.put("/api/auth/account", json={"current_password": VIEWER_PASSWORD, "new_password": "viewer-password-2"})
+    assert r.status_code == 200
+    assert db("SELECT role FROM users WHERE username = 'hermes'") == [("viewer",)]
+
+
+def test_resetting_a_password_signs_that_account_out(viewer):
+    admin, v = viewer
+    reset = lambda body: admin.put("/api/users/hermes/password", json=body)
+    assert reset({"new_password": "brand-new-pass", "current_password": "not-it"}).status_code == 403
+    assert reset({"new_password": "short", "current_password": PASSWORD}).status_code == 400
+    assert admin.put("/api/users/admin/password",
+                     json={"new_password": "brand-new-pass", "current_password": PASSWORD}).status_code == 400
+    assert admin.put("/api/users/ghost/password",
+                     json={"new_password": "brand-new-pass", "current_password": PASSWORD}).status_code == 404
+    assert reset({"new_password": "brand-new-pass", "current_password": PASSWORD}).status_code == 200
+    assert v.get("/api/devices").status_code == 401
+    assert login(admin, "hermes", VIEWER_PASSWORD).status_code == 401
+    assert login(admin, "hermes", "brand-new-pass").status_code == 200
+
+
+def test_removing_an_account_signs_it_out_and_never_the_last_admin(viewer):
+    admin, v = viewer
+    remove = lambda name, pw=PASSWORD: admin.request("DELETE", f"/api/users/{name}", json={"current_password": pw})
+    assert remove("admin").status_code == 400
+    assert remove("hermes", "not-it").status_code == 403
+    assert remove("ghost").status_code == 404
+    listed = remove("hermes")
+    assert listed.status_code == 200 and [u["username"] for u in listed.json()] == ["admin"]
+    assert v.get("/api/devices").status_code == 401
+    assert db("SELECT COUNT(*) FROM sessions WHERE username = 'hermes'") == [(0,)]
+
+
+def test_admin_password_checks_count_toward_the_limit(signed_in):
+    for _ in range(5):
+        assert add_user(signed_in, current="wrong-guess").status_code == 403
+    assert add_user(signed_in).status_code == 429

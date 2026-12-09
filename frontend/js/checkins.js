@@ -6,6 +6,7 @@ import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { esc, ago } from './format.js';
 import { copy } from './clipboard.js';
+import { isAdmin } from './role.js';
 
 const EVERY = [[3600, '1 hour'], [21600, '6 hours'], [43200, '12 hours'], [86400, '1 day'], [604800, '1 week']];
 const GRACE = [[900, '15 minutes'], [3600, '1 hour'], [21600, '6 hours'], [86400, '1 day']];
@@ -39,6 +40,7 @@ function options(choices, selected) {
 const pingUrl = (check) => `${window.location.origin}/ping/${check.token}`;
 
 function row(check) {
+    const admin = isAdmin();
     const now = Date.now() / 1000;
     const [label] = STATES[check.state] || [check.state];
     const last = check.last_ping == null ? 'No check-in yet'
@@ -49,21 +51,22 @@ function row(check) {
             <div class="checkin__body">
                 <div class="checkin__name">${esc(check.name)}</div>
                 <div class="checkin__meta">
-                    ${esc(last)} · runs every
+                    ${admin ? `${esc(last)} · runs every
                     <select data-field="every" aria-label="Runs every">${options(EVERY, check.every)}</select>
                     · alerts when
-                    <select data-field="grace" aria-label="Alert when this late">${options(GRACE, check.grace)}</select> late
+                    <select data-field="grace" aria-label="Alert when this late">${options(GRACE, check.grace)}</select> late`
+                    : `${esc(last)} · runs every ${esc(period(check.every))} · alerts when ${esc(period(check.grace))} late`}
                 </div>
                 ${check.state === 'failed' && check.last_note ? `<pre class="checkin__note">${esc(check.last_note)}</pre>` : ''}
-                <div class="checkin__url">
+                ${admin ? `<div class="checkin__url">
                     <code>${esc(pingUrl(check))}</code>
                     <button type="button" class="checkin__copy" data-copy>Copy</button>
-                </div>
+                </div>` : ''}
             </div>
-            <button type="button" class="icon-btn icon-btn--danger" data-delete
+            ${admin ? `<button type="button" class="icon-btn icon-btn--danger" data-delete
                     title="Delete this check-in" aria-label="Delete ${esc(check.name)}">
                 <i class="fa-solid fa-trash-can"></i>
-            </button>
+            </button>` : ''}
         </article>`;
 }
 

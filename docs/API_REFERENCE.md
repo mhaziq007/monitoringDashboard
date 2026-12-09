@@ -17,10 +17,22 @@ The API implements two layers of authentication:
 | `Authorization` | `Bearer <session_token_hex>` | Required for authenticated browser API requests. |
 | `X-Agent-Key` | `3e809ca82bd1b490df35696e25314821` | Required for metric ingestion requests from `agent.py`. |
 
+### Roles
+
+Each account is an **admin** or a **viewer** (read-only). A viewer can read
+everything the dashboard shows (devices, services, alerts, history, mutes,
+disk thresholds, check-ins without their tokens) and open the event stream,
+and can change its own password. Everything else answers a viewer with
+`403 {"detail": "This account is read-only"}`: every change (mutes, disk
+thresholds, notification settings and tests, check-ins, forgetting a device,
+users) and every secret (the agent key and its status, the backup key and
+status, notification settings, the database download). Accounts made before
+roles existed are admins.
+
 ### Sign-in rate limit
 
-Sign-ins (`/api/auth/login`) and current-password checks (`PUT /api/auth/account`)
-are limited to **5 failed attempts per client address** and **20 per username**
+Sign-ins (`/api/auth/login`) and every check of the current password (account
+changes, agent key rotation, user management, the database download) are limited to **5 failed attempts per client address** and **20 per username**
 in any 15 minutes. Past that the server answers `429 Too Many Requests` with a
 `Retry-After` header (seconds), even for the right password, until the oldest
 failure is 15 minutes old. A successful sign-in clears that address's and
@@ -31,7 +43,10 @@ username's record. The record is kept in memory, so a restart clears it too.
 - Request bodies over 2 MB are refused with `413`.
 - There are no `/docs`, `/redoc` or `/openapi.json` pages, and no CORS headers.
 - Every response carries `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: same-origin` and a `Content-Security-Policy` with `frame-ancestors 'none'`.
+  `Referrer-Policy: same-origin` and a `Content-Security-Policy` that allows scripts
+  only from the server's own files (`script-src 'self'`: no inline scripts, `on…=`
+  attributes or `eval`), styles and fonts from the server plus Google Fonts and cdnjs,
+  connections only to the server, and no framing (`frame-ancestors 'none'`).
 
 ---
 
@@ -42,7 +57,7 @@ username's record. The record is kept in memory, so a restart clears it too.
 - **Response**: `{ "running": "879888c", "installed": "194dd94", "stale": true }`: the commit the server started with and the one its checkout is on now. `stale` means it needs a restart; both are `""` when the server does not run from a git checkout.
 
 ### 2.1 Check Registration Status
-Returns whether an administrator account has already been registered.
+Returns whether any account exists yet.
 
 - **Endpoint**: `GET /api/auth/status`
 - **Auth Required**: No
@@ -55,8 +70,8 @@ Returns whether an administrator account has already been registered.
 
 ---
 
-### 2.2 Initial Admin Registration
-Registers the single master administrative account. Once an admin user exists, this endpoint is permanently locked.
+### 2.2 First Admin Registration
+Creates the first account, an admin. Once any account exists this endpoint is locked; admins add more from `/api/users` (2.8).
 
 - **Endpoint**: `POST /api/auth/register`
 - **Auth Required**: No, but only from the local network: loopback, private (LAN),
@@ -84,12 +99,12 @@ Registers the single master administrative account. Once an admin user exists, t
 ```
 - **Error Responses**:
   - `400 Bad Request`: Validation failure (missing fields, username/password too short).
-  - `403 Forbidden`: An admin account already exists, or the request came from a public address.
+  - `403 Forbidden`: An account already exists, or the request came from a public address.
 
 ---
 
 ### 2.3 User Login
-Authenticates an administrator and creates a new 14-day session.
+Checks a username and password and creates a new 14-day session.
 
 - **Endpoint**: `POST /api/auth/login`
 - **Auth Required**: No
@@ -137,7 +152,7 @@ Destroys the active session token in the database.
 ### 2.4a Current User
 - **Endpoint**: `GET /api/auth/me`
 - **Auth Required**: Yes
-- **Response**: `{ "username": "admin" }`
+- **Response**: `{ "username": "admin", "role": "admin" }` (`role` is `admin` or `viewer`)
 
 ---
 
@@ -169,7 +184,7 @@ responses do not include it; the dashboard fetches it only when the key chip is
 clicked, and never stores it in the browser.
 
 - **Endpoint**: `GET /api/auth/agent-key`
-- **Auth Required**: Yes (`Bearer <token>`)
+- **Auth Required**: Admin
 - **Success Response**: `200 OK`
 ```json
 {
@@ -181,7 +196,7 @@ clicked, and never stores it in the browser.
 
 ### 2.6 Rotate the Agent Key
 - **Endpoint**: `POST /api/agent-key/rotate`
-- **Auth Required**: Yes, plus the current password (it counts toward the sign-in rate limit).
+- **Auth Required**: Admin, plus the current password (it counts toward the sign-in rate limit).
 - **Request Body**: `{ "current_password": "...", "keep_old_hours": 24 }`. `keep_old_hours`
   is `24` (the old key keeps working for a day while nodes are updated) or `0`
   (it stops at once, for a key that may have leaked).
@@ -193,10 +208,20 @@ clicked, and never stores it in the browser.
 
 ### 2.7 Agent Key Status
 - **Endpoint**: `GET /api/agent-key/status`
-- **Auth Required**: Yes
+- **Auth Required**: Admin
 - **Response**: `{ "previous_valid_until": 1765400000.0, "on_old_key": ["nas"] }` while an
   old key is still accepted (`on_old_key` lists the nodes whose latest report used it),
   else `{ "previous_valid_until": null, "on_old_key": [] }`.
+
+### 2.8 Users
+Admin only. Every change below takes the admin's own password as
+`current_password` (`403` when wrong, `429` past the rate limit) and answers
+with the updated list.
+
+- **`GET /api/users`**: `[{ "username": "haziq", "role": "admin", "created_at": 1765300000.0, "sessions": 2, "you": true }, ...]`. `sessions` counts live sign-ins.
+- **`POST /api/users`**: `{ "username": "hermes", "password": "...", "role": "viewer", "current_password": "..." }`. `role` is `viewer` (the default) or `admin`; the same username and password limits as registration. `409` if the name is taken.
+- **`PUT /api/users/{username}/password`**: `{ "new_password": "...", "current_password": "..." }`. Signs that account out everywhere. Not for your own account (`400`: use 2.4b); `404` for an unknown name.
+- **`DELETE /api/users/{username}`**: body `{ "current_password": "..." }`. Removes the account and signs it out everywhere. Your own account cannot be removed (`400`), so an admin always remains; `404` for an unknown name.
 
 ---
 
@@ -542,9 +567,10 @@ Backups and scheduled jobs that report in. Each has a secret ping URL; the serve
 ### 3.11 Dashboard Backups
 Copies of this dashboard's own database. A node's agent (see the agent guide, 2.10) downloads one each night with the **backup key**, which can do nothing else; the shared agent key cannot read the database.
 
-- **`GET /api/backup`** (session): `{ "key": "...", "last": { "ok": true, "at": 1792838942.3, "detail": "homelab-dashboard-2026-10-24.db.gz, 48.6 MB, 14 kept in /var/backups/homelab-dashboard", "host": "haziq-apu2" }, "checkin_id": 3 }`. The key is made on first use; `last` is `null` until a node reports.
-- **`POST /api/backup/key`** (session): makes a new key and answers as above. The old key stops working at once.
-- **`GET /api/backup/snapshot`** (header `X-Backup-Key: <key>`, or a session): a consistent, integrity-checked, gzipped copy of the database (`application/gzip`, named `homelab-dashboard-YYYY-MM-DD.db.gz`), with its SHA-256 in the `X-Backup-SHA256` header. `401` without a valid key or session.
+- **`GET /api/backup`** (admin): `{ "key": "...", "last": { "ok": true, "at": 1792838942.3, "detail": "homelab-dashboard-2026-10-24.db.gz, 48.6 MB, 14 kept in /var/backups/homelab-dashboard", "host": "haziq-apu2" }, "checkin_id": 3 }`. The key is made on first use; `last` is `null` until a node reports.
+- **`POST /api/backup/key`** (admin): makes a new key and answers as above. The old key stops working at once.
+- **`GET /api/backup/snapshot`** (header `X-Backup-Key: <key>`): a consistent, integrity-checked, gzipped copy of the database (`application/gzip`, named `homelab-dashboard-YYYY-MM-DD.db.gz`), with its SHA-256 in the `X-Backup-SHA256` header. `401` without a valid key; a session is not enough.
+- **`POST /api/backup/download`** (admin): `{ "current_password": "..." }`, the same copy for a browser. The database holds every secret the dashboard has (password hashes, notification tokens, the agent and backup keys), so a session alone cannot take it: `400` without the password, `403` when it is wrong, `429` past the rate limit.
 - **`POST /api/backup/report`** (header `X-Backup-Key`): `{ "ok": true, "detail": "...", "host": "haziq-apu2" }`. Kept as `last`, and pinged into a built-in check-in, *Dashboard backup to <host>* (every day, 2 hours' grace), made on the first report: a failure alerts at once, and no successful report for 26 hours alerts as late.
 
 ---
@@ -561,7 +587,8 @@ Establishes a persistent, unidirectionally streamed HTTP connection.
   - `POST /api/stream/ticket` with `Authorization: Bearer <token>` →
     `{ "ticket": "…", "expires_in": 30 }`
   - A ticket opens one stream, within 30 seconds; get a new one for each
-    reconnect. A used, expired or made-up ticket gets `401`.
+    reconnect. A used, expired or made-up ticket gets `401`, and so does the
+    session token itself in the URL (`?token=`, accepted for a while by older pages).
 - **Session checks**: the stream ends within 30 seconds of its session being
   signed out, expiring or being replaced by a password change.
 - **Content-Type**: `text/event-stream`

@@ -29,7 +29,9 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
 - **🎨 Zero-Build Modern UI**: Built with vanilla ES6 JavaScript modules, HTML5 Canvas, and a token-driven CSS architecture. Zero `npm build`, Webpack, or framework bloat required.
 - **🔒 Multi-Layer Security**:
   - Administrative access secured with **PBKDF2-HMAC-SHA256** password hashing and 14-day bearer session tokens.
-  - First-run setup overlay automatically initializes the master admin account and locks subsequent registration.
+  - First-run setup overlay creates the first admin account (from the local network only) and locks registration; admins add more accounts under **Account → Users**, including **read-only** ones for scripts and agents.
+  - Sign-ins, and every re-check of the password, are rate limited; the database download asks for the password.
+  - A strict Content-Security-Policy: scripts only from the dashboard's own files.
   - Ingestion secured via a unique, cryptographically generated `X-Agent-Key` header.
 - **📊 30-Day SQLite History & Downsampling**: Lab-wide power consumption is logged every minute with automatic 30-day retention pruning. Features fast mathematical integer-bucketing downsampling (`6H`, `24H`, `7D`, `30D`).
 - **🖥️ Deep Hardware Instrumentation**:
@@ -216,7 +218,7 @@ Everything the dashboard knows (history, settings, notification tokens, logins) 
 ```bash
 sudo ./scripts/install-agent.sh --backup-dir /var/backups/homelab-dashboard --backup-key <key>
 ```
-The command, with the backup key filled in, is under **Dashboard backup** on the Alerts page. Each night after 03:00 (and straight away if today's copy is missing) the agent downloads a snapshot, checks its checksum and that it is a readable database, keeps the newest 14 as `homelab-dashboard-YYYY-MM-DD.db.gz`, and reports back. The reports feed a built-in check-in, *Dashboard backup to <node>*, so a failed backup alerts at once and a missing one after 26 hours. The backup key only reads snapshots; the shared agent key cannot. `--backup-dir none` turns it off, and **Download a backup now** saves a copy from the browser.
+The command, with the backup key filled in, is under **Dashboard backup** on the Alerts page. Each night after 03:00 (and straight away if today's copy is missing) the agent downloads a snapshot, checks its checksum and that it is a readable database, keeps the newest 14 as `homelab-dashboard-YYYY-MM-DD.db.gz`, and reports back. The reports feed a built-in check-in, *Dashboard backup to <node>*, so a failed backup alerts at once and a missing one after 26 hours. The backup key only reads snapshots; the shared agent key cannot. `--backup-dir none` turns it off, and **Download a backup now** saves a copy from the browser after asking for your password.
 
 To restore: stop the dashboard (`sudo systemctl stop homelab-dashboard`), unzip a copy over the database (`gunzip -c homelab-dashboard-2026-10-24.db.gz > backend/history.db`), and start it again.
 

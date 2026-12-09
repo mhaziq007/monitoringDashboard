@@ -644,7 +644,7 @@ function diskAlertSelect(hostname, mount) {
         return `<option value="${value ?? ''}"${value === set ? ' selected' : ''}>${label}</option>`;
     }).join('');
     return `
-        <label class="disk__alert" title="Alert when this disk is fuller than this">
+        <label class="disk__alert" data-admin title="Alert when this disk is fuller than this">
             Alert at
             <select data-disk-alert data-host="${esc(hostname)}" data-mount="${esc(mount)}">${options}</select>
         </label>`;

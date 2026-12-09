@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import ipaddress
 import json
 import math
@@ -53,7 +54,15 @@ RUNNING_COMMIT = read_git_commit()
 
 # No /docs, /redoc or /openapi.json: a public map of every endpoint helps
 # nobody but someone probing the server. docs/API_REFERENCE.md has the API.
-app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None)
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    await startup_event()
+    yield
+    await shutdown_event()
+
+
+app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan)
 
 # The pages are served from this same origin, so no CORS: other websites'
 # scripts get no readable answer from this API.
@@ -64,7 +73,15 @@ SECURITY_HEADERS = [
     (b"x-content-type-options", b"nosniff"),
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"same-origin"),
+    # Scripts only from this server's own files: no inline <script>, no
+    # onclick= attributes, no eval. A slip in escaping somewhere cannot then
+    # run anything. Inline styles stay allowed (the pages set widths and
+    # colours that way); fonts and icons come from Google Fonts and cdnjs.
     (b"content-security-policy",
+     b"default-src 'self'; script-src 'self'; "
+     b"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
+     b"font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
+     b"img-src 'self' data:; connect-src 'self'; "
      b"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"),
 ]
 
@@ -219,6 +236,11 @@ def init_db():
             )
         """)
         
+        user_columns = {row[1] for row in cursor.execute("PRAGMA table_info(users)")}
+        if "role" not in user_columns:
+            # Accounts from before roles were all admins.
+            cursor.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'")
+
         # Sessions table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS sessions (
@@ -307,6 +329,41 @@ def get_current_user(authorization: str = Header(None)) -> str:
             detail="Session has expired or is invalid"
         )
     return username
+
+# Roles. An admin can do everything. A viewer sees the dashboard (nodes,
+# services, alerts, history) but changes nothing and is shown no secret: no
+# agent or backup key, no notification settings, no check-in tokens and no
+# database download. Made for scripts and agents that only read.
+ROLES = ("admin", "viewer")
+
+def user_role(username: str) -> Optional[str]:
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        row = conn.execute("SELECT role FROM users WHERE username = ?", (username,)).fetchone()
+        conn.close()
+        return row[0] if row else None
+    except Exception:
+        return None
+
+def require_admin(current_user: str = Depends(get_current_user)) -> str:
+    """For anything that changes a setting or shows a secret."""
+    if user_role(current_user) != "admin":
+        raise HTTPException(status_code=403, detail="This account is read-only")
+    return current_user
+
+async def confirm_password(request: Request, username: str, password) -> None:
+    """Check the signed-in user's password again before a sensitive step,
+    against the same limits as signing in."""
+    if not isinstance(password, str) or not password:
+        raise HTTPException(status_code=400, detail="Enter your current password")
+    ip = client_ip(request)
+    wait = login_limiter.begin(ip, username, time.time())
+    if wait:
+        raise too_many_attempts(wait)
+    if await asyncio.to_thread(_check_password, username, password) is None:
+        # 403, not 401: the session is fine, and 401 would bounce the page to sign-in.
+        raise HTTPException(status_code=403, detail="Your current password is wrong")
+    login_limiter.succeeded(ip, username)
 
 def load_power_history_from_db():
     """Load the last 6 hours of power history from SQLite on startup."""
@@ -710,7 +767,6 @@ async def alerts_loop():
         except Exception as e:
             print(f"Error in alerts loop: {e}")
 
-@app.on_event("startup")
 async def startup_event():
     init_db()
     # Alerts still open from before a restart: tracked again, not re-sent.
@@ -727,7 +783,6 @@ async def startup_event():
     asyncio.create_task(check_services_loop())
     asyncio.create_task(alerts_loop())
 
-@app.on_event("shutdown")
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
     await persist_devices_snapshot()
@@ -816,7 +871,8 @@ def is_local_address(host: str) -> bool:
 
 @app.post("/api/auth/register")
 async def register(payload: dict, request: Request):
-    """First run only: creates the one admin account, then refuses. Only from
+    """First run only: creates the first admin account, then refuses (more
+    accounts are added from /api/users). Only from
     the local network, so a dashboard put online before its account was made
     cannot be claimed by whoever finds it first."""
     if not is_local_address(client_ip(request)):
@@ -843,8 +899,8 @@ async def register(payload: dict, request: Request):
             if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
                 conn.execute("ROLLBACK")
                 return False
-            conn.execute("INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
-                         (username, pw_hash, salt, time.time()))
+            conn.execute("INSERT INTO users (username, password_hash, salt, created_at, role) "
+                         "VALUES (?, ?, ?, ?, 'admin')", (username, pw_hash, salt, time.time()))
             conn.execute("COMMIT")
             return True
         finally:
@@ -870,7 +926,7 @@ async def login(payload: dict, request: Request):
 
 @app.get("/api/auth/me")
 async def who_am_i(current_user: str = Depends(get_current_user)):
-    return {"username": current_user}
+    return {"username": current_user, "role": await asyncio.to_thread(user_role, current_user)}
 
 @app.put("/api/auth/account")
 async def change_account(payload: dict, request: Request, current_user: str = Depends(get_current_user)):
@@ -945,6 +1001,116 @@ async def logout(payload: dict):
             pass
     return {"status": "ok"}
 
+# --- Users ----------------------------------------------------------------------
+# Managed by admins. Each change asks for the admin's own password again, and
+# signs the account it touches out everywhere.
+
+def _list_users(current_user: str) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        rows = conn.execute("""
+            SELECT u.username, u.role, u.created_at,
+                   (SELECT COUNT(*) FROM sessions s WHERE s.username = u.username AND s.expires_at > ?)
+            FROM users u ORDER BY u.created_at, u.username
+        """, (time.time(),)).fetchall()
+    finally:
+        conn.close()
+    return [{"username": name, "role": role, "created_at": created, "sessions": sessions,
+             "you": name == current_user} for name, role, created, sessions in rows]
+
+def _new_user_fields(payload: dict):
+    username, password = payload.get("username"), payload.get("password")
+    role = payload.get("role", "viewer")
+    if role not in ROLES:
+        raise HTTPException(status_code=400, detail='role must be "admin" or "viewer"')
+    problem = auth.username_problem(username)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    username = username.strip()
+    problem = auth.password_problem(password, username)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    return username, password, role
+
+@app.get("/api/users")
+async def list_users(current_user: str = Depends(require_admin)):
+    return await asyncio.to_thread(_list_users, current_user)
+
+@app.post("/api/users")
+async def add_user(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"username": "hermes", "password": "...", "role": "viewer" | "admin",
+    "current_password": "..."}; role defaults to viewer."""
+    username, password, role = _new_user_fields(payload)
+    await confirm_password(request, current_user, payload.get("current_password"))
+
+    def create() -> bool:
+        pw_hash, salt = auth.hash_password(password)
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            with conn:
+                conn.execute("INSERT INTO users (username, password_hash, salt, created_at, role) "
+                             "VALUES (?, ?, ?, ?, ?)", (username, pw_hash, salt, time.time(), role))
+            return True
+        except sqlite3.IntegrityError:
+            return False
+        finally:
+            conn.close()
+
+    if not await asyncio.to_thread(create):
+        raise HTTPException(status_code=409, detail="That username is taken")
+    return await asyncio.to_thread(_list_users, current_user)
+
+@app.put("/api/users/{username}/password")
+async def reset_user_password(username: str, payload: dict, request: Request,
+                              current_user: str = Depends(require_admin)):
+    """Set another account's password: {"new_password": "...", "current_password": "..."}."""
+    if username == current_user:
+        raise HTTPException(status_code=400, detail="Change your own password from Account")
+    new_password = payload.get("new_password")
+    problem = auth.password_problem(new_password, username)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+    await confirm_password(request, current_user, payload.get("current_password"))
+
+    def apply() -> bool:
+        pw_hash, salt = auth.hash_password(new_password)
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            with conn:
+                found = conn.execute("UPDATE users SET password_hash = ?, salt = ? WHERE username = ?",
+                                     (pw_hash, salt, username)).rowcount
+                conn.execute("DELETE FROM sessions WHERE username = ?", (username,))
+            return bool(found)
+        finally:
+            conn.close()
+
+    if not await asyncio.to_thread(apply):
+        raise HTTPException(status_code=404, detail="No such user")
+    return await asyncio.to_thread(_list_users, current_user)
+
+@app.delete("/api/users/{username}")
+async def remove_user(username: str, payload: dict, request: Request,
+                      current_user: str = Depends(require_admin)):
+    """{"current_password": "..."}. Your own account cannot be removed, so an
+    admin always remains."""
+    if username == current_user:
+        raise HTTPException(status_code=400, detail="You cannot remove your own account")
+    await confirm_password(request, current_user, payload.get("current_password"))
+
+    def remove() -> bool:
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            with conn:
+                found = conn.execute("DELETE FROM users WHERE username = ?", (username,)).rowcount
+                conn.execute("DELETE FROM sessions WHERE username = ?", (username,))
+            return bool(found)
+        finally:
+            conn.close()
+
+    if not await asyncio.to_thread(remove):
+        raise HTTPException(status_code=404, detail="No such user")
+    return await asyncio.to_thread(_list_users, current_user)
+
 # Per-disk alert thresholds, kept in the settings table as
 # {hostname: {mount: percent | "off"}}. A disk without an entry alerts at the
 # default (THRESHOLDS.disk in frontend/js/config.js).
@@ -961,7 +1127,7 @@ async def get_disk_alerts(current_user: str = Depends(get_current_user)):
     return await asyncio.to_thread(read_disk_alerts)
 
 @app.put("/api/settings/disk-alerts")
-async def set_disk_alert(payload: dict, current_user: str = Depends(get_current_user)):
+async def set_disk_alert(payload: dict, current_user: str = Depends(require_admin)):
     """Set one disk's threshold: a percent from 50 to 99, "off", or null for the default."""
     hostname, mount, trip = payload.get("hostname"), payload.get("mount"), payload.get("trip")
     if not isinstance(hostname, str) or not hostname or not isinstance(mount, str) or not mount:
@@ -997,7 +1163,7 @@ async def get_mutes(current_user: str = Depends(get_current_user)):
     return mutes.public(node_mutes)
 
 @app.put("/api/mutes/{hostname}")
-async def mute_node(hostname: str, payload: dict, current_user: str = Depends(get_current_user)):
+async def mute_node(hostname: str, payload: dict, current_user: str = Depends(require_admin)):
     """Mute a node's alerts: {"minutes": 60}, or {"until_back": true} for until
     it has gone down and come back (a reboot)."""
     if hostname not in devices:
@@ -1016,7 +1182,7 @@ async def mute_node(hostname: str, payload: dict, current_user: str = Depends(ge
     return mutes.public(node_mutes)
 
 @app.delete("/api/mutes/{hostname}")
-async def unmute_node(hostname: str, current_user: str = Depends(get_current_user)):
+async def unmute_node(hostname: str, current_user: str = Depends(require_admin)):
     if node_mutes.pop(hostname, None) is not None:
         await save_mutes()
         await refresh_mutes()
@@ -1028,14 +1194,14 @@ async def get_alerts(current_user: str = Depends(get_current_user)):
     return {"active": alert_engine.snapshot(), "history": history}
 
 @app.get("/api/settings/notifications")
-async def get_notification_settings(current_user: str = Depends(get_current_user)):
+async def get_notification_settings(current_user: str = Depends(require_admin)):
     return alerting.public_settings(await asyncio.to_thread(alerting.read_settings, DB_PATH))
 
 def _is_http_url(value) -> bool:
     return isinstance(value, str) and (value == "" or value.startswith(("http://", "https://")))
 
 @app.put("/api/settings/notifications")
-async def set_notification_settings(payload: dict, current_user: str = Depends(get_current_user)):
+async def set_notification_settings(payload: dict, current_user: str = Depends(require_admin)):
     """Update the fields present. A token of null (or absent) keeps the stored one; "" clears it."""
     ntfy = payload.get("ntfy") or {}
     telegram = payload.get("telegram") or {}
@@ -1084,7 +1250,7 @@ def _typed_or_saved(payload: dict, field: str, saved: str) -> str:
     return value.strip() if isinstance(value, str) and value.strip() else saved
 
 @app.post("/api/notifications/test")
-async def send_test_notification(payload: dict, current_user: str = Depends(get_current_user)):
+async def send_test_notification(payload: dict, current_user: str = Depends(require_admin)):
     """Send a test to one channel ("ntfy" unless "channel" says "telegram"). Values
     typed into the form are used, unsaved; anything left blank falls back to the
     saved settings, the token included."""
@@ -1116,7 +1282,7 @@ async def send_test_notification(payload: dict, current_user: str = Depends(get_
     return {"ok": True}
 
 @app.post("/api/notifications/telegram/chats")
-async def find_telegram_chats(payload: dict, current_user: str = Depends(get_current_user)):
+async def find_telegram_chats(payload: dict, current_user: str = Depends(require_admin)):
     """Chats that recently messaged the bot (typed token, or the saved one)."""
     settings = await asyncio.to_thread(alerting.read_settings, DB_PATH)
     token = _typed_or_saved(payload, "token", settings["telegram"]["token"])
@@ -1149,10 +1315,14 @@ def _checkin_fields(payload: dict, partial: bool) -> dict:
 
 @app.get("/api/checkins")
 async def get_checkins(current_user: str = Depends(get_current_user)):
-    return await asyncio.to_thread(checkins.list_all, DB_PATH, time.time())
+    checks = await asyncio.to_thread(checkins.list_all, DB_PATH, time.time())
+    if await asyncio.to_thread(user_role, current_user) != "admin":
+        for check in checks:
+            check.pop("token", None)   # the token alone is enough to report in
+    return checks
 
 @app.post("/api/checkins")
-async def add_checkin(payload: dict, current_user: str = Depends(get_current_user)):
+async def add_checkin(payload: dict, current_user: str = Depends(require_admin)):
     """{"name": "Backup to OCI", "every": 86400, "grace": 3600}, in seconds."""
     fields = _checkin_fields(payload, partial=False)
     check = await asyncio.to_thread(checkins.create, DB_PATH, fields["name"], fields["every"],
@@ -1161,7 +1331,7 @@ async def add_checkin(payload: dict, current_user: str = Depends(get_current_use
     return check
 
 @app.put("/api/checkins/{check_id}")
-async def edit_checkin(check_id: int, payload: dict, current_user: str = Depends(get_current_user)):
+async def edit_checkin(check_id: int, payload: dict, current_user: str = Depends(require_admin)):
     check = await asyncio.to_thread(checkins.update, DB_PATH, check_id, _checkin_fields(payload, partial=True))
     if check is None:
         raise HTTPException(status_code=404, detail="Unknown check-in")
@@ -1170,7 +1340,7 @@ async def edit_checkin(check_id: int, payload: dict, current_user: str = Depends
     return check
 
 @app.delete("/api/checkins/{check_id}")
-async def remove_checkin(check_id: int, current_user: str = Depends(get_current_user)):
+async def remove_checkin(check_id: int, current_user: str = Depends(require_admin)):
     if not await asyncio.to_thread(checkins.delete, DB_PATH, check_id):
         raise HTTPException(status_code=404, detail="Unknown check-in")
     await check_checkins_now()   # closes its alert, if it had one
@@ -1194,29 +1364,34 @@ async def checkin_ping(token: str, request: Request, outcome: str = "ok"):
 
 _snapshot_lock = asyncio.Lock()
 
-def _backup_caller(request: Request) -> bool:
-    """The backup key (a node's agent), or a signed-in browser."""
-    if backups.key_matches(DB_PATH, request.headers.get("X-Backup-Key")):
-        return True
-    authorization = request.headers.get("Authorization") or ""
-    return authorization.startswith("Bearer ") and bool(verify_session_token(authorization[7:]))
-
 @app.get("/api/backup")
-async def get_backup(current_user: str = Depends(get_current_user)):
+async def get_backup(current_user: str = Depends(require_admin)):
     return await asyncio.to_thread(backups.status, DB_PATH)
 
 @app.post("/api/backup/key")
-async def rotate_backup_key(current_user: str = Depends(get_current_user)):
+async def rotate_backup_key(current_user: str = Depends(require_admin)):
     """A new backup key; the node keeping backups needs it before its next run."""
     await asyncio.to_thread(backups.key, DB_PATH, True)
     return await asyncio.to_thread(backups.status, DB_PATH)
 
 @app.get("/api/backup/snapshot")
 async def backup_snapshot(request: Request):
-    """A gzipped, integrity-checked copy of the database, with its SHA-256 in
+    """For the node keeping backups, by the backup key: a gzipped,
+    integrity-checked copy of the database, with its SHA-256 in
     X-Backup-SHA256 so the receiver can check the download."""
-    if not _backup_caller(request):
+    if not backups.key_matches(DB_PATH, request.headers.get("X-Backup-Key")):
         raise HTTPException(status_code=401, detail="Wrong or missing backup key")
+    return await _snapshot_response()
+
+@app.post("/api/backup/download")
+async def backup_download(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """The same copy for a browser: {"current_password": "..."}. The database
+    holds every secret here (password hashes, tokens, keys), so a session
+    alone is not enough to take it away."""
+    await confirm_password(request, current_user, payload.get("current_password"))
+    return await _snapshot_response()
+
+async def _snapshot_response() -> FileResponse:
     async with _snapshot_lock:   # one at a time: each reads the whole database
         try:
             path, digest, size = await asyncio.to_thread(
@@ -1241,7 +1416,7 @@ async def backup_report(payload: dict, request: Request):
     return {"status": "ok"}
 
 @app.get("/api/auth/agent-key")
-async def get_agent_key_endpoint(current_user: str = Depends(get_current_user)):
+async def get_agent_key_endpoint(current_user: str = Depends(require_admin)):
     return {"agent_auth_key": get_agent_auth_key()}
 
 # --- Agent key rotation --------------------------------------------------------
@@ -1267,28 +1442,18 @@ def agent_key_status(now: float) -> dict:
     }
 
 @app.get("/api/agent-key/status")
-async def get_agent_key_status(current_user: str = Depends(get_current_user)):
+async def get_agent_key_status(current_user: str = Depends(require_admin)):
     return await asyncio.to_thread(agent_key_status, time.time())
 
 @app.post("/api/agent-key/rotate")
-async def rotate_agent_key(payload: dict, request: Request, current_user: str = Depends(get_current_user)):
+async def rotate_agent_key(payload: dict, request: Request, current_user: str = Depends(require_admin)):
     """A new agent key: {"current_password": "...", "keep_old_hours": 24 | 0}.
     Every node needs the new key; with keep_old_hours the old one still works
     for that long, otherwise nodes drop off until they have the new one."""
-    current_password = payload.get("current_password")
-    if not isinstance(current_password, str) or not current_password:
-        raise HTTPException(status_code=400, detail="Enter your current password")
     keep = payload.get("keep_old_hours", 0)
     if keep not in AGENT_KEY_GRACE_HOURS or isinstance(keep, bool):
         raise HTTPException(status_code=400, detail="keep_old_hours must be 0 or 24")
-
-    ip = client_ip(request)
-    wait = login_limiter.begin(ip, current_user, time.time())
-    if wait:
-        raise too_many_attempts(wait)
-    if await asyncio.to_thread(_check_password, current_user, current_password) is None:
-        raise HTTPException(status_code=403, detail="Your current password is wrong")
-    login_limiter.succeeded(ip, current_user)
+    await confirm_password(request, current_user, payload.get("current_password"))
 
     def rotate():
         now = time.time()
@@ -1359,7 +1524,7 @@ async def get_devices(current_user: str = Depends(get_current_user)):
     }
 
 @app.delete("/api/devices/{hostname}")
-async def forget_device(hostname: str, current_user: str = Depends(get_current_user)):
+async def forget_device(hostname: str, current_user: str = Depends(require_admin)):
     """Drop a retired or renamed node. One still running an agent comes back."""
     if devices.pop(hostname, None) is None:
         raise HTTPException(status_code=404, detail="Unknown device")
@@ -1525,14 +1690,8 @@ async def stream_ticket(authorization: str = Header(None), current_user: str = D
     return {"ticket": ticket, "expires_in": auth.StreamTickets.LIFETIME}
 
 @app.get("/api/stream")
-async def message_stream(request: Request, ticket: str = Query(None), token: str = Query(None)):
+async def message_stream(request: Request, ticket: str = Query(None)):
     session = stream_tickets.redeem(ticket, time.time())
-    if session is None and token:
-        # Pages from before tickets, still in a browser's cache, send the
-        # session token itself. They put it in the URL either way, so taking
-        # it adds no exposure; it only keeps them working until they reload.
-        # TODO: remove once every browser has picked up the ticket version.
-        session = auth.session_key(token)
     if not session or not await asyncio.to_thread(verify_session_key, session):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
