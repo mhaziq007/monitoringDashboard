@@ -1,19 +1,21 @@
 import asyncio
 import json
+import math
 import os
 import platform
 import re
+import secrets
 import sqlite3
 import time
 import urllib.error
 import urllib.request
-from typing import Dict, List
+from typing import Dict, List, Optional
 from fastapi import FastAPI, Request, Header, Query, HTTPException, Depends, status
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
+import auth
 import backups
 import checkins
 import alerting
@@ -48,16 +50,83 @@ def read_git_commit() -> str:
 # the checkout (and so the pages it serves) ahead of it.
 RUNNING_COMMIT = read_git_commit()
 
-app = FastAPI(title="Home Lab Dashboard API")
+# No /docs, /redoc or /openapi.json: a public map of every endpoint helps
+# nobody but someone probing the server. docs/API_REFERENCE.md has the API.
+app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None)
 
-# Enable CORS for development
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The pages are served from this same origin, so no CORS: other websites'
+# scripts get no readable answer from this API.
+
+MAX_BODY = 2 * 1024 * 1024   # far above any agent report; bounds what an anonymous caller can make us buffer
+
+SECURITY_HEADERS = [
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"same-origin"),
+    (b"content-security-policy",
+     b"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"),
+]
+
+
+class HardeningMiddleware:
+    """Security headers on every response, and a cap on request bodies.
+
+    Plain ASGI rather than @app.middleware("http"), which buffers responses
+    and so would break the event stream.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        length = dict(scope["headers"]).get(b"content-length", b"")
+        if length.isdigit() and int(length) > MAX_BODY:
+            response = PlainTextResponse("Request body too large", status_code=413)
+            return await response(scope, receive, send)
+
+        received = 0
+
+        async def capped_receive():
+            # Covers chunked bodies, which carry no Content-Length.
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_BODY:
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = list(message.get("headers", [])) + SECURITY_HEADERS
+            await send(message)
+
+        await self.app(scope, capped_receive, with_headers)
+
+
+app.add_middleware(HardeningMiddleware)
+
+# Failed sign-ins per client address and per username (auth.LoginLimiter).
+login_limiter = auth.LoginLimiter()
+
+
+def client_ip(request: Request) -> str:
+    """The caller's address. Behind a reverse proxy this is only the real
+    client when uvicorn trusts that proxy's X-Forwarded-For (it trusts
+    127.0.0.1 by default; see --forwarded-allow-ips in DEPLOYMENT_GUIDE.md)."""
+    return request.client.host if request.client else ""
+
+
+def too_many_attempts(wait: int) -> HTTPException:
+    minutes = math.ceil(wait / 60)
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=f"Too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
+        headers={"Retry-After": str(wait)},
+    )
 
 # In-memory store for device metrics
 # Key: hostname, Value: device metrics dict
@@ -150,7 +219,7 @@ def init_db():
             )
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)")
-        
+
         # Settings table
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS settings (
@@ -158,7 +227,15 @@ def init_db():
                 value TEXT
             )
         """)
-        
+
+        # Sessions used to be stored as the raw token; now only its hash is
+        # (auth.session_key). Hash the old rows once, so nobody is signed out.
+        if not cursor.execute("SELECT 1 FROM settings WHERE key = 'sessions_hashed'").fetchone():
+            rows = cursor.execute("SELECT token FROM sessions").fetchall()
+            cursor.executemany("UPDATE sessions SET token = ? WHERE token = ?",
+                               [(auth.session_key(t), t) for (t,) in rows])
+            cursor.execute("INSERT INTO settings (key, value) VALUES ('sessions_hashed', '1')")
+
         # Generate agent key if not exists
         cursor.execute("SELECT value FROM settings WHERE key = 'agent_auth_key'")
         row = cursor.fetchone()
@@ -184,7 +261,7 @@ def get_agent_auth_key() -> str:
     except Exception:
         return ""
 
-def verify_session_token(token: str) -> str:
+def verify_session_token(token: str) -> Optional[str]:
     """Verifies a session token. Returns username if valid, otherwise None."""
     if not token:
         return None
@@ -192,20 +269,24 @@ def verify_session_token(token: str) -> str:
         conn = sqlite3.connect(DB_PATH)
         cursor = conn.cursor()
         current_time = time.time()
-        cursor.execute("SELECT username FROM sessions WHERE token = ? AND expires_at > ?", (token, current_time))
+        cursor.execute("SELECT username FROM sessions WHERE token = ? AND expires_at > ?",
+                       (auth.session_key(token), current_time))
         row = cursor.fetchone()
         conn.close()
         return row[0] if row else None
     except Exception:
         return None
 
+def bearer_token(authorization: Optional[str]) -> str:
+    return authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
+
 def get_current_user(authorization: str = Header(None)) -> str:
-    if not authorization or not authorization.startswith("Bearer "):
+    token = bearer_token(authorization)
+    if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid authentication credentials"
         )
-    token = authorization.split(" ")[1]
     username = verify_session_token(token)
     if not username:
         raise HTTPException(
@@ -655,115 +736,183 @@ async def auth_status():
     """Check if any user exists in the system."""
     try:
         conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM users")
-        count = cursor.fetchone()[0]
+        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         conn.close()
         return {"users_exist": count > 0}
     except Exception as e:
-        return {"users_exist": False, "error": str(e)}
+        print(f"Error reading users: {e}")
+        return {"users_exist": False}
+
+def _open_session(conn, username: str) -> dict:
+    """Start a session for `username` on an open connection (the caller
+    commits), clearing out expired ones while it is there."""
+    now = time.time()
+    token = auth.new_session_token()
+    expires_at = now + auth.SESSION_DAYS * 86400
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
+    conn.execute("INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)",
+                 (auth.session_key(token), username, expires_at))
+    return {"token": token, "username": username, "expires_at": expires_at}
+
+def _session_for(username: str) -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        with conn:
+            session = _open_session(conn, username)
+    finally:
+        conn.close()
+    return {**session, "agent_auth_key": get_agent_auth_key()}
+
+def _check_password(username: str, password: str) -> Optional[str]:
+    """The stored username when the password is right, else None. Runs in a
+    thread: a check takes about as long on purpose, and must not stall the
+    event loop (and with it every live stream) while it does."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT username, password_hash, salt FROM users WHERE username = ?",
+                           (username,)).fetchone()
+        if row is None:
+            auth.burn_time(password)
+            return None
+        stored_name, stored_hash, salt = row
+        if not auth.verify_password(password, stored_hash, salt):
+            return None
+        if auth.needs_rehash(stored_hash):
+            new_hash, new_salt = auth.hash_password(password)
+            with conn:
+                conn.execute("UPDATE users SET password_hash = ?, salt = ? WHERE username = ?",
+                             (new_hash, new_salt, stored_name))
+        return stored_name
+    finally:
+        conn.close()
+
+def _credentials(payload: dict):
+    username, password = payload.get("username"), payload.get("password")
+    if not isinstance(username, str) or not username.strip() or not isinstance(password, str) or not password:
+        raise HTTPException(status_code=400, detail="Missing username or password")
+    return username.strip(), password
 
 @app.post("/api/auth/register")
 async def register(payload: dict):
-    username = payload.get("username")
-    password = payload.get("password")
-    
-    if not username or not password:
-        raise HTTPException(status_code=400, detail="Missing username or password")
-        
-    username = username.strip()
-    if len(username) < 3 or len(password) < 6:
-        raise HTTPException(status_code=400, detail="Username must be >= 3 chars, password >= 6 chars")
-        
-    try:
+    """First run only: creates the one admin account, then refuses."""
+    username, password = _credentials(payload)
+    problem = auth.username_problem(username) or auth.password_problem(password, username)
+    if problem:
+        raise HTTPException(status_code=400, detail=problem)
+
+    def user_count() -> int:
         conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM users")
-        user_count = cursor.fetchone()[0]
-        if user_count > 0:
-            conn.close()
-            raise HTTPException(status_code=403, detail="Registration is disabled. Admin user already exists.")
-            
-        import hashlib
-        import secrets
-        
-        # Hash password using PBKDF2-SHA256
-        salt = secrets.token_bytes(16)
-        pw_hash = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, 100000).hex()
-        salt_hex = salt.hex()
-        
-        cursor.execute(
-            "INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
-            (username, pw_hash, salt_hex, time.time())
-        )
-        conn.commit()
+        count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         conn.close()
-        
-        return await login(payload)
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+        return count
+
+    def create() -> bool:
+        pw_hash, salt = auth.hash_password(password)
+        conn = sqlite3.connect(DB_PATH, isolation_level=None)
+        try:
+            # IMMEDIATE takes the write lock first, so two first-run
+            # registrations cannot both see an empty table.
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
+                conn.execute("ROLLBACK")
+                return False
+            conn.execute("INSERT INTO users (username, password_hash, salt, created_at) VALUES (?, ?, ?, ?)",
+                         (username, pw_hash, salt, time.time()))
+            conn.execute("COMMIT")
+            return True
+        finally:
+            conn.close()
+
+    # Counted before hashing, so callers cannot make the server hash for free.
+    if await asyncio.to_thread(user_count) or not await asyncio.to_thread(create):
+        raise HTTPException(status_code=403, detail="Registration is disabled. Admin user already exists.")
+    return await asyncio.to_thread(_session_for, username)
 
 @app.post("/api/auth/login")
-async def login(payload: dict):
-    username = payload.get("username")
-    password = payload.get("password")
-    
-    if not username or not password:
-        raise HTTPException(status_code=400, detail="Missing username or password")
-        
-    try:
+async def login(payload: dict, request: Request):
+    username, password = _credentials(payload)
+    ip = client_ip(request)
+    wait = login_limiter.begin(ip, username, time.time())
+    if wait:
+        raise too_many_attempts(wait)
+    stored = await asyncio.to_thread(_check_password, username, password)
+    if stored is None:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    login_limiter.succeeded(ip, username)
+    return await asyncio.to_thread(_session_for, stored)
+
+@app.get("/api/auth/me")
+async def who_am_i(current_user: str = Depends(get_current_user)):
+    return {"username": current_user}
+
+@app.put("/api/auth/account")
+async def change_account(payload: dict, request: Request, current_user: str = Depends(get_current_user)):
+    """Change the username and/or password: {"current_password": "...",
+    "username": "new name", "new_password": "..."}; leave out what stays.
+    Every session is signed out, this one included; the answer carries a
+    fresh session for the browser that made the change."""
+    current_password = payload.get("current_password")
+    if not isinstance(current_password, str) or not current_password:
+        raise HTTPException(status_code=400, detail="Enter your current password")
+
+    new_username = payload.get("username")
+    if new_username is not None:
+        problem = auth.username_problem(new_username)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+        new_username = new_username.strip()
+    target = new_username or current_user
+
+    new_password = payload.get("new_password") or None
+    if new_password is not None:
+        problem = auth.password_problem(new_password, target)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+    if target == current_user and new_password is None:
+        raise HTTPException(status_code=400, detail="Nothing to change")
+
+    ip = client_ip(request)
+    wait = login_limiter.begin(ip, current_user, time.time())
+    if wait:
+        raise too_many_attempts(wait)
+
+    def apply():
         conn = sqlite3.connect(DB_PATH)
-        cursor = conn.cursor()
-        cursor.execute("SELECT password_hash, salt FROM users WHERE username = ?", (username.strip(),))
-        row = cursor.fetchone()
-        
-        if not row:
+        try:
+            row = conn.execute("SELECT password_hash, salt FROM users WHERE username = ?",
+                               (current_user,)).fetchone()
+            if row is None or not auth.verify_password(current_password, *row):
+                return "wrong"
+            if target != current_user and conn.execute(
+                    "SELECT 1 FROM users WHERE username = ?", (target,)).fetchone():
+                return "taken"
+            pw_hash, salt = auth.hash_password(new_password) if new_password is not None else row
+            with conn:
+                conn.execute("UPDATE users SET username = ?, password_hash = ?, salt = ? WHERE username = ?",
+                             (target, pw_hash, salt, current_user))
+                conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
+                session = _open_session(conn, target)
+            return session
+        finally:
             conn.close()
-            raise HTTPException(status_code=401, detail="Invalid username or password")
-            
-        stored_hash, salt_hex = row
-        salt = bytes.fromhex(salt_hex)
-        import hashlib
-        import secrets
-        
-        # Verify password
-        pw_hash = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, 100000).hex()
-        if pw_hash != stored_hash:
-            conn.close()
-            raise HTTPException(status_code=401, detail="Invalid username or password")
-            
-        # Create session token
-        token = secrets.token_hex(32)
-        # 14 days expiration
-        expires_at = time.time() + (14 * 24 * 3600)
-        cursor.execute("INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)", (token, username, expires_at))
-        conn.commit()
-        conn.close()
-        
-        agent_key = get_agent_auth_key()
-        
-        return {
-            "token": token,
-            "username": username,
-            "expires_at": expires_at,
-            "agent_auth_key": agent_key
-        }
-    except HTTPException as he:
-        raise he
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+    outcome = await asyncio.to_thread(apply)
+    if outcome == "wrong":
+        # 403, not 401: the session is fine, and 401 would bounce the page to sign-in.
+        raise HTTPException(status_code=403, detail="Your current password is wrong")
+    login_limiter.succeeded(ip, current_user)
+    if outcome == "taken":
+        raise HTTPException(status_code=409, detail="That username is taken")
+    return {**outcome, "agent_auth_key": get_agent_auth_key()}
 
 @app.post("/api/auth/logout")
 async def logout(payload: dict):
     token = payload.get("token")
-    if token:
+    if isinstance(token, str) and token:
         try:
             conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM sessions WHERE token = ?", (token,))
-            conn.commit()
+            with conn:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (auth.session_key(token),))
             conn.close()
         except Exception:
             pass
@@ -1074,7 +1223,7 @@ async def get_agent_key_endpoint(current_user: str = Depends(get_current_user)):
 @app.post("/api/report")
 async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     stored_key = get_agent_auth_key()
-    if not x_agent_key or x_agent_key != stored_key:
+    if not x_agent_key or not stored_key or not secrets.compare_digest(x_agent_key, stored_key):
         raise HTTPException(status_code=401, detail="Unauthorized agent key")
 
     hostname = data.get("hostname")
@@ -1264,6 +1413,8 @@ async def get_services_history(range: str = "24h", current_user: str = Depends(g
 async def get_services_endpoint(current_user: str = Depends(get_current_user)):
     return get_sanitized_services()
 
+STREAM_SESSION_RECHECK = 30   # seconds
+
 @app.get("/api/stream")
 async def message_stream(request: Request, token: str = Query(None)):
     username = verify_session_token(token)
@@ -1289,10 +1440,17 @@ async def message_stream(request: Request, token: str = Query(None)):
             yield f"event: services_init\ndata: {json.dumps(initial_services)}\n\n"
             yield f"event: alerts\ndata: {json.dumps(alert_engine.snapshot())}\n\n"
             yield f"event: mutes\ndata: {json.dumps(mutes.public(node_mutes))}\n\n"
-            
+
+            checked = time.time()
             while True:
                 if await request.is_disconnected():
                     break
+                # A stream outlives the request that opened it: end it once its
+                # session is signed out, expires or loses its password.
+                if time.time() - checked >= STREAM_SESSION_RECHECK:
+                    checked = time.time()
+                    if not await asyncio.to_thread(verify_session_token, token):
+                        break
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=10.0)
                     yield data

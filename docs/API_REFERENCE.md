@@ -7,7 +7,7 @@ This document provides a comprehensive specification for the **HomeLab Dashboard
 ## 1. Authentication & Security
 
 The API implements two layers of authentication:
-1. **User Session Authentication**: Employs HTTP Bearer tokens generated via PBKDF2-SHA256 password validation. Valid for 14 days.
+1. **User Session Authentication**: Employs HTTP Bearer tokens issued after a PBKDF2-HMAC-SHA256 password check (600,000 iterations). Valid for 14 days. The database stores only a SHA-256 hash of each token.
 2. **Agent Verification**: Validates telemetry submissions using a unique shared `X-Agent-Key` header generated on the server.
 
 ### Headers
@@ -16,6 +16,22 @@ The API implements two layers of authentication:
 | :--- | :--- | :--- |
 | `Authorization` | `Bearer <session_token_hex>` | Required for authenticated browser API requests. |
 | `X-Agent-Key` | `3e809ca82bd1b490df35696e25314821` | Required for metric ingestion requests from `agent.py`. |
+
+### Sign-in rate limit
+
+Sign-ins (`/api/auth/login`) and current-password checks (`PUT /api/auth/account`)
+are limited to **5 failed attempts per client address** and **20 per username**
+in any 15 minutes. Past that the server answers `429 Too Many Requests` with a
+`Retry-After` header (seconds), even for the right password, until the oldest
+failure is 15 minutes old. A successful sign-in clears that address's and
+username's record. The record is kept in memory, so a restart clears it too.
+
+### Other limits
+
+- Request bodies over 2 MB are refused with `413`.
+- There are no `/docs`, `/redoc` or `/openapi.json` pages, and no CORS headers.
+- Every response carries `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: same-origin` and a `Content-Security-Policy` with `frame-ancestors 'none'`.
 
 ---
 
@@ -52,8 +68,8 @@ Registers the single master administrative account. Once an admin user exists, t
 }
 ```
 - **Constraints**:
-  - `username` must be $\ge 3$ characters.
-  - `password` must be $\ge 6$ characters.
+  - `username`: 3 to 64 characters.
+  - `password`: 10 to 256 characters, and not the username.
 - **Success Response**: `200 OK` (Automatically logs the user in)
 ```json
 {
@@ -92,6 +108,7 @@ Authenticates an administrator and creates a new 14-day session.
 ```
 - **Error Responses**:
   - `401 Unauthorized`: Invalid username or password.
+  - `429 Too Many Requests`: Too many failed attempts (see the rate limit above); `Retry-After` says how long to wait.
 
 ---
 
@@ -112,6 +129,35 @@ Destroys the active session token in the database.
   "status": "ok"
 }
 ```
+
+---
+
+### 2.4a Current User
+- **Endpoint**: `GET /api/auth/me`
+- **Auth Required**: Yes
+- **Response**: `{ "username": "admin" }`
+
+---
+
+### 2.4b Change Username or Password
+- **Endpoint**: `PUT /api/auth/account`
+- **Auth Required**: Yes
+- **Request Body**: the current password, plus whichever of the two changes:
+```json
+{
+  "current_password": "SecurePassword123",
+  "username": "haziq",
+  "new_password": "a-longer-passphrase"
+}
+```
+- **Success Response**: `200 OK`, the same shape as a login. Every session of the
+  account is signed out, the caller's included; the response carries a fresh
+  session for the browser that made the change.
+- **Error Responses**:
+  - `400 Bad Request`: No current password, nothing to change, or a username/password outside the limits above.
+  - `403 Forbidden`: The current password is wrong (not `401`: the session itself is fine).
+  - `409 Conflict`: The username is taken.
+  - `429 Too Many Requests`: Too many wrong current passwords.
 
 ---
 

@@ -80,7 +80,7 @@ def client(tmp_path, monkeypatch):
     main.devices.clear()
     main.node_mutes.clear()
     c = TestClient(main.app)
-    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret123"}).json()["token"]
+    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret-1234"}).json()["token"]
     c.headers["Authorization"] = f"Bearer {token}"
     return c
 

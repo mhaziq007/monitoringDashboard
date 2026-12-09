@@ -1442,6 +1442,23 @@ body.is-arranging * {
     min-height: 0;
 }
 
+/* The same card as a dialog over the page (account settings). */
+.auth--dialog {
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.auth--dialog .auth__card {
+    position: relative;
+    max-height: 100%;
+    overflow-y: auto;
+}
+
+.auth__close {
+    position: absolute;
+    top: var(--s-4);
+    right: var(--s-4);
+}
+
 /* A service that fails its probe is down, not merely quiet, so it gets the
    critical dot rather than the neutral one a stale node card uses. */
 .service[data-state='offline'] .status {

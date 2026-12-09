@@ -18,7 +18,7 @@ def client(tmp_path, monkeypatch):
     # Not used as a context manager, so the startup tasks (pings, service
     # probes) never start and nothing reaches the network.
     c = TestClient(main.app)
-    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret123"}).json()["token"]
+    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret-1234"}).json()["token"]
     c.headers["Authorization"] = f"Bearer {token}"
     return c
 
@@ -93,7 +93,7 @@ def test_older_databases_gain_the_fleet_columns(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", path)
     main.init_db()
     c = TestClient(main.app)
-    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret123"}).json()["token"]
+    token = c.post("/api/auth/register", json={"username": "tester", "password": "secret-1234"}).json()["token"]
     points = c.get("/api/power-history?range=24h", headers={"Authorization": f"Bearer {token}"}).json()
     assert points[0]["power"] == 42 and points[0]["cpu"] is None and points[0]["net_up"] is None
 
