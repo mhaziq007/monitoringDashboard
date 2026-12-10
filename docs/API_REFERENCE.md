@@ -223,6 +223,26 @@ with the updated list.
 - **`PUT /api/users/{username}/password`**: `{ "new_password": "...", "current_password": "..." }`. Signs that account out everywhere. Not for your own account (`400`: use 2.4b); `404` for an unknown name.
 - **`DELETE /api/users/{username}`**: body `{ "current_password": "..." }`. Removes the account and signs it out everywhere. Your own account cannot be removed (`400`), so an admin always remains; `404` for an unknown name.
 
+### 2.8a Signed-in Sessions
+Every account sees and signs out its own sessions; admins see everyone's and
+can sign out any of them. No password is asked: signing out only takes access
+away. Each session keeps when it started, when it was last used (noted at most
+once a minute, and while a dashboard stream is open) and the address and
+browser it was last used from. A signed-out session's open streams end within
+30 seconds.
+
+- **`GET /api/sessions`** (`?all=true` for every account, admins only): most recently used first.
+  ```json
+  [{ "id": "3f9c2a7e1b4d8c60", "username": "haziq", "created_at": 1765300000.0, "last_seen": 1765303600.0,
+     "ip": "81.2.69.160", "user_agent": "Mozilla/5.0 ...", "expires_at": 1766509600.0, "current": true }]
+  ```
+  `id` is the start of the stored hash of the token: it names the session and is no credential. Sessions from before this was added show `null` for `created_at` and `last_seen` until they are next used.
+- **`DELETE /api/sessions/{id}`**: sign out one session, your own (or anyone's, for an admin). `404` when there is no such live session.
+- **`POST /api/sessions/revoke-others`**: sign your account out everywhere but the browser making the call: `{ "revoked": 2 }`.
+- **`DELETE /api/users/{username}/sessions`**: admins: sign another account out everywhere: `{ "revoked": 1 }`. Not for your own account (`400`).
+
+Each of these is recorded in the audit log (2.9).
+
 ### 2.9 Security Audit Log
 Admin only (`403` for viewers). Every sign-in and failed attempt, lockouts,
 sign-outs, wrong passwords before a sensitive step, and changes to accounts,
@@ -237,7 +257,7 @@ every 15 minutes), also send a notification to the channels in 3.7.
      "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
      "user_agent": "python-requests/2.31", "detail": "" }]
   ```
-  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
 - **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
 
 The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.

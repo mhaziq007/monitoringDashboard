@@ -1576,6 +1576,10 @@ body.is-arranging * {
     font-size: var(--t-11);
 }
 
+/* A signed-in session on the Security page: the sign-out button sits at the end. */
+.session-row { align-items: center; }
+.session-row .alert-row__title .badge { margin-left: var(--s-1); vertical-align: 1px; }
+
 .alert-empty {
     display: flex;
     align-items: center;

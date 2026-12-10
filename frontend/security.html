@@ -33,7 +33,7 @@
             <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link is-active" href="security.html" data-admin><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
+            <a class="nav__link is-active" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
         </nav>
 
         <div class="topbar__right">
@@ -61,15 +61,26 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Security</h1>
-            <p class="page-head__sub">Who signed in, from where, and every change to accounts, keys and alert settings.</p>
+            <p class="page-head__sub">Where you are signed in, who signed in from where, and every change to accounts, keys and alert settings.</p>
         </div>
     </div>
 
-    <div class="empty" id="viewer-note" hidden>
-        <span class="empty__icon"><i class="fa-solid fa-lock"></i></span>
-        <p class="empty__title">Admins only</p>
-        <p class="empty__sub">The security log shows addresses and account activity, so only admin accounts can see it.</p>
+    <div class="section-head">
+        <div>
+            <h2 class="section-head__title">Signed-in sessions</h2>
+            <p class="section-head__sub" id="sessions-sub">Every browser and script signed in to your account</p>
+        </div>
+        <div class="section-head__tools">
+            <div class="segmented" id="sessions-scope" data-admin>
+                <button type="button" class="is-active" data-scope="mine">Mine</button>
+                <button type="button" data-scope="all">Everyone</button>
+            </div>
+            <button type="button" class="btn btn--quiet btn--small" id="sessions-others">
+                <i class="fa-solid fa-right-from-bracket"></i>Sign out other sessions
+            </button>
+        </div>
     </div>
+    <div class="alert-list" id="sessions-list"></div>
 
     <div data-admin>
         <div class="fleet">

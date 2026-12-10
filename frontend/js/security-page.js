@@ -1,9 +1,12 @@
-/* Security page: the audit log of sign-ins and sensitive changes (admins only). */
+/* Security page: your signed-in sessions (everyone), and the audit log of
+   sign-ins and sensitive changes (admins only). */
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
-import { getJson } from './api.js';
+import { api, getJson } from './api.js';
+import { logout } from './auth.js';
+import { toast } from './toast.js';
 import { esc, ago } from './format.js';
 import { isAdmin } from './role.js';
 
@@ -25,6 +28,8 @@ const ICONS = {
     backup_key_rotated: 'fa-arrows-rotate',
     backup_downloaded: 'fa-download',
     notifications_changed: 'fa-bell',
+    session_revoked: 'fa-plug-circle-xmark',
+    sessions_revoked: 'fa-plug-circle-xmark',
 };
 
 let filter = 'all';
@@ -124,7 +129,141 @@ async function loadSummary() {
     }
 }
 
+// --- Signed-in sessions --------------------------------------------------------
+
+let scope = 'mine';
+let sessionRows = [];
+
+function deviceIcon(agent) {
+    const a = (agent || '').toLowerCase();
+    if (/iphone|android|ipad|mobile/.test(a)) return 'fa-mobile-screen';
+    if (/curl|python|wget|go-http|node/.test(a)) return 'fa-terminal';
+    return 'fa-display';
+}
+
+function sessionRow(s) {
+    const now = Date.now() / 1000;
+    const seen = s.current ? 'active now' : s.last_seen ? `last active ${ago(now - s.last_seen)}` : 'not used since the update';
+    const meta = [
+        `<span title="${esc(s.ip)}">${esc(s.ip || 'no address yet')}</span>`,
+        esc(seen),
+        s.created_at ? `signed in ${esc(when(s.created_at).split(' · ')[0])}` : '',
+    ].filter(Boolean).join(' · ');
+    return `
+        <div class="alert-row session-row" data-severity="info" data-open="false">
+            <span class="alert-row__icon"><i class="fa-solid ${deviceIcon(s.user_agent)}"></i></span>
+            <div class="alert-row__body">
+                <div class="alert-row__title" title="${esc(s.user_agent)}">${esc(client(s.user_agent))}${
+                    s.current ? ' <span class="badge badge--muted">This browser</span>' : ''}</div>
+                <div class="alert-row__meta">${meta}</div>
+            </div>
+            <button type="button" class="btn btn--quiet btn--small" data-revoke="${esc(s.id)}"
+                    data-current="${s.current}">Sign out</button>
+        </div>`;
+}
+
+function renderSessions() {
+    const list = $('sessions-list');
+    $('sessions-sub').textContent = scope === 'all'
+        ? 'Every account\'s signed-in browsers and scripts'
+        : 'Every browser and script signed in to your account';
+    $('sessions-others').hidden = scope === 'all' || sessionRows.length < 2;
+    if (!sessionRows.length) {
+        list.innerHTML = '<div class="alert-empty">No live sessions</div>';
+        return;
+    }
+    if (scope === 'mine') {
+        list.innerHTML = sessionRows.map(sessionRow).join('');
+        return;
+    }
+    const users = new Map();
+    sessionRows.forEach((s) => {
+        if (!users.has(s.username)) users.set(s.username, []);
+        users.get(s.username).push(s);
+    });
+    list.innerHTML = [...users.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([user, items]) => {
+        const yours = items.some((s) => s.current);
+        return `
+            <section class="service-group">
+                <div class="service-group__head">
+                    <span class="service-group__title">${esc(user)}${yours ? ' (you)' : ''}</span>
+                    <span class="service-group__count">${items.length}</span>
+                    <span class="service-group__rule"></span>
+                    ${yours ? '' : `<button type="button" class="link-btn" data-revoke-user="${esc(user)}">Sign out everywhere</button>`}
+                </div>
+                <div class="alert-list" style="padding-bottom: 0">${items.map(sessionRow).join('')}</div>
+            </section>`;
+    }).join('');
+}
+
+async function loadSessions() {
+    try {
+        sessionRows = await getJson(`/api/sessions${scope === 'all' ? '?all=true' : ''}`);
+        renderSessions();
+    } catch (err) {
+        console.error('Sessions request failed:', err);
+    }
+}
+
+async function send(path, method, success) {
+    const response = await api(path, { method });
+    if (!response.ok) {
+        const detail = (await response.json().catch(() => ({}))).detail;
+        toast(detail || `Could not do that (${response.status})`);
+        return false;
+    }
+    toast(success, { tone: 'ok' });
+    return true;
+}
+
+function mountSessions() {
+    $('sessions-scope').addEventListener('click', (event) => {
+        const btn = event.target.closest('button');
+        if (!btn || btn.dataset.scope === scope) return;
+        scope = btn.dataset.scope;
+        document.querySelectorAll('#sessions-scope button').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+        });
+        loadSessions();
+    });
+
+    $('sessions-list').addEventListener('click', async (event) => {
+        const one = event.target.closest('[data-revoke]');
+        const user = event.target.closest('[data-revoke-user]');
+        if (one) {
+            if (one.dataset.current === 'true') {
+                if (confirm('Sign out this browser?')) logout();
+                return;
+            }
+            one.disabled = true;
+            if (await send(`/api/sessions/${encodeURIComponent(one.dataset.revoke)}`, 'DELETE', 'Session signed out')) {
+                loadSessions();
+                if (isAdmin()) loadLog();
+            } else {
+                one.disabled = false;
+            }
+        } else if (user) {
+            const name = user.dataset.revokeUser;
+            if (!confirm(`Sign ${name} out of every browser and script?`)) return;
+            if (await send(`/api/users/${encodeURIComponent(name)}/sessions`, 'DELETE', `${name} signed out everywhere`)) {
+                loadSessions();
+                loadLog();
+            }
+        }
+    });
+
+    $('sessions-others').addEventListener('click', async () => {
+        if (!confirm('Sign out every other browser and script on your account? This one stays signed in.')) return;
+        if (await send('/api/sessions/revoke-others', 'POST', 'Other sessions signed out')) {
+            loadSessions();
+            if (isAdmin()) loadLog();
+        }
+    });
+}
+
 async function refresh() {
+    await loadSessions();
+    if (!isAdmin()) return;
     // Only the newest page is refreshed, so older pages already loaded stay put.
     if (rows.length <= PAGE) await loadLog();
     await loadSummary();
@@ -135,8 +274,10 @@ async function start() {
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
 
+    mountSessions();
+    setInterval(refresh, 30000);
     if (!isAdmin()) {
-        $('viewer-note').hidden = false;
+        await loadSessions();
         return;
     }
 
@@ -151,8 +292,7 @@ async function start() {
     });
     $('audit-more').addEventListener('click', () => loadLog({ append: true }));
 
-    await Promise.all([loadLog(), loadSummary()]);
-    setInterval(refresh, 30000);
+    await Promise.all([loadSessions(), loadLog(), loadSummary()]);
 }
 
 start();

@@ -179,5 +179,10 @@ class StreamTickets:
             return None
         return found[0]
 
+    def forget(self, session: str):
+        """Drop the tickets of a session that was just signed out."""
+        for ticket in [t for t, (key, _) in self._tickets.items() if key == session]:
+            del self._tickets[ticket]
+
     def clear(self):
         self._tickets.clear()

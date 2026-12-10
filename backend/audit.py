@@ -27,6 +27,8 @@ EVENTS: Dict[str, Tuple[str, str]] = {
     "login_locked": ("Locked out after failed sign-ins", "warn"),
     "register": ("Created the first admin account", "info"),
     "logout": ("Signed out", "info"),
+    "session_revoked": ("Signed out a session", "info"),
+    "sessions_revoked": ("Signed out sessions", "info"),
     "password_check_failed": ("Wrong password before a sensitive step", "warn"),
     "account_changed": ("Changed own account", "info"),
     "user_added": ("Added a user", "info"),

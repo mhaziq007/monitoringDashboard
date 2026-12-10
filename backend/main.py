@@ -23,6 +23,7 @@ import backups
 import checkins
 import alerting
 import mutes
+import sessions as session_store
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -308,6 +309,7 @@ def init_db():
             )
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)")
+        session_store.migrate(cursor)
 
         # Settings table
         cursor.execute("""
@@ -373,7 +375,7 @@ def verify_session_key(key: str) -> Optional[str]:
 def bearer_token(authorization: Optional[str]) -> str:
     return authorization[7:] if authorization and authorization.startswith("Bearer ") else ""
 
-def get_current_user(authorization: str = Header(None)) -> str:
+def get_current_user(request: Request, authorization: str = Header(None)) -> str:
     token = bearer_token(authorization)
     if not token:
         raise HTTPException(
@@ -386,6 +388,11 @@ def get_current_user(authorization: str = Header(None)) -> str:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has expired or is invalid"
         )
+    try:
+        session_store.touch(DB_PATH, auth.session_key(token), client_ip(request),
+                            request.headers.get("user-agent", ""), time.time())
+    except Exception as e:
+        print(f"Could not note session use: {e}")
     return username
 
 # Roles. An admin can do everything. A viewer sees the dashboard (nodes,
@@ -875,22 +882,27 @@ async def auth_status():
         print(f"Error reading users: {e}")
         return {"users_exist": False}
 
-def _open_session(conn, username: str) -> dict:
+def _client(request: Request) -> tuple:
+    """(address, User-Agent) to keep with a new session."""
+    return client_ip(request), session_store._clip(request.headers.get("user-agent", ""))
+
+def _open_session(conn, username: str, client: tuple = ("", "")) -> dict:
     """Start a session for `username` on an open connection (the caller
     commits), clearing out expired ones while it is there."""
     now = time.time()
     token = auth.new_session_token()
     expires_at = now + auth.SESSION_DAYS * 86400
     conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
-    conn.execute("INSERT INTO sessions (token, username, expires_at) VALUES (?, ?, ?)",
-                 (auth.session_key(token), username, expires_at))
+    conn.execute("INSERT INTO sessions (token, username, expires_at, created_at, last_seen, ip, user_agent) "
+                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                 (auth.session_key(token), username, expires_at, now, now, *client))
     return {"token": token, "username": username, "expires_at": expires_at}
 
-def _session_for(username: str) -> dict:
+def _session_for(username: str, client: tuple = ("", "")) -> dict:
     conn = sqlite3.connect(DB_PATH)
     try:
         with conn:
-            session = _open_session(conn, username)
+            session = _open_session(conn, username, client)
     finally:
         conn.close()
     return session
@@ -973,7 +985,7 @@ async def register(payload: dict, request: Request):
     # Counted before hashing, so callers cannot make the server hash for free.
     if await asyncio.to_thread(user_count) or not await asyncio.to_thread(create):
         raise HTTPException(status_code=403, detail="Registration is disabled. Admin user already exists.")
-    session = await asyncio.to_thread(_session_for, username)
+    session = await asyncio.to_thread(_session_for, username, _client(request))
     # Recorded as a sign-in too, so this address is known and the next sign-in from it is not "new".
     await audit_event(request, "register", username=username)
     await audit_event(request, "login_ok", username=username)
@@ -992,7 +1004,7 @@ async def login(payload: dict, request: Request):
         await audit_event(request, "login_failed", username=username)
         raise HTTPException(status_code=401, detail="Invalid username or password")
     login_limiter.succeeded(ip, username)
-    session = await asyncio.to_thread(_session_for, stored)
+    session = await asyncio.to_thread(_session_for, stored, _client(request))
     if await audit_event(request, "login_ok", username=stored) and not is_local_address(ip):
         _in_background(deliver(
             "New sign-in address",
@@ -1033,6 +1045,7 @@ async def change_account(payload: dict, request: Request, current_user: str = De
         raise HTTPException(status_code=400, detail="Nothing to change")
 
     ip = client_ip(request)
+    client = _client(request)
     wait = login_limiter.begin(ip, current_user, time.time())
     if wait:
         await audit_lockout(request, current_user, wait, "change account")
@@ -1053,7 +1066,7 @@ async def change_account(payload: dict, request: Request, current_user: str = De
                 conn.execute("UPDATE users SET username = ?, password_hash = ?, salt = ? WHERE username = ?",
                              (target, pw_hash, salt, current_user))
                 conn.execute("DELETE FROM sessions WHERE username = ?", (current_user,))
-                session = _open_session(conn, target)
+                session = _open_session(conn, target, client)
             return session
         finally:
             conn.close()
@@ -1105,6 +1118,56 @@ async def get_audit(limit: int = Query(100, ge=1, le=audit.PAGE_MAX), before: Op
 async def get_audit_summary(current_user: str = Depends(require_admin)):
     return {**await asyncio.to_thread(audit.summary, DB_PATH, time.time()),
             "retention_days": audit.RETENTION_DAYS}
+
+# --- Signed-in sessions (sessions.py) ---------------------------------------------
+# Everyone sees and signs out their own; admins see everyone's and can sign
+# out any of them. No password is asked: signing out only ever takes access away.
+
+@app.get("/api/sessions")
+async def list_sessions(all: bool = False, authorization: str = Header(None),
+                        current_user: str = Depends(get_current_user)):
+    """Your live sessions; ?all=true lists every account's (admins only)."""
+    if all and await asyncio.to_thread(user_role, current_user) != "admin":
+        raise HTTPException(status_code=403, detail="This account is read-only")
+    return await asyncio.to_thread(session_store.listing, DB_PATH, time.time(),
+                                   auth.session_key(bearer_token(authorization)),
+                                   None if all else current_user)
+
+@app.delete("/api/sessions/{sid}")
+async def revoke_session(sid: str, request: Request, current_user: str = Depends(get_current_user)):
+    """Sign out one session: your own, or anyone's for an admin. Revoking the
+    session making the call signs this browser out."""
+    owner = None if await asyncio.to_thread(user_role, current_user) == "admin" else current_user
+    gone = await asyncio.to_thread(session_store.revoke, DB_PATH, sid, time.time(), owner)
+    if gone is None:
+        raise HTTPException(status_code=404, detail="No such session (it may have ended already)")
+    stream_tickets.forget(gone["key"])
+    await audit_event(request, "session_revoked", username=gone["username"], actor=current_user,
+                      detail=f"session from {gone['ip'] or 'an unknown address'}")
+    return {"status": "ok"}
+
+@app.post("/api/sessions/revoke-others")
+async def revoke_other_sessions(request: Request, authorization: str = Header(None),
+                                current_user: str = Depends(get_current_user)):
+    """Sign your account out everywhere except this browser."""
+    count = await asyncio.to_thread(session_store.revoke_others, DB_PATH, current_user,
+                                    auth.session_key(bearer_token(authorization)))
+    if count:
+        await audit_event(request, "sessions_revoked", username=current_user, actor=current_user,
+                          detail=f"{count} other session{'s' if count != 1 else ''}")
+    return {"revoked": count}
+
+@app.delete("/api/users/{username}/sessions")
+async def revoke_user_sessions(username: str, request: Request, current_user: str = Depends(require_admin)):
+    """Sign an account out everywhere (admins). For your own account, use
+    revoke-others, which keeps you signed in here."""
+    if username == current_user:
+        raise HTTPException(status_code=400, detail="Use \"Sign out other sessions\" for your own account")
+    count = await asyncio.to_thread(session_store.revoke_all, DB_PATH, username)
+    if count:
+        await audit_event(request, "sessions_revoked", username=username, actor=current_user,
+                          detail=f"all {count} session{'s' if count != 1 else ''}")
+    return {"revoked": count}
 
 # --- Users ----------------------------------------------------------------------
 # Managed by admins. Each change asks for the admin's own password again, and
@@ -1853,6 +1916,10 @@ async def message_stream(request: Request, ticket: str = Query(None)):
                     checked = time.time()
                     if not await asyncio.to_thread(verify_session_key, session):
                         break
+                    # An open dashboard counts as using the session.
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(session_store.touch, DB_PATH, session, client_ip(request),
+                                                request.headers.get("user-agent", ""), checked)
                 try:
                     data = await asyncio.wait_for(queue.get(), timeout=10.0)
                     yield data
