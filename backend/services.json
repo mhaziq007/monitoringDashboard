@@ -136,5 +136,101 @@
         "url": "http://192.168.0.106:7575",
         "icon": "fa-house",
         "category": "Dashboards"
+    },
+    {
+        "name": "Tdarr",
+        "url": "http://192.168.0.104:8265",
+        "icon": "fa-gears",
+        "category": "Media"
+    },
+    {
+        "name": "Explo",
+        "url": "http://192.168.0.104:7288",
+        "icon": "fa-record-vinyl",
+        "category": "Arr Stack"
+    },
+    {
+        "name": "OmniRoute",
+        "url": "https://drogon.tailc74a33.ts.net:20128",
+        "icon": "fa-route",
+        "category": "AI"
+    },
+    {
+        "name": "Open WebUI",
+        "url": "https://drogon.tailc74a33.ts.net",
+        "icon": "fa-comments",
+        "category": "AI"
+    },
+    {
+        "name": "AdGuard Home",
+        "url": "http://192.168.0.105:80",
+        "icon": "fa-shield",
+        "category": "Network"
+    },
+    {
+        "name": "AdGuard Home (norbert3)",
+        "url": "http://192.168.0.108:3000",
+        "icon": "fa-shield",
+        "category": "Network"
+    },
+    {
+        "name": "Router (OpenWrt)",
+        "url": "https://192.168.0.250",
+        "icon": "fa-wifi",
+        "category": "Network"
+    },
+    {
+        "name": "Backrest",
+        "url": "http://192.168.0.105:9898",
+        "icon": "fa-box-archive",
+        "category": "Backups"
+    },
+    {
+        "name": "Dozzle",
+        "url": "http://192.168.0.108:8888",
+        "icon": "fa-file-lines",
+        "category": "Monitoring"
+    },
+    {
+        "name": "Scrutiny",
+        "url": "http://192.168.0.108:8080",
+        "icon": "fa-hard-drive",
+        "category": "Monitoring"
+    },
+    {
+        "name": "Cockpit (drogon)",
+        "url": "https://192.168.0.104:9090",
+        "icon": "fa-server",
+        "category": "Servers"
+    },
+    {
+        "name": "Cockpit (griffin)",
+        "url": "https://192.168.0.105:9090",
+        "icon": "fa-server",
+        "category": "Servers"
+    },
+    {
+        "name": "Cockpit (norbert1)",
+        "url": "https://192.168.0.107:9090",
+        "icon": "fa-server",
+        "category": "Servers"
+    },
+    {
+        "name": "Cockpit (norbert2)",
+        "url": "https://192.168.0.106:9090",
+        "icon": "fa-server",
+        "category": "Servers"
+    },
+    {
+        "name": "Cockpit (norbert3)",
+        "url": "https://192.168.0.108:9090",
+        "icon": "fa-server",
+        "category": "Servers"
+    },
+    {
+        "name": "Cockpit (pegasus)",
+        "url": "https://192.168.0.100:9090",
+        "icon": "fa-server",
+        "category": "Servers"
     }
 ]
