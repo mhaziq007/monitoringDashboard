@@ -203,3 +203,92 @@ def test_without_pdh_the_agent_falls_back_to_powershell(monkeypatch):
     assert agent.windows_cpu_power() == pytest.approx(69.18812)
     assert agent.state.energy_meter is False
     assert "-NoProfile" in calls[0][0] and calls[0][1] == 5
+
+
+# --- "Check for updates now" ---------------------------------------------------
+
+class InlineThread:
+    """Runs the check when it starts, or holds it until release() for a running one."""
+    held = []
+
+    def __init__(self, target, daemon=None):
+        self.target = target
+
+    def start(self):
+        if InlineThread.hold:
+            InlineThread.held.append(self.target)
+        else:
+            self.target()
+
+
+@pytest.fixture
+def checks(monkeypatch):
+    monkeypatch.setattr(agent, "state", agent.AgentState())
+    monkeypatch.setattr(agent.threading, "Thread", InlineThread)
+    InlineThread.hold, InlineThread.held = False, []
+    runs = []
+    monkeypatch.setattr(agent, "run_os_check", lambda: runs.append("os"))
+    monkeypatch.setattr(agent, "run_docker_check", lambda: runs.append("docker"))
+    return runs
+
+
+def due(now=1e9):
+    agent.schedule_update_checks(now, True)
+
+
+def test_a_request_runs_both_checks_once_and_is_reported_done(checks):
+    due()                                    # the checks every agent runs at startup
+    agent.check_requested({"status": "ok"})  # first reply: nothing asked yet
+    assert checks == ["os", "docker"] and agent.update_check_status(True)["done"] is None
+    due()
+    assert checks == ["os", "docker"]        # nothing due
+    agent.check_requested({"status": "ok", "check_updates": 1765.5})
+    due()
+    assert checks == ["os", "docker", "os", "docker"]
+    assert agent.update_check_status(True) == {"done": 1765.5, "running": False}
+    agent.check_requested({"check_updates": 1765.5})   # the same request on every reply after
+    due()
+    assert len(checks) == 4
+
+
+def test_a_restarted_agent_does_not_check_twice_for_the_current_request(checks):
+    due()
+    agent.check_requested({"check_updates": 1765.5})   # asked before this agent started
+    due()
+    assert checks == ["os", "docker"]
+    assert agent.update_check_status(True)["done"] == 1765.5
+
+
+def test_a_request_during_a_running_check_waits_for_it(checks):
+    due()
+    agent.check_requested({})
+    InlineThread.hold = True
+    agent.state.last_docker_check = agent.state.last_update_check = 0
+    due()                                    # scheduled checks start, and are held
+    agent.check_requested({"check_updates": 2000.0})
+    due()                                    # both busy: not started twice
+    assert len(InlineThread.held) == 2
+    InlineThread.hold = False
+    for run in InlineThread.held:
+        run()
+    assert agent.update_check_status(True)["done"] is None   # they started before the request
+    due()
+    assert checks[-2:] == ["os", "docker"] and agent.update_check_status(True)["done"] == 2000.0
+
+
+def test_a_node_without_containers_is_done_after_its_os_check(checks):
+    agent.check_requested({})
+    agent.check_requested({"check_updates": 3000.0})
+    agent.start_check("os", agent.run_os_check)
+    assert agent.update_check_status(False)["done"] == 3000.0
+    assert agent.update_check_status(True)["done"] is None
+
+
+def test_a_failing_check_still_answers_the_request(checks, monkeypatch):
+    def broken():
+        raise RuntimeError("docker not running")
+    monkeypatch.setattr(agent, "run_docker_check", broken)
+    agent.check_requested({})
+    agent.check_requested({"check_updates": 4000.0})
+    due()
+    assert agent.update_check_status(True)["done"] == 4000.0

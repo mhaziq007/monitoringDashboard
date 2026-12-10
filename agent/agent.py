@@ -42,6 +42,13 @@ class AgentState:
         self.is_vm = False
         self.docker_updates = {}
         self.last_docker_check = 0.0
+        # "Check now" from the dashboard: the latest request's id, the request
+        # each kind of check last finished for, and the checks running now.
+        self.update_request = None
+        self.checked_for = {"os": None, "docker": None}
+        self.checking = set()
+        self.replied = False          # no reply from the dashboard yet
+        self.startup_request = None   # the request current when this agent started
         self.energy_meter = None   # WindowsEnergyMeter, or False once PDH has failed
 
 state = AgentState()
@@ -611,6 +618,7 @@ def get_docker_containers():
 
 # How often to ask the registries whether each container's image has moved
 # on. Manifest HEAD requests do not count against Docker Hub's pull limit.
+OS_UPDATE_INTERVAL = 4 * 3600
 DOCKER_UPDATE_INTERVAL = 6 * 3600
 
 MANIFEST_TYPES = ", ".join([
@@ -820,26 +828,7 @@ def gather_metrics():
     # Docker
     docker_containers = get_docker_containers()
     
-    # Check for pending OS updates asynchronously every 4 hours (14400s)
-    now = time.time()
-    if now - state.last_update_check >= 14400:
-        state.last_update_check = now
-        import threading
-        def run_check():
-            try:
-                state.pending_updates = query_pending_updates()
-            except Exception:
-                pass
-        threading.Thread(target=run_check, daemon=True).start()
-
-    if docker_containers and now - state.last_docker_check >= DOCKER_UPDATE_INTERVAL:
-        state.last_docker_check = now
-        def run_docker_check():
-            try:
-                state.docker_updates = check_docker_updates()
-            except Exception as e:
-                print(f"Docker update check failed: {e}")
-        threading.Thread(target=run_docker_check, daemon=True).start()
+    schedule_update_checks(time.time(), bool(docker_containers))
 
     return {
         "hostname": hostname,
@@ -862,8 +851,75 @@ def gather_metrics():
         "vpns": vpns,
         "docker_containers": docker_containers,
         "pending_updates": state.pending_updates,
+        "update_check": update_check_status(bool(docker_containers)),
         "is_vm": state.is_vm
     }
+
+def schedule_update_checks(now, has_docker):
+    """Pending OS updates every 4 hours, container images every 6, each in
+    the background; sooner when the dashboard asks (see check_requested)."""
+    if now - state.last_update_check >= OS_UPDATE_INTERVAL and start_check("os", run_os_check):
+        state.last_update_check = now
+    if has_docker and now - state.last_docker_check >= DOCKER_UPDATE_INTERVAL \
+            and start_check("docker", run_docker_check):
+        state.last_docker_check = now
+
+def update_check_status(has_docker):
+    """{"done": the request id once every check this node runs has run since
+    it, else null; "running": whether a check is running now}."""
+    kinds = ("os", "docker") if has_docker else ("os",)
+    request = state.update_request
+    done = request is not None and all(state.checked_for[k] == request for k in kinds)
+    return {"done": request if done else None, "running": bool(state.checking)}
+
+def run_os_check():
+    state.pending_updates = query_pending_updates()
+
+def run_docker_check():
+    state.docker_updates = check_docker_updates()
+
+STARTUP = object()   # stands for "the request current at startup" until the first reply
+
+def start_check(kind, run):
+    """Run one kind of update check in the background, unless it is running
+    already (then it is tried again on the next report). False if not started."""
+    if kind in state.checking:
+        return False
+    state.checking.add(kind)
+    # A check started after a request answers it. Those started before the
+    # first reply answer whichever request was current then.
+    covers = state.update_request if state.replied else STARTUP
+    def worker():
+        try:
+            run()
+        except Exception as e:
+            print(f"{'OS' if kind == 'os' else 'Docker'} update check failed: {e}")
+        finally:
+            state.checked_for[kind] = state.startup_request if covers is STARTUP and state.replied else covers
+            state.checking.discard(kind)
+    threading.Thread(target=worker, daemon=True).start()
+    return True
+
+def check_requested(reply):
+    """The dashboard asked every node to check for updates now: both checks
+    run on the next report (or as soon as one already running finishes)."""
+    request = reply.get("check_updates") if isinstance(reply, dict) else None
+    if not isinstance(request, (int, float)) or isinstance(request, bool):
+        request = None
+    if not state.replied:
+        # The checks every agent runs at startup answer the request already
+        # current, so it is not run again.
+        state.replied = True
+        state.update_request = state.startup_request = request
+        for kind, covered in state.checked_for.items():
+            if covered is STARTUP:
+                state.checked_for[kind] = request
+        return
+    if request is None or request == state.update_request:
+        return
+    state.update_request = request
+    state.last_update_check = 0.0
+    state.last_docker_check = 0.0
 
 def send_metrics(data):
     """POST JSON payload to server with verification key."""
@@ -878,8 +934,12 @@ def send_metrics(data):
     )
     try:
         with urllib.request.urlopen(req, timeout=3) as response:
-            response.read()
-            return True
+            body = response.read()
+        try:
+            check_requested(json.loads(body))
+        except ValueError:
+            pass
+        return True
     except urllib.error.URLError as e:
         print(f"Failed to connect to dashboard server: {e.reason}")
     except Exception as e:

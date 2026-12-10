@@ -33,6 +33,8 @@ let labPower = null;   // trailing fleet-draw averages, from /api/lab-power
 let range = '6h';
 let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
 let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
+let updateCheck = null;   // the latest "check now" request: { id, by, nodes }
+let checkRunning = false; // whether this tab last saw that request still running
 
 const grid = document.getElementById('node-grid');
 const empty = document.getElementById('node-empty');
@@ -772,8 +774,95 @@ function updateFleet() {
         ? [packages && plural(packages, 'package'), images && plural(images, 'image')].filter(Boolean).join(' · ')
         : 'Everything current');
     tone('stat-updates-card', packages + images ? 'warn' : '');
+    renderUpdateCheck(packages, images);
 
     empty.hidden = all.length > 0;
+}
+
+/* --- "Check for updates now" ---------------------------------------------- */
+
+const CHECK_GIVE_UP = 15 * 60;    // seconds: a node not done by then did not answer
+const CHECK_SHOWN_FOR = 3600;     // the result line stays this long
+
+/** Where the latest request stands, from what each node it went to reports. */
+function updateCheckProgress() {
+    if (!updateCheck?.id) return null;
+    // The id is the server's clock; agents' and browsers' are close enough here.
+    const age = Math.max(0, Date.now() / 1000 - updateCheck.id);
+    const asked = updateCheck.nodes.map((host) => nodes.get(host)).filter(Boolean);
+    const done = [], old = [], offline = [], waiting = [];
+    asked.forEach((d) => {
+        if (d.update_check?.done === updateCheck.id) done.push(d);
+        else if (!d.update_check) old.push(d);   // an agent from before this feature
+        else if (!isOnline(d)) offline.push(d);
+        else waiting.push(d);
+    });
+    return { age, done, old, offline, waiting, running: waiting.length > 0 && age < CHECK_GIVE_UP };
+}
+
+function renderUpdateCheck(packages, images) {
+    const button = document.getElementById('updates-check');
+    const note = document.getElementById('updates-check-note');
+    if (!button || !note) return;
+    const p = updateCheckProgress();
+    const names = (list) => list.map((d) => d.hostname).join(', ');
+    button.disabled = Boolean(p?.running);
+    button.classList.toggle('is-busy', Boolean(p?.running));
+    let text = '';
+    let title = '';
+    if (p?.running) {
+        const counted = p.done.length + p.waiting.length;
+        text = `Checking… ${p.done.length} of ${plural(counted, 'machine')} done`;
+        title = `Waiting for ${names(p.waiting)}`;
+    } else if (p && p.age < CHECK_SHOWN_FOR) {
+        const parts = [p.done.length ? `Checked ${ago(p.age)}` : 'No machine could check'];
+        if (p.old.length) parts.push(`${plural(p.old.length, 'agent')} to update`);
+        if (p.waiting.length) parts.push(`${p.waiting.length} didn't answer`);
+        if (p.offline.length) parts.push(`${p.offline.length} offline`);
+        text = parts.join(' · ');
+        title = [p.old.length && `Older agents (run scripts/update.sh there): ${names(p.old)}`,
+            p.waiting.length && `No answer: ${names(p.waiting)}`,
+            p.offline.length && `Offline: ${names(p.offline)}`].filter(Boolean).join('\n');
+    }
+    note.textContent = text;
+    note.title = title;
+    // Tell the person who is watching once it is over.
+    if (checkRunning && p && !p.running) {
+        toast(packages + images
+            ? `Update check done: ${[packages && plural(packages, 'package'), images && plural(images, 'image')].filter(Boolean).join(' and ')} to update`
+            : 'Update check done: everything is current', { tone: packages + images ? 'warn' : 'ok' });
+    }
+    checkRunning = Boolean(p?.running);
+}
+
+async function loadUpdateCheck() {
+    try {
+        updateCheck = await getJson('/api/updates/check');
+        checkRunning = false;   // a check already over when the page opened is not news
+        updateFleet();
+    } catch (err) {
+        console.error('Update check request failed:', err);
+    }
+}
+
+async function requestUpdateCheck() {
+    const button = document.getElementById('updates-check');
+    button.disabled = true;
+    try {
+        const response = await api('/api/updates/check', { method: 'POST' });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(response.status === 404 || response.status === 405
+                ? 'the dashboard server is running older code. Restart it: sudo systemctl restart homelab-dashboard'
+                : data.detail || `the server answered ${response.status}`);
+        }
+        updateCheck = data;
+        updateFleet();
+    } catch (err) {
+        toast(`Could not start an update check: ${err.message}`, { tone: 'crit' });
+    } finally {
+        updateFleet();
+    }
 }
 
 /* --- Detail drawer ------------------------------------------------------ */
@@ -1177,6 +1266,8 @@ async function start() {
     loadLabPower();
     loadDiskForecasts();
     loadDrives();
+    loadUpdateCheck();
+    document.getElementById('updates-check').addEventListener('click', requestUpdateCheck);
     // Before the first reports arrive, so a disk set to "off" never alerts.
     await loadDiskAlerts();
     document.addEventListener('change', (event) => {
@@ -1202,6 +1293,7 @@ async function start() {
                 loadLabPower();
                 loadDiskForecasts();
                 loadDrives();
+                loadUpdateCheck();
             } else {
                 historyHosts().forEach(loadNodeHistory);
             }
@@ -1213,6 +1305,10 @@ async function start() {
             updateFleet();
         },
         disk_alerts: applyDiskAlerts,
+        update_check: (data) => {
+            updateCheck = data;
+            updateFleet();
+        },
         mutes: applyMutes,
         metrics: (device) => {
             ingest(device);
