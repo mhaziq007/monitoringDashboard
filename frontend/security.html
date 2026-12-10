@@ -219,8 +219,10 @@
                     <div class="settings__body">
                         <ol class="channel__steps">
                             <li>On the server running CrowdSec, run <code>sudo cscli bouncers add homelab-dashboard</code> and copy the key it prints.</li>
-                            <li>Paste it below. The local API usually listens on <code>http://127.0.0.1:8080</code>
-                                (see <code>listen_uri</code> in <code>/etc/crowdsec/config.yaml</code>).</li>
+                            <li>Paste it below. If CrowdSec runs on this dashboard's server, the URL is usually
+                                <code>http://127.0.0.1:8080</code> (<code>sudo cscli config show --key Config.API.Server.ListenURI</code>
+                                shows its port). If it runs on another machine, use that machine's LAN or Tailscale address,
+                                and firewall the port from the internet.</li>
                         </ol>
                         <label class="check">
                             <input type="checkbox" id="cs-enabled">
