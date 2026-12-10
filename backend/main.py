@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
+import audit
 import auth
 import backups
 import checkins
@@ -154,6 +155,62 @@ def too_many_attempts(wait: int) -> HTTPException:
         headers={"Retry-After": str(wait)},
     )
 
+# --- Audit log (audit.py) -------------------------------------------------------
+
+# A lockout is refused again on every attempt; it is logged once per address
+# and username a window, and notified once a window whoever it is.
+lockouts_logged = audit.Cooldown(auth.LoginLimiter().window)
+lockout_notice = audit.Cooldown(auth.LoginLimiter().window)
+_background: set = set()   # notification tasks, kept so they are not garbage-collected
+
+def _in_background(coro):
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+async def audit_event(request: Request, event: str, username: Optional[str] = None,
+                      actor: Optional[str] = None, detail: str = "") -> bool:
+    """Record one audit row; never lets a logging failure break the request.
+    Returns audit.record's answer (a sign-in from a new address)."""
+    try:
+        return await asyncio.to_thread(
+            audit.record, DB_PATH, event, time.time(), ip=client_ip(request),
+            user_agent=request.headers.get("user-agent", ""), username=username,
+            actor=actor, detail=detail)
+    except Exception as e:
+        print(f"Could not write the audit log: {e}")
+        return False
+
+async def audit_lockout(request: Request, username: str, wait: int, step: str = ""):
+    ip = client_ip(request)
+    if not lockouts_logged.ready(f"{ip}|{(username or '').strip().lower()}", time.time()):
+        return
+    minutes = math.ceil(wait / 60)
+    await audit_event(request, "login_locked", username=username,
+                      detail=f"{step + ': ' if step else ''}refused for {minutes} min")
+    if lockout_notice.ready("all", time.time()):
+        _in_background(deliver(
+            "Sign-in lockout",
+            f"Too many failed attempts for \"{audit._clip(username, 40)}\" from {ip or 'an unknown address'}. "
+            f"Further attempts are refused for {minutes} min. See the Security page.",
+            "warn"))
+
+def _browser(user_agent: str) -> str:
+    """A short name for a User-Agent, for notifications."""
+    ua = user_agent or ""
+    for name, mark in (("Edge", "Edg/"), ("Firefox", "Firefox/"), ("Chrome", "Chrome/"),
+                       ("Safari", "Safari/"), ("curl", "curl/"), ("Python", "python")):
+        if mark.lower() in ua.lower():
+            browser = name
+            break
+    else:
+        browser = "an unknown client"
+    for name, mark in (("Android", "Android"), ("iOS", "iPhone"), ("iOS", "iPad"), ("Windows", "Windows"),
+                       ("macOS", "Mac OS X"), ("Linux", "Linux")):
+        if mark in ua:
+            return f"{browser} on {name}"
+    return browser
+
 # In-memory store for device metrics
 # Key: hostname, Value: device metrics dict
 devices: Dict[str, dict] = {}
@@ -211,6 +268,7 @@ def init_db():
         # Server-side alert history (alerting.py).
         alerting.create_tables(cursor)
         checkins.create_tables(cursor)
+        audit.create_tables(cursor)
 
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(power_log)")}
         for column in FLEET_COLUMNS:
@@ -351,16 +409,18 @@ def require_admin(current_user: str = Depends(get_current_user)) -> str:
         raise HTTPException(status_code=403, detail="This account is read-only")
     return current_user
 
-async def confirm_password(request: Request, username: str, password) -> None:
+async def confirm_password(request: Request, username: str, password, step: str = "") -> None:
     """Check the signed-in user's password again before a sensitive step,
-    against the same limits as signing in."""
+    against the same limits as signing in. `step` names it in the audit log."""
     if not isinstance(password, str) or not password:
         raise HTTPException(status_code=400, detail="Enter your current password")
     ip = client_ip(request)
     wait = login_limiter.begin(ip, username, time.time())
     if wait:
+        await audit_lockout(request, username, wait, step)
         raise too_many_attempts(wait)
     if await asyncio.to_thread(_check_password, username, password) is None:
+        await audit_event(request, "password_check_failed", username=username, detail=step)
         # 403, not 401: the session is fine, and 401 would bounce the page to sign-in.
         raise HTTPException(status_code=403, detail="Your current password is wrong")
     login_limiter.succeeded(ip, username)
@@ -756,9 +816,13 @@ async def check_checkins_now():
 
 async def alerts_loop():
     """Node rules every 30 s; services are checked after each probe round instead."""
+    last_audit_prune = 0.0
     while True:
         await asyncio.sleep(30.0)
         try:
+            if time.time() - last_audit_prune > 3600:
+                last_audit_prune = time.time()
+                await asyncio.to_thread(audit.prune, DB_PATH, last_audit_prune)
             await refresh_mutes()
             disk_settings = await asyncio.to_thread(read_disk_alerts)
             await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings))
@@ -909,7 +973,11 @@ async def register(payload: dict, request: Request):
     # Counted before hashing, so callers cannot make the server hash for free.
     if await asyncio.to_thread(user_count) or not await asyncio.to_thread(create):
         raise HTTPException(status_code=403, detail="Registration is disabled. Admin user already exists.")
-    return await asyncio.to_thread(_session_for, username)
+    session = await asyncio.to_thread(_session_for, username)
+    # Recorded as a sign-in too, so this address is known and the next sign-in from it is not "new".
+    await audit_event(request, "register", username=username)
+    await audit_event(request, "login_ok", username=username)
+    return session
 
 @app.post("/api/auth/login")
 async def login(payload: dict, request: Request):
@@ -917,12 +985,22 @@ async def login(payload: dict, request: Request):
     ip = client_ip(request)
     wait = login_limiter.begin(ip, username, time.time())
     if wait:
+        await audit_lockout(request, username, wait)
         raise too_many_attempts(wait)
     stored = await asyncio.to_thread(_check_password, username, password)
     if stored is None:
+        await audit_event(request, "login_failed", username=username)
         raise HTTPException(status_code=401, detail="Invalid username or password")
     login_limiter.succeeded(ip, username)
-    return await asyncio.to_thread(_session_for, stored)
+    session = await asyncio.to_thread(_session_for, stored)
+    if await audit_event(request, "login_ok", username=stored) and not is_local_address(ip):
+        _in_background(deliver(
+            "New sign-in address",
+            f"{stored} signed in from {ip}, an address this account has not used in the last "
+            f"{audit.RETENTION_DAYS} days ({_browser(request.headers.get('user-agent', ''))}). "
+            f"If this was not you, change your password and check the Security page.",
+            "warn"))
+    return session
 
 @app.get("/api/auth/me")
 async def who_am_i(current_user: str = Depends(get_current_user)):
@@ -957,6 +1035,7 @@ async def change_account(payload: dict, request: Request, current_user: str = De
     ip = client_ip(request)
     wait = login_limiter.begin(ip, current_user, time.time())
     if wait:
+        await audit_lockout(request, current_user, wait, "change account")
         raise too_many_attempts(wait)
 
     def apply():
@@ -981,17 +1060,26 @@ async def change_account(payload: dict, request: Request, current_user: str = De
 
     outcome = await asyncio.to_thread(apply)
     if outcome == "wrong":
+        await audit_event(request, "password_check_failed", username=current_user, detail="change account")
         # 403, not 401: the session is fine, and 401 would bounce the page to sign-in.
         raise HTTPException(status_code=403, detail="Your current password is wrong")
     login_limiter.succeeded(ip, current_user)
     if outcome == "taken":
         raise HTTPException(status_code=409, detail="That username is taken")
+    changes = []
+    if target != current_user:
+        await asyncio.to_thread(audit.rename_user, DB_PATH, current_user, target)
+        changes.append(f"renamed from {current_user}")
+    if new_password is not None:
+        changes.append("new password")
+    await audit_event(request, "account_changed", username=target, actor=target, detail=", ".join(changes))
     return outcome
 
 @app.post("/api/auth/logout")
-async def logout(payload: dict):
+async def logout(payload: dict, request: Request):
     token = payload.get("token")
     if isinstance(token, str) and token:
+        username = await asyncio.to_thread(verify_session_token, token)
         try:
             conn = sqlite3.connect(DB_PATH)
             with conn:
@@ -999,7 +1087,24 @@ async def logout(payload: dict):
             conn.close()
         except Exception:
             pass
+        if username:
+            await audit_event(request, "logout", username=username)
     return {"status": "ok"}
+
+# --- Audit log (admins only) ------------------------------------------------------
+
+@app.get("/api/audit")
+async def get_audit(limit: int = Query(100, ge=1, le=audit.PAGE_MAX), before: Optional[int] = None,
+                    failures: bool = False, user: Optional[str] = None,
+                    current_user: str = Depends(require_admin)):
+    """Newest first. Page with ?before=<id of the last row you have>."""
+    return await asyncio.to_thread(audit.entries, DB_PATH, limit=limit, before=before,
+                                   failures_only=failures, username=(user or "").strip() or None)
+
+@app.get("/api/audit/summary")
+async def get_audit_summary(current_user: str = Depends(require_admin)):
+    return {**await asyncio.to_thread(audit.summary, DB_PATH, time.time()),
+            "retention_days": audit.RETENTION_DAYS}
 
 # --- Users ----------------------------------------------------------------------
 # Managed by admins. Each change asks for the admin's own password again, and
@@ -1041,7 +1146,7 @@ async def add_user(payload: dict, request: Request, current_user: str = Depends(
     """{"username": "hermes", "password": "...", "role": "viewer" | "admin",
     "current_password": "..."}; role defaults to viewer."""
     username, password, role = _new_user_fields(payload)
-    await confirm_password(request, current_user, payload.get("current_password"))
+    await confirm_password(request, current_user, payload.get("current_password"), "add a user")
 
     def create() -> bool:
         pw_hash, salt = auth.hash_password(password)
@@ -1058,6 +1163,7 @@ async def add_user(payload: dict, request: Request, current_user: str = Depends(
 
     if not await asyncio.to_thread(create):
         raise HTTPException(status_code=409, detail="That username is taken")
+    await audit_event(request, "user_added", username=username, actor=current_user, detail=role)
     return await asyncio.to_thread(_list_users, current_user)
 
 @app.put("/api/users/{username}/password")
@@ -1070,7 +1176,7 @@ async def reset_user_password(username: str, payload: dict, request: Request,
     problem = auth.password_problem(new_password, username)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
-    await confirm_password(request, current_user, payload.get("current_password"))
+    await confirm_password(request, current_user, payload.get("current_password"), "reset a password")
 
     def apply() -> bool:
         pw_hash, salt = auth.hash_password(new_password)
@@ -1086,6 +1192,7 @@ async def reset_user_password(username: str, payload: dict, request: Request,
 
     if not await asyncio.to_thread(apply):
         raise HTTPException(status_code=404, detail="No such user")
+    await audit_event(request, "user_password_reset", username=username, actor=current_user)
     return await asyncio.to_thread(_list_users, current_user)
 
 @app.delete("/api/users/{username}")
@@ -1095,7 +1202,7 @@ async def remove_user(username: str, payload: dict, request: Request,
     admin always remains."""
     if username == current_user:
         raise HTTPException(status_code=400, detail="You cannot remove your own account")
-    await confirm_password(request, current_user, payload.get("current_password"))
+    await confirm_password(request, current_user, payload.get("current_password"), "remove a user")
 
     def remove() -> bool:
         conn = sqlite3.connect(DB_PATH)
@@ -1109,6 +1216,7 @@ async def remove_user(username: str, payload: dict, request: Request,
 
     if not await asyncio.to_thread(remove):
         raise HTTPException(status_code=404, detail="No such user")
+    await audit_event(request, "user_removed", username=username, actor=current_user)
     return await asyncio.to_thread(_list_users, current_user)
 
 # Per-disk alert thresholds, kept in the settings table as
@@ -1201,7 +1309,7 @@ def _is_http_url(value) -> bool:
     return isinstance(value, str) and (value == "" or value.startswith(("http://", "https://")))
 
 @app.put("/api/settings/notifications")
-async def set_notification_settings(payload: dict, current_user: str = Depends(require_admin)):
+async def set_notification_settings(payload: dict, request: Request, current_user: str = Depends(require_admin)):
     """Update the fields present. A token of null (or absent) keeps the stored one; "" clears it."""
     ntfy = payload.get("ntfy") or {}
     telegram = payload.get("telegram") or {}
@@ -1226,7 +1334,17 @@ async def set_notification_settings(payload: dict, current_user: str = Depends(r
     if hour != "unset" and hour is not None and not (isinstance(hour, int) and not isinstance(hour, bool) and 0 <= hour <= 23):
         raise HTTPException(status_code=400, detail="digest_hour must be 0-23 or null")
 
+    changed: List[str] = []
+
     def change(settings):
+        before = json.loads(json.dumps({k: settings[k] for k in ("ntfy", "telegram", "click_url", "digest_hour")}))
+        _apply(settings)
+        for channel in ("ntfy", "telegram"):
+            changed.extend(f"{channel} {field}" for field in sorted(settings[channel])
+                           if settings[channel][field] != before[channel].get(field))
+        changed.extend(f for f in ("click_url", "digest_hour") if settings[f] != before[f])
+
+    def _apply(settings):
         for field in ("url", "enabled"):
             if field in ntfy:
                 settings["ntfy"][field] = ntfy[field].strip() if field == "url" else ntfy[field]
@@ -1243,7 +1361,12 @@ async def set_notification_settings(payload: dict, current_user: str = Depends(r
         if hour != "unset":
             settings["digest_hour"] = hour
 
-    return alerting.public_settings(await update_notification_settings(change))
+    saved = await update_notification_settings(change)
+    if changed:
+        # Field names only: tokens and topic URLs are secrets.
+        await audit_event(request, "notifications_changed", username=current_user, actor=current_user,
+                          detail=", ".join(changed).replace("_", " "))
+    return alerting.public_settings(saved)
 
 def _typed_or_saved(payload: dict, field: str, saved: str) -> str:
     value = payload.get(field)
@@ -1369,9 +1492,10 @@ async def get_backup(current_user: str = Depends(require_admin)):
     return await asyncio.to_thread(backups.status, DB_PATH)
 
 @app.post("/api/backup/key")
-async def rotate_backup_key(current_user: str = Depends(require_admin)):
+async def rotate_backup_key(request: Request, current_user: str = Depends(require_admin)):
     """A new backup key; the node keeping backups needs it before its next run."""
     await asyncio.to_thread(backups.key, DB_PATH, True)
+    await audit_event(request, "backup_key_rotated", username=current_user, actor=current_user)
     return await asyncio.to_thread(backups.status, DB_PATH)
 
 @app.get("/api/backup/snapshot")
@@ -1388,8 +1512,10 @@ async def backup_download(payload: dict, request: Request, current_user: str = D
     """The same copy for a browser: {"current_password": "..."}. The database
     holds every secret here (password hashes, tokens, keys), so a session
     alone is not enough to take it away."""
-    await confirm_password(request, current_user, payload.get("current_password"))
-    return await _snapshot_response()
+    await confirm_password(request, current_user, payload.get("current_password"), "download the database")
+    response = await _snapshot_response()
+    await audit_event(request, "backup_downloaded", username=current_user, actor=current_user)
+    return response
 
 async def _snapshot_response() -> FileResponse:
     async with _snapshot_lock:   # one at a time: each reads the whole database
@@ -1453,7 +1579,7 @@ async def rotate_agent_key(payload: dict, request: Request, current_user: str = 
     keep = payload.get("keep_old_hours", 0)
     if keep not in AGENT_KEY_GRACE_HOURS or isinstance(keep, bool):
         raise HTTPException(status_code=400, detail="keep_old_hours must be 0 or 24")
-    await confirm_password(request, current_user, payload.get("current_password"))
+    await confirm_password(request, current_user, payload.get("current_password"), "rotate the agent key")
 
     def rotate():
         now = time.time()
@@ -1470,6 +1596,8 @@ async def rotate_agent_key(payload: dict, request: Request, current_user: str = 
         return new
 
     new_key = await asyncio.to_thread(rotate)
+    await audit_event(request, "agent_key_rotated", username=current_user, actor=current_user,
+                      detail=f"old key kept {keep} h" if keep else "old key cut off")
     # Every node reported with the old key until now; each drops off this list
     # with its first report on the new one.
     old_key_hosts.clear()

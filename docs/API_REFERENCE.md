@@ -223,6 +223,25 @@ with the updated list.
 - **`PUT /api/users/{username}/password`**: `{ "new_password": "...", "current_password": "..." }`. Signs that account out everywhere. Not for your own account (`400`: use 2.4b); `404` for an unknown name.
 - **`DELETE /api/users/{username}`**: body `{ "current_password": "..." }`. Removes the account and signs it out everywhere. Your own account cannot be removed (`400`), so an admin always remains; `404` for an unknown name.
 
+### 2.9 Security Audit Log
+Admin only (`403` for viewers). Every sign-in and failed attempt, lockouts,
+sign-outs, wrong passwords before a sensitive step, and changes to accounts,
+the agent and backup keys, the database download and notification settings.
+Kept 90 days and at most 50,000 rows. A successful sign-in from a public
+address the account has not used in those 90 days, and a lockout (at most one
+every 15 minutes), also send a notification to the channels in 3.7.
+
+- **`GET /api/audit?limit=100&before=<id>&failures=true&user=<name>`**: newest first. `limit` is 1–200; page with `before` set to the `id` of the last row you have. `failures=true` keeps only failed sign-ins, lockouts and wrong passwords; `user` keeps rows where that account is the subject or the actor.
+  ```json
+  [{ "id": 42, "timestamp": 1765300000.0, "event": "login_failed", "label": "Failed sign-in",
+     "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
+     "user_agent": "python-requests/2.31", "detail": "" }]
+  ```
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+- **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
+
+The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
+
 ---
 
 ## 3. Telemetry & Device Endpoints

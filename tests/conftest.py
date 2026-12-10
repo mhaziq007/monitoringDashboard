@@ -21,7 +21,11 @@ def fast_auth(monkeypatch):
     auth._dummy.cache_clear()
     main.login_limiter.clear()
     main.stream_tickets.clear()
+    main.lockouts_logged.clear()
+    main.lockout_notice.clear()
     yield
     auth._dummy.cache_clear()
     main.login_limiter.clear()
     main.stream_tickets.clear()
+    main.lockouts_logged.clear()
+    main.lockout_notice.clear()
