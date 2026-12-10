@@ -45,6 +45,10 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
   - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Alerts page, with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
   - **Network & Bandwidth**: Live download/upload transfer rates.
+  - **Network checks** (Alerts page):
+    - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
+    - **Certificate expiry**: every https:// service URL plus extra hosts, every 6 hours. Hosts sharing a certificate are grouped; alerts 14 days ahead (configurable), critical in the last 3, and at once for an expired or wrong-name certificate. Self-signed ones are listed, never alerted.
+    - **VPN leak check**: agents compare the public address seen inside each gluetun container (or those named in `HOMELAB_VPN_CONTAINERS`) with the machine's own every 5 minutes and list the containers it carries. A match is a leak and alerts at once; no tunnel alerts after 10 minutes.
   - **NVIDIA GPU Monitoring**: Auto-detects NVIDIA cards with utilization, VRAM usage, temperature, and wattage.
   - **VPN & Docker**: Live state detection for Tailscale, OpenVPN, and running Docker containers.
 - **🔄 Asynchronous OS Update Detection**: Runs in a non-blocking background thread once every 4 hours to check for pending packages on Linux (Ubuntu/Debian) and Windows without stalling telemetry.

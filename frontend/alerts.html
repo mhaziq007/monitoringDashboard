@@ -214,6 +214,96 @@
             </div>
         </section>
 
+        <section class="panel settings" aria-labelledby="net-title">
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="net-title">Network checks</div>
+                    <div class="panel__sub">DNS answers every 5 minutes, HTTPS certificates every 6 hours, and VPN containers as each agent checks them every 5 minutes. Each raises an alert when it goes wrong.</div>
+                </div>
+            </div>
+            <div class="settings__body">
+                <h3 class="net__head"><i class="fa-solid fa-signs-post"></i>DNS</h3>
+                <p class="backup__status" id="dns-status">Loading…</p>
+                <div class="ctr-list" id="dns-list"></div>
+                <details class="backup__setup" id="dns-setup" data-admin>
+                    <summary>Set up DNS checks</summary>
+                    <form class="drive-form" id="dns-form" autocomplete="off">
+                        <ol class="channel__steps">
+                            <li>Pick a name your DNS servers should answer themselves, such as a name a DNS rewrite points at your reverse proxy, and the address it should give.</li>
+                            <li>List each server on its own line: a label, its address and, for AdGuard Home, the address of its web page for stats (optional).</li>
+                        </ol>
+                        <label class="check">
+                            <input type="checkbox" id="dns-enabled">
+                            <span>Check DNS every 5 minutes</span>
+                        </label>
+                        <div class="field">
+                            <label for="dns-name">Name to look up</label>
+                            <input type="text" id="dns-name" placeholder="dashboard.home.example.com" spellcheck="false">
+                        </div>
+                        <div class="field">
+                            <label for="dns-expect">Expected address</label>
+                            <input type="text" id="dns-expect" placeholder="192.168.0.104" spellcheck="false">
+                            <p class="field__hint">Several allowed, comma-separated. Blank accepts any answer.</p>
+                        </div>
+                        <div class="field">
+                            <label for="dns-servers">Servers</label>
+                            <textarea id="dns-servers" rows="3" spellcheck="false"
+                                placeholder="griffin 192.168.0.105 http://192.168.0.105&#10;norbert3 192.168.0.108 http://192.168.0.108:3000"></textarea>
+                            <p class="field__hint">A server alerts after two bad checks in a row (10 minutes).</p>
+                        </div>
+                        <div class="field">
+                            <label for="dns-username">AdGuard username</label>
+                            <input type="text" id="dns-username" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="field">
+                            <label for="dns-password">AdGuard password</label>
+                            <input type="password" id="dns-password" autocomplete="new-password">
+                            <p class="field__hint" id="dns-password-hint" hidden>A password is saved. Leave blank to keep it.</p>
+                            <p class="field__hint">Optional, for stats and the protection check. Used for every AdGuard listed above. Kept on the dashboard server and never shown again.</p>
+                        </div>
+                        <p class="settings__status" id="dns-form-status" hidden></p>
+                        <div class="cs-form-actions">
+                            <button type="button" class="btn btn--quiet" id="dns-test">Test now</button>
+                            <button type="submit" class="btn">Save</button>
+                        </div>
+                    </form>
+                </details>
+
+                <h3 class="net__head"><i class="fa-solid fa-certificate"></i>Certificates</h3>
+                <p class="backup__status" id="certs-status">Loading…</p>
+                <div class="ctr-list" id="certs-list"></div>
+                <details class="backup__setup" id="certs-setup" data-admin>
+                    <summary>Certificate settings</summary>
+                    <form class="drive-form" id="certs-form" autocomplete="off">
+                        <p class="field__hint" id="certs-from-services"></p>
+                        <label class="check">
+                            <input type="checkbox" id="certs-enabled">
+                            <span>Check certificates every 6 hours</span>
+                        </label>
+                        <div class="field">
+                            <label for="certs-hosts">Extra hosts</label>
+                            <textarea id="certs-hosts" rows="3" spellcheck="false" placeholder="photos.example.com&#10;vault.example.com:8443"></textarea>
+                            <p class="field__hint">Names that are not service URLs, such as a public reverse proxy. One per line.</p>
+                        </div>
+                        <div class="field">
+                            <label for="certs-warn">Warn this many days ahead</label>
+                            <input type="number" id="certs-warn" min="1" max="60" step="1">
+                            <p class="field__hint">Critical in the last 3 days. An expired or wrong-name certificate alerts at once.</p>
+                        </div>
+                        <p class="settings__status" id="certs-form-status" hidden></p>
+                        <div class="cs-form-actions">
+                            <button type="submit" class="btn">Save and check now</button>
+                        </div>
+                    </form>
+                </details>
+
+                <h3 class="net__head"><i class="fa-solid fa-user-secret"></i>VPN</h3>
+                <p class="backup__status" id="vpn-status">Loading…</p>
+                <div class="ctr-list" id="vpn-list"></div>
+                <p class="field__hint">Agents find running gluetun containers by themselves and compare the public address seen from inside with the machine's own. Set <code>HOMELAB_VPN_CONTAINERS</code> in the agent's environment file to name others, or <code>off</code>.</p>
+            </div>
+        </section>
+
         <section class="panel settings" aria-labelledby="backup-title" data-admin>
             <div class="panel__head">
                 <div>

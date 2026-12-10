@@ -50,7 +50,8 @@ TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_che
 
 # Alert keys that check_nodes leaves alone: each kind is resolved or dropped
 # by its own check (services, check-ins, CrowdSec, disk forecasts, drives).
-OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrutiny:")
+OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrutiny:",
+              "dns:", "cert:", "vpn:")
 
 Event = Tuple[str, dict]   # ("fired" | "resolved" | "dropped", alert)
 
@@ -100,7 +101,7 @@ class AlertEngine:
     def is_muted(self, key: str) -> bool:
         """Keys are "service:<name>" or "<kind>:<host>[:...]"."""
         kind, _, rest = key.partition(":")
-        if kind in ("crowdsec", "scrutiny"):
+        if kind in ("crowdsec", "scrutiny", "dns", "cert"):
             return False   # belongs to no node
         if kind == "service":
             return rest in self.muted_services
@@ -427,6 +428,144 @@ class AlertEngine:
         # While Scrutiny cannot be read, drive alerts stay as they were.
         if not on or status.ok:
             self._drop(events, now, lambda k: not k.startswith("drive:") or k in seen)
+        return events
+
+
+    def check_dns(self, now: float, status, fails_before: int, protection_held: float) -> List[Event]:
+        """DNS servers (dnscheck.py) that stop answering or give the wrong
+        address, and AdGuard servers with protection switched off. Not
+        configured clears everything."""
+        events: List[Event] = []
+        seen = set()
+        if status.configured:
+            for server in status.servers:
+                address, label = server["address"], server["label"]
+                key = f"dns:{address}"
+                seen.add(key)
+                wrong = bool(server["answers"])   # it answered, just not as expected
+                self._hold(
+                    events, now, key, server["fails"] >= fails_before, server["ok"], 0,
+                    fire=lambda server=server, label=label, address=address, wrong=wrong: {
+                        "kind": "dns", "host": None, "severity": "crit",
+                        "title": (f"DNS on {label} gives the wrong address" if wrong
+                                  else f"DNS on {label} is not answering"),
+                        "message": f"{address}, asked for {status.name}: {server['error']}. "
+                                   f"Failed {server['fails']} checks in a row.",
+                    },
+                    resolve=lambda alert, label=label: (f"DNS on {label} answers correctly again", ""),
+                )
+                stats = server.get("stats")
+                if stats is not None or f"{key}:protection" in self.active:
+                    seen.add(f"{key}:protection")
+                    # Unknown (stats unreadable) neither fires nor resolves.
+                    off = stats is not None and not stats["protection"]
+                    self._hold(
+                        events, now, f"{key}:protection", off, stats is not None and stats["protection"],
+                        protection_held,
+                        fire=lambda label=label: {
+                            "kind": "dns", "host": None, "severity": "warn",
+                            "title": f"AdGuard on {label} has protection switched off",
+                            "message": f"Off for over {duration(protection_held)}: ads and trackers are not "
+                                       "being blocked for devices using it.",
+                        },
+                        resolve=lambda alert, label=label: (f"AdGuard on {label} is protecting again", ""),
+                    )
+        self._drop(events, now, lambda k: not k.startswith("dns:") or k in seen)
+        return events
+
+    def check_certs(self, now: float, status, warn_days: int, crit_days: int) -> List[Event]:
+        """Certificates (certcheck.py) within `warn_days` of expiring, and
+        hosts whose certificate has expired or does not match the name."""
+        events: List[Event] = []
+        seen = set()
+        if status.configured and status.checked is not None:
+            for cert in status.certs:
+                key = f"cert:{cert['subject']}"
+                seen.add(key)
+                days = (cert["not_after"] - now) / 86400
+                self._hold(
+                    events, now, key, days < warn_days, days >= warn_days, 0,
+                    fire=lambda cert=cert, days=days: {
+                        "kind": "cert", "host": None, "severity": "crit" if days <= crit_days else "warn",
+                        "title": (f"Certificate for {cert['subject']} expires in {days:.0f} days" if days >= 1
+                                  else f"Certificate for {cert['subject']} expires within a day"),
+                        "message": f"Served for {', '.join(cert['hosts'][:5])}"
+                                   + (f" and {len(cert['hosts']) - 5} more" if len(cert['hosts']) > 5 else "")
+                                   + f". Issued by {cert['issuer'] or 'an unknown CA'}; check its renewal.",
+                    },
+                    resolve=lambda alert, cert=cert: (f"Certificate for {cert['subject']} was renewed", ""),
+                )
+            # Per host: expired or wrong-name certificates. A host that could not
+            # be reached this round keeps its alert as it was.
+            states = {p["host"]: p for p in status.problems}
+            states.update({h: None for c in status.certs for h in c["hosts"]})   # None: a good certificate
+            for host, problem in states.items():
+                key = f"cert:host:{host}"
+                if problem is not None and problem["state"] == "unreachable":
+                    if key in self.active:
+                        seen.add(key)
+                    continue
+                seen.add(key)
+                bad = problem is not None and problem["state"] in ("expired", "mismatch")
+                expired = bad and problem["state"] == "expired"
+                self._hold(
+                    events, now, key, bad, not bad, 0,
+                    fire=lambda host=host, problem=problem, expired=expired: {
+                        "kind": "cert", "host": None, "severity": "crit" if expired else "warn",
+                        "title": (f"Certificate for {host} has expired" if expired
+                                  else f"Certificate for {host} does not match its name"),
+                        "message": f"{problem['error']}. Browsers will refuse to open it.",
+                    },
+                    resolve=lambda alert, host=host: (f"Certificate for {host} is good again", ""),
+                )
+        if not status.configured or status.checked is not None:
+            self._drop(events, now, lambda k: not k.startswith("cert:") or k in seen)
+        return events
+
+    def check_vpn(self, now: float, devices: Dict[str, dict], down_held: float) -> List[Event]:
+        """VPN containers reported by agents (agent.py, "vpn_checks"): traffic
+        leaving through the home connection, and a tunnel with no connection."""
+        events: List[Event] = []
+        seen = set()
+        for host, device in list(devices.items()):
+            fresh = now - device.get("last_seen", 0) < OFFLINE_AFTER
+            checks = device.get("vpn_checks")
+            if not isinstance(checks, list):
+                continue
+            for check in checks:
+                if not isinstance(check, dict) or not check.get("container"):
+                    continue
+                name = str(check["container"])
+                base = f"vpn:{host}:{name}"
+                seen.update((f"{base}:leak", f"{base}:down"))
+                if not fresh:
+                    continue   # an offline node raises its own alert; leave these as they are
+                vpn_ip, home_ip = check.get("vpn_ip"), check.get("home_ip")
+                leaking = bool(vpn_ip and home_ip and vpn_ip == home_ip)
+                routed = [str(r) for r in check.get("routed") or []]
+                through = ", ".join(routed) if routed else name
+                self._hold(
+                    events, now, f"{base}:leak", leaking, bool(vpn_ip and home_ip and vpn_ip != home_ip), 0,
+                    fire=lambda host=host, name=name, through=through, vpn_ip=vpn_ip: {
+                        "kind": "vpn", "host": host, "severity": "crit",
+                        "title": f"VPN leak on {host}: {through} using your home connection",
+                        "message": f"{name}'s public address ({vpn_ip}) is your home address. "
+                                   "Stop the downloads and check the VPN container.",
+                    },
+                    resolve=lambda alert, host=host, name=name: (f"{name} on {host} is behind the VPN again", ""),
+                )
+                self._hold(
+                    events, now, f"{base}:down", not vpn_ip, bool(vpn_ip), down_held,
+                    fire=lambda host=host, name=name, through=through, check=check: {
+                        "kind": "vpn", "host": host, "severity": "warn",
+                        "title": f"{name} on {host} has no VPN connection",
+                        "message": f"{check.get('error') or 'No public address from inside it'}. "
+                                   f"Traffic for {through} cannot get out until it reconnects.",
+                    },
+                    resolve=lambda alert, host=host, name=name: (f"{name} on {host} is connected again", ""),
+                )
+        self._drop(events, now, lambda k: not k.startswith("vpn:") or k in seen
+                   or k.split(":", 2)[1] not in devices)
         return events
 
 

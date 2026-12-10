@@ -20,8 +20,10 @@ from starlette.background import BackgroundTask
 import audit
 import auth
 import backups
+import certcheck
 import checkins
 import crowdsec
+import dnscheck
 import forecast
 import geo
 import alerting
@@ -864,6 +866,7 @@ async def alerts_loop():
             await refresh_mutes()
             disk_settings = await asyncio.to_thread(read_disk_alerts)
             await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings))
+            await handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))
             await maybe_send_digest()
             await check_checkins_now()
         except Exception as e:
@@ -939,6 +942,68 @@ async def disk_forecast_loop():
             print(f"Error in disk forecast loop: {e}")
         await asyncio.sleep(forecast.SAMPLE_EVERY)
 
+# --- DNS health (dnscheck.py) and certificate expiry (certcheck.py) -------------------
+
+# A VPN container with no public address for this long alerts (agents check every 5 min).
+VPN_DOWN_HELD = 600
+
+dns_status = dnscheck.Status()
+_dns_settings_lock = asyncio.Lock()
+_dns_poll_lock = asyncio.Lock()
+
+def _run_dns_checks(settings: dict) -> List[dict]:
+    return [dnscheck.check_server(s, settings["name"], settings["expect"],
+                                  settings["username"], settings["password"])
+            for s in settings["servers"]]
+
+async def poll_dns():
+    """Ask every DNS server for the test name, read AdGuard's stats, run the rules."""
+    async with _dns_poll_lock:
+        settings = await asyncio.to_thread(dnscheck.read_settings, DB_PATH)
+        if not dnscheck.ready(settings):
+            dns_status.reset()
+        else:
+            dns_status.configured, dns_status.name = True, settings["name"]
+            results = await asyncio.to_thread(_run_dns_checks, settings)
+            dns_status.update(results, time.time())
+        await handle_alert_events(alert_engine.check_dns(
+            time.time(), dns_status, dnscheck.FAILS_BEFORE_ALERT, dnscheck.PROTECTION_OFF_HELD))
+
+async def dns_check_loop():
+    while True:
+        try:
+            await poll_dns()
+        except Exception as e:
+            print(f"Error in DNS check loop: {e}")
+        await asyncio.sleep(dnscheck.POLL_EVERY)
+
+cert_status = certcheck.Status()
+_cert_settings_lock = asyncio.Lock()
+_cert_poll_lock = asyncio.Lock()
+
+async def poll_certs():
+    """Check every HTTPS certificate the services and extra hosts serve."""
+    async with _cert_poll_lock:
+        settings = await asyncio.to_thread(certcheck.read_settings, DB_PATH)
+        if not settings["enabled"]:
+            cert_status.reset()
+        else:
+            cert_status.configured = True
+            hosts = certcheck.targets(services_list, settings["hosts"])
+            results = await asyncio.to_thread(certcheck.check_all, hosts)
+            now = time.time()
+            cert_status.update(certcheck.summarise(results, now), now)
+        await handle_alert_events(alert_engine.check_certs(
+            time.time(), cert_status, settings["warn_days"], certcheck.CRIT_DAYS))
+
+async def cert_check_loop():
+    while True:
+        try:
+            await poll_certs()
+        except Exception as e:
+            print(f"Error in certificate check loop: {e}")
+        await asyncio.sleep(certcheck.POLL_EVERY)
+
 # --- Drive health from Scrutiny (scrutiny.py) ------------------------------------
 
 scrutiny_status = scrutiny.Status()
@@ -989,6 +1054,8 @@ async def startup_event():
     asyncio.create_task(crowdsec_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
+    asyncio.create_task(dns_check_loop())
+    asyncio.create_task(cert_check_loop())
 
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
@@ -1374,6 +1441,159 @@ async def test_scrutiny(payload: dict, current_user: str = Depends(require_admin
     except scrutiny.ScrutinyError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"ok": True, "drives": len(drives), "failing": sum(d["failing"] for d in drives)}
+
+# --- Network checks: DNS, certificates, VPN -------------------------------------------
+
+def vpn_view() -> List[dict]:
+    """Every VPN container the agents report, with the node and a verdict."""
+    out = []
+    now = time.time()
+    for host, device in devices.items():
+        for check in device.get("vpn_checks") or []:
+            if not isinstance(check, dict) or not check.get("container"):
+                continue
+            vpn_ip, home_ip = check.get("vpn_ip"), check.get("home_ip")
+            if not vpn_ip:
+                verdict = "down"
+            elif not home_ip:
+                verdict = "unknown"
+            else:
+                verdict = "leak" if vpn_ip == home_ip else "ok"
+            out.append({"host": host, "container": str(check["container"]), "verdict": verdict,
+                        "vpn_ip": vpn_ip, "vpn_loc": check.get("vpn_loc"), "home_ip": home_ip,
+                        "routed": [str(r) for r in check.get("routed") or []],
+                        "error": check.get("error") or "",
+                        "stale": now - device.get("last_seen", 0) >= alerting.OFFLINE_AFTER})
+    return out
+
+@app.get("/api/netchecks")
+async def get_netchecks(current_user: str = Depends(get_current_user)):
+    """DNS servers, certificates and VPN containers, as last checked."""
+    cert_settings = await asyncio.to_thread(certcheck.read_settings, DB_PATH)
+    certs = {**cert_status.public(time.time()), "warn_days": cert_settings["warn_days"]}
+    return {"dns": dns_status.public(), "certs": certs, "vpn": vpn_view()}
+
+def _dns_fields(payload: dict) -> dict:
+    out = {}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    try:
+        if "name" in payload:
+            name = payload["name"]
+            if not isinstance(name, str) or len(name.strip()) > 253:
+                raise ValueError("Enter a name to look up")
+            name = name.strip().rstrip(".").lower()
+            if name:
+                dnscheck.build_query(name, 0)   # raises on an invalid name
+            out["name"] = name
+        if "expect" in payload:
+            if not isinstance(payload["expect"], str):
+                raise ValueError("The expected address must be text")
+            out["expect"] = dnscheck.parse_expect(payload["expect"])
+        if "servers" in payload:
+            if not isinstance(payload["servers"], str):
+                raise ValueError("Servers must be text, one per line")
+            out["servers"] = dnscheck.parse_servers(payload["servers"])
+    except (ValueError, dnscheck.DnsError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if "username" in payload:
+        if not isinstance(payload["username"], str) or len(payload["username"]) > 128:
+            raise HTTPException(status_code=400, detail="That username is too long")
+        out["username"] = payload["username"].strip()
+    if payload.get("password") is not None:
+        if not isinstance(payload["password"], str) or len(payload["password"]) > 256:
+            raise HTTPException(status_code=400, detail="That password is too long")
+        out["password"] = payload["password"]
+    return out
+
+def _dns_settings_view(settings: dict) -> dict:
+    view = dnscheck.public_settings(settings)
+    view["servers_text"] = dnscheck.format_servers(settings["servers"])
+    view["expect_text"] = ", ".join(settings["expect"])
+    return view
+
+@app.get("/api/settings/dns")
+async def get_dns_settings(current_user: str = Depends(require_admin)):
+    return _dns_settings_view(await asyncio.to_thread(dnscheck.read_settings, DB_PATH))
+
+@app.put("/api/settings/dns")
+async def set_dns_settings(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"enabled", "name", "expect", "servers", "username", "password"}: the
+    fields present change; expect and servers are text as typed in the form.
+    A password of null (or absent) keeps the stored one; "" clears it."""
+    change = _dns_fields(payload)
+    async with _dns_settings_lock:
+        def apply():
+            settings = dnscheck.read_settings(DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            dnscheck.write_settings(DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        await audit_event(request, "dns_check_changed", username=current_user, actor=current_user,
+                          detail=", ".join("AdGuard password" if k == "password" else k for k in changed))
+        await poll_dns()
+    return _dns_settings_view(settings)
+
+@app.post("/api/dns/test")
+async def test_dns(payload: dict, current_user: str = Depends(require_admin)):
+    """Check the servers as typed in the form, unsaved; a blank password uses
+    the saved one. Returns each server's result."""
+    saved = await asyncio.to_thread(dnscheck.read_settings, DB_PATH)
+    typed = _dns_fields({k: v for k, v in payload.items() if k != "enabled"})
+    settings = {**saved, **{k: v for k, v in typed.items() if k != "password" or v}}
+    if not settings["name"] or not settings["servers"]:
+        raise HTTPException(status_code=400, detail="Enter a name to look up and at least one server")
+    return {"servers": await asyncio.to_thread(_run_dns_checks, settings)}
+
+def _cert_fields(payload: dict) -> dict:
+    out = {}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    if "hosts" in payload:
+        if not isinstance(payload["hosts"], str):
+            raise HTTPException(status_code=400, detail="Hosts must be text, one per line")
+        try:
+            out["hosts"] = certcheck.parse_hosts(payload["hosts"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    if "warn_days" in payload:
+        low, high = certcheck.WARN_DAYS_RANGE
+        days = payload["warn_days"]
+        if not isinstance(days, int) or isinstance(days, bool) or not low <= days <= high:
+            raise HTTPException(status_code=400, detail=f"Warn between {low} and {high} days ahead")
+        out["warn_days"] = days
+    return out
+
+@app.get("/api/settings/certs")
+async def get_cert_settings(current_user: str = Depends(require_admin)):
+    settings = await asyncio.to_thread(certcheck.read_settings, DB_PATH)
+    return {**settings, "hosts_text": "\n".join(settings["hosts"]),
+            "service_hosts": [f"{h}" if p == 443 else f"{h}:{p}"
+                              for h, p in certcheck.targets(services_list, [])]}
+
+@app.put("/api/settings/certs")
+async def set_cert_settings(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"enabled", "hosts" (text, one per line), "warn_days"}: the fields present change."""
+    change = _cert_fields(payload)
+    async with _cert_settings_lock:
+        def apply():
+            settings = certcheck.read_settings(DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            certcheck.write_settings(DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        await audit_event(request, "cert_check_changed", username=current_user, actor=current_user,
+                          detail=", ".join(changed))
+        await poll_certs()
+    return await get_cert_settings(current_user)
 
 # --- CrowdSec (admins only) --------------------------------------------------------
 
