@@ -192,3 +192,17 @@ def test_one_failing_channel_never_stops_the_other(client, monkeypatch):
     status = client.get("/api/settings/notifications").json()["status"]
     assert status["ntfy"]["ok"] is False and status["ntfy"]["error"] == "connection refused"
     assert status["telegram"]["ok"] is True
+
+
+def test_services_local_json_wins_over_services_json(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "services_list", [])
+    (tmp_path / "services.json").write_text(
+        '[{"name": "Shared", "url": "http://10.0.0.1", "icon": "fa-a"}]')
+    main.load_services_config(str(tmp_path))
+    assert [s["name"] for s in main.services_list] == ["Shared"]
+
+    (tmp_path / "services.local.json").write_text(
+        '[{"name": "Mine", "url": "https://mine.example", "icon": "fa-b"}]')
+    main.load_services_config(str(tmp_path))
+    assert [s["name"] for s in main.services_list] == ["Mine"]
+    assert main.services_list[0]["online"] is False

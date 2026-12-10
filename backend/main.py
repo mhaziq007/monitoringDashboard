@@ -492,10 +492,16 @@ async def persist_devices_snapshot():
     async with device_persist_lock:
         await asyncio.to_thread(save_devices_to_db, device_rows())
 
-def load_services_config():
-    """Load services to monitor from services.json."""
+def load_services_config(backend_dir: Optional[str] = None):
+    """Load services to monitor from services.local.json when it exists, else
+    services.json. The local file is git-ignored: it holds this server's own
+    URLs (domain names, tailnet hosts) that should not be published, and it
+    keeps the checkout clean so scripts/update.sh can pull."""
     global services_list
-    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "services.json")
+    backend_dir = backend_dir or os.path.dirname(os.path.abspath(__file__))
+    config_path = os.path.join(backend_dir, "services.local.json")
+    if not os.path.exists(config_path):
+        config_path = os.path.join(backend_dir, "services.json")
     if os.path.exists(config_path):
         try:
             with open(config_path, "r") as f:
@@ -505,7 +511,7 @@ def load_services_config():
                     s["online"] = False
                     s["latency"] = 0.0
         except Exception as e:
-            print(f"Error reading services.json: {e}")
+            print(f"Error reading {os.path.basename(config_path)}: {e}")
 
 def get_sanitized_services() -> List[dict]:
     """Return services list with URLs stripped out for security."""

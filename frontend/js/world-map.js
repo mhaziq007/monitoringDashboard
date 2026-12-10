@@ -1,5 +1,7 @@
 /* World map: countries shaded by how many addresses came from them, a dot per
-   city, a tooltip on each, and zoom (wheel, buttons) and drag to pan.
+   city, a tooltip on each, and zoom (Ctrl + wheel, pinch, buttons) and drag to pan.
+   A plain wheel always scrolls the page: a map that grabs it zooms by accident
+   whenever the page is scrolled past it.
 
    The outlines in data/world-map.json are already projected (Equal Earth) by
    scripts/build-world-map.py; locations are projected here with the same
@@ -61,6 +63,7 @@ export async function createWorldMap(host, opts) {
                 <button type="button" class="icon-btn" data-zoom="reset" aria-label="Reset the view" title="Reset the view">⟲</button>
             </div>
             <div class="trend__tip world__tip"></div>
+            <div class="world__hint" aria-hidden="true">Hold Ctrl and scroll to zoom</div>
         </div>
         <div class="world__legend"></div>`;
     const frame = host.querySelector('.world__frame');
@@ -113,11 +116,26 @@ export async function createWorldMap(host, opts) {
         const box = svg.getBoundingClientRect();
         return [((event.clientX - box.left) / box.width) * width, ((event.clientY - box.top) / box.height) * height];
     };
+    const hint = host.querySelector('.world__hint');
+    if (/Mac|iPhone|iPad/.test(navigator.platform)) hint.textContent = 'Hold ⌘ and scroll to zoom';
+    let hintTimer = null;
     svg.addEventListener('wheel', (event) => {
-        if (!event.ctrlKey && k === 1 && event.deltaY > 0) return;   // let the page scroll past an unzoomed map
+        // Ctrl (or Cmd) + wheel zooms; trackpad pinches arrive as Ctrl + wheel too.
+        if (!event.ctrlKey && !event.metaKey) {
+            hint.classList.add('is-visible');
+            clearTimeout(hintTimer);
+            hintTimer = setTimeout(() => hint.classList.remove('is-visible'), 1200);
+            return;   // the page scrolls as usual
+        }
         event.preventDefault();
+        hint.classList.remove('is-visible');
         zoomAt(event.deltaY < 0 ? 1.25 : 0.8, ...toMap(event));
     }, { passive: false });
+    // Double-click zooms in on that spot, Shift + double-click out.
+    svg.addEventListener('dblclick', (event) => {
+        event.preventDefault();
+        zoomAt(event.shiftKey ? 1 / 1.5 : 1.5, ...toMap(event));
+    });
     host.querySelector('.world__zoom').addEventListener('click', (event) => {
         const action = event.target.closest('button')?.dataset.zoom;
         if (action === 'in') zoomAt(1.5);

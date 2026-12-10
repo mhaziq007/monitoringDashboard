@@ -329,9 +329,20 @@ page can show its bans:
    sudo cscli bouncers add homelab-dashboard
    ```
 2. On the Security page, open **CrowdSec → Settings**, enter the local API URL
-   (usually `http://127.0.0.1:8080`, the `listen_uri` in
-   `/etc/crowdsec/config.yaml`) and the key, **Test the connection**, tick
-   **Read bans from CrowdSec** and save.
+   and the key, **Test the connection**, tick **Read bans from CrowdSec** and
+   save. On the same machine the URL is usually `http://127.0.0.1:8080`
+   (`sudo cscli config show --key Config.API.Server.ListenURI` shows the port).
+   When the dashboard runs elsewhere (for instance at home, behind a VPS's
+   nginx), use the CrowdSec host's Tailscale or LAN address, e.g.
+   `http://100.101.102.103:8080`: "connection refused" on `127.0.0.1` means
+   the dashboard is not on the CrowdSec machine.
+3. If `ListenURI` is `0.0.0.0:8080`, the API listens on every address,
+   the public one included. Let only the VPN reach it:
+   ```bash
+   sudo ufw allow in on tailscale0 to any port 8080 proto tcp
+   sudo ufw deny 8080/tcp
+   ```
+   (and close it in the cloud provider's firewall too).
 
 The key can only read decisions. If CrowdSec stops answering for 3 minutes you
 get a *CrowdSec is not answering* alert, because nothing new is blocked then.

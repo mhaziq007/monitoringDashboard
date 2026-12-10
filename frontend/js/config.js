@@ -1,7 +1,7 @@
 /* Tunables that used to be scattered as literals across the UI code. */
 
 // A node is considered offline this many seconds after its last report.
-export const OFFLINE_AFTER = 15;
+export const OFFLINE_AFTER = 30;
 
 // Electricity tariff behind the running cost (AGL "Powering On", time of use,
 // bill of 19 Sep - 18 Oct 2026). Copy the per-kWh prices as printed: the bill

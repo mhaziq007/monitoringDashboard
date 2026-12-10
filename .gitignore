@@ -23,5 +23,9 @@ agent/run-agent.cmd
 # Snapshots being made for a backup download (backend/backups.py)
 backend/.backup-tmp/
 
+# This server's own list of monitored services (backend/main.py prefers it to
+# services.json); keeps private domain names out of the repository
+backend/services.local.json
+
 # IP geolocation databases (scripts/update-geoip.sh); large, and licensed separately
 backend/geoip/

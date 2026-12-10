@@ -38,7 +38,7 @@ sequenceDiagram
 
 ## 2. Configuration (`services.json`)
 
-The list of monitored services is defined in `backend/services.json`.
+The list of monitored services is defined in `backend/services.json`. If `backend/services.local.json` exists, it is read instead: that file is git-ignored, so URLs you would rather not publish (your own domain names, tailnet hosts) stay out of the repository, and local edits never block `scripts/update.sh` from pulling. Copy `services.json` to `services.local.json` and edit the copy.
 
 ### Schema Definition
 
@@ -150,5 +150,5 @@ The list of monitored services is defined in `backend/services.json`.
 1. **Timeout**: Probes timeout after **2.0 seconds** to avoid hanging the event loop.
 2. **HTTP Error Codes**: If a service returns an HTTP status code such as `401 Unauthorized`, `403 Forbidden`, or `404 Not Found`, the backend recognizes that the web server is alive and responding, marking `online: true` and reporting valid round-trip latency.
 3. **Connection Exceptions**: `URLError`, connection refused, socket timeout, or DNS failure marks `online: false` and sets `latency: 0.0`.
-4. **Reloading Configuration**: When you modify `backend/services.json`, restart the backend server to apply changes (`sudo systemctl restart homelab-dashboard.service`).
+4. **Reloading Configuration**: When you modify `backend/services.json` (or `services.local.json`), restart the backend server to apply changes (`sudo systemctl restart homelab-dashboard.service`).
 5. **Uptime history**: Every probe is stored in the `service_log` table for 30 days. The Services page shows each service's uptime % and a bar of 48 slots over the last 24 hours, 7 days or 30 days: green when every probe in the slot answered, amber when at least 90% did, red below that, and grey for slots with no probes (the dashboard server itself was down). Hover a slot for its time span, share of probes answered and mean latency. History is keyed by service name, so renaming a service in `services.json` starts its history afresh.
