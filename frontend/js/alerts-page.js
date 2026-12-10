@@ -9,6 +9,7 @@ import { esc, uptime } from './format.js';
 import { startBackupPanel, loadBackup } from './backup-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
 import { startDrivesPanel } from './drives-panel.js';
+import { startNetChecksPanel } from './netchecks-panel.js';
 import { isAdmin } from './role.js';
 
 let active = [];
@@ -29,6 +30,9 @@ const ICONS = {
     crowdsec: 'fa-shield-halved',
     diskfill: 'fa-chart-line',
     drive: 'fa-heart-pulse',
+    dns: 'fa-signs-post',
+    cert: 'fa-certificate',
+    vpn: 'fa-user-secret',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -265,6 +269,7 @@ async function start() {
     $('telegram-chats').addEventListener('change', (event) => { $('telegram-chat').value = event.target.value; });
 
     startDrivesPanel();
+    startNetChecksPanel();
     if (isAdmin()) {
         startBackupPanel();
         startAgentKeyPanel();

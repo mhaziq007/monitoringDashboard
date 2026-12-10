@@ -23,6 +23,10 @@ INTERVAL = int(os.environ.get("HOMELAB_INTERVAL", "5"))  # Reporting interval in
 # yes / no / auto (default). VMs are left out of the dashboard's power and cost
 # totals; auto-detection covers local hypervisors and cloud instances alike.
 IS_VM_SETTING = os.environ.get("HOMELAB_IS_VM", "auto").strip().lower()
+# VPN containers whose traffic must never leave through the home connection:
+# "auto" (default) checks every running gluetun container, "off" none, or
+# list container names, comma-separated.
+VPN_CONTAINERS = os.environ.get("HOMELAB_VPN_CONTAINERS", "auto").strip()
 
 # Prevent console window popping up/stealing focus when spawning subprocesses on Windows
 creationflags = 0x08000000 if os.name == 'nt' else 0
@@ -50,6 +54,9 @@ class AgentState:
         self.replied = False          # no reply from the dashboard yet
         self.startup_request = None   # the request current when this agent started
         self.energy_meter = None   # WindowsEnergyMeter, or False once PDH has failed
+        self.vpn_checks = []       # results of the last VPN leak check (check_vpns)
+        self.last_vpn_check = 0.0
+        self.vpn_checking = False
 
 state = AgentState()
 
@@ -616,6 +623,106 @@ def get_docker_containers():
         pass
     return containers
 
+# --- VPN leak check ---------------------------------------------------------------
+# Every VPN_CHECK_INTERVAL the public address seen from inside each VPN
+# container is compared with this machine's own. The same means traffic
+# routed through the container is leaving through the home connection.
+# Cloudflare's trace page answers with the caller's address; asking for it by
+# IPv4 literal makes both sides compare IPv4 addresses.
+VPN_CHECK_INTERVAL = 300
+TRACE_URL = "https://1.1.1.1/cdn-cgi/trace"
+
+def parse_trace(text):
+    """{"ip": ..., "loc": ...} from Cloudflare's trace page (key=value lines)."""
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    return {"ip": fields.get("ip") or None, "loc": fields.get("loc") or None}
+
+def home_public_ip():
+    try:
+        with urllib.request.urlopen(TRACE_URL, timeout=8) as response:
+            return parse_trace(response.read(4096).decode("utf-8", "replace"))["ip"]
+    except Exception:
+        return None
+
+def _docker(*args, timeout=15):
+    return subprocess.run(["docker", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, timeout=timeout, creationflags=creationflags)
+
+def vpn_container_names():
+    """The running containers to check, by name."""
+    if VPN_CONTAINERS.lower() in ("off", "no", "none", ""):
+        return []
+    if VPN_CONTAINERS.lower() != "auto":
+        return [n.strip() for n in VPN_CONTAINERS.split(",") if n.strip()]
+    found = _docker("ps", "--format", "{{.Names}}\t{{.Image}}")
+    if found.returncode != 0:
+        return []
+    return [line.split("\t")[0] for line in found.stdout.splitlines()
+            if "\t" in line and "gluetun" in line.split("\t")[1].lower()]
+
+def routed_through(container_id):
+    """Names of the running containers sharing this container's network
+    (network_mode: service:/container:), which the VPN carries."""
+    ids = _docker("ps", "-q").stdout.split()
+    if not ids:
+        return []
+    found = _docker("inspect", "--format", "{{.Name}}\t{{.HostConfig.NetworkMode}}", *ids)
+    out = []
+    for line in found.stdout.splitlines():
+        name, _, mode = line.partition("\t")
+        if mode == f"container:{container_id}":
+            out.append(name.lstrip("/"))
+    return sorted(out)
+
+def check_vpn_container(name, home_ip):
+    result = {"container": name, "vpn_ip": None, "vpn_loc": None, "home_ip": home_ip,
+              "routed": [], "error": None, "checked": time.time()}
+    try:
+        info = _docker("inspect", "--format", "{{.Id}}\t{{.State.Running}}", name)
+        if info.returncode != 0:
+            result["error"] = "container not found"
+            return result
+        container_id, _, running = info.stdout.strip().partition("\t")
+        if running != "true":
+            result["error"] = "container is not running"
+            return result
+        result["routed"] = routed_through(container_id)
+        # gluetun's image has busybox wget; fall back to curl for other VPN images.
+        for command in (["wget", "-qO-", "-T", "8", TRACE_URL], ["curl", "-fsS", "-m", "8", TRACE_URL]):
+            answer = _docker("exec", name, *command, timeout=20)
+            if answer.returncode == 0 and "ip=" in answer.stdout:
+                trace = parse_trace(answer.stdout)
+                result["vpn_ip"], result["vpn_loc"] = trace["ip"], trace["loc"]
+                break
+        else:
+            result["error"] = "no public address from inside it (tunnel down?)"
+    except subprocess.TimeoutExpired:
+        result["error"] = "timed out asking it for its public address"
+    except Exception as e:
+        result["error"] = str(e)[:200]
+    if result["vpn_ip"] and not home_ip:
+        result["error"] = "could not read this machine's own public address to compare"
+    return result
+
+def check_vpns():
+    names = vpn_container_names()
+    home_ip = home_public_ip() if names else None
+    state.vpn_checks = [check_vpn_container(name, home_ip) for name in names]
+
+def schedule_vpn_check(now, has_docker):
+    """In the background, so a slow lookup never holds up a report."""
+    if not has_docker or state.vpn_checking or now - state.last_vpn_check < VPN_CHECK_INTERVAL:
+        return
+    state.vpn_checking, state.last_vpn_check = True, now
+    def worker():
+        try:
+            check_vpns()
+        except Exception as e:
+            print(f"VPN check failed: {e}")
+        finally:
+            state.vpn_checking = False
+    threading.Thread(target=worker, daemon=True).start()
+
 # How often to ask the registries whether each container's image has moved
 # on. Manifest HEAD requests do not count against Docker Hub's pull limit.
 OS_UPDATE_INTERVAL = 4 * 3600
@@ -829,6 +936,7 @@ def gather_metrics():
     docker_containers = get_docker_containers()
     
     schedule_update_checks(time.time(), bool(docker_containers))
+    schedule_vpn_check(time.time(), bool(docker_containers) and platform.system() == "Linux")
 
     return {
         "hostname": hostname,
@@ -850,6 +958,7 @@ def gather_metrics():
         "gpu": gpu,
         "vpns": vpns,
         "docker_containers": docker_containers,
+        "vpn_checks": state.vpn_checks,
         "pending_updates": state.pending_updates,
         "update_check": update_check_status(bool(docker_containers)),
         "is_vm": state.is_vm

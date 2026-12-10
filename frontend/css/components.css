@@ -2062,3 +2062,60 @@ body.is-arranging * {
 }
 
 #drives-list:empty { display: none; }
+
+/* Network checks panel (Alerts page, js/netchecks-panel.js). */
+.net__head {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    margin: var(--s-4) 0 0;
+    font-size: var(--t-13);
+    font-weight: 600;
+    color: var(--fg);
+}
+
+.net__head:first-child { margin-top: 0; }
+.net__head i { color: var(--fg-subtle); width: 1em; }
+
+#dns-list:empty, #certs-list:empty, #vpn-list:empty { display: none; }
+
+.netrow[data-tone='ok'] .ctr__dot { background: var(--ok); }
+.netrow[data-tone='warn'] .ctr__dot { background: var(--warn); }
+.netrow[data-tone='warn'] .ctr__state { color: var(--warn); }
+.netrow[data-tone='crit'] .ctr__dot { background: var(--crit); }
+.netrow[data-tone='crit'] { border-color: var(--crit-line); }
+.netrow[data-tone='crit'] .ctr__state { color: var(--crit); }
+.netrow .ctr__name b { font-weight: 600; }
+.netrow .ctr__image { white-space: normal; }
+.netrow__why { font-size: var(--t-10); color: var(--crit); white-space: normal; }
+.netrow[data-tone='warn'] .netrow__why { color: var(--warn); }
+.netrow[data-tone=''] .netrow__why { color: var(--fg-subtle); }
+
+.netrow__more {
+    margin-top: 4px;
+    font-size: var(--t-10);
+    color: var(--fg-subtle);
+}
+
+.netrow__more summary { cursor: pointer; width: max-content; }
+.netrow__more ol { margin: 4px 0 0; padding-left: 1.4em; }
+
+.field textarea {
+    padding: var(--s-2) var(--s-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    font: inherit;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: var(--t-12);
+    color: var(--fg);
+    resize: vertical;
+}
+
+.field textarea::placeholder { color: var(--fg-faint); }
+
+.field textarea:focus {
+    outline: none;
+    background: var(--surface-3);
+    border-color: var(--accent);
+}
