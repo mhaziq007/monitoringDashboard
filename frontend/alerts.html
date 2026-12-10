@@ -176,6 +176,44 @@
             </div>
         </form>
 
+        <section class="panel settings" aria-labelledby="drives-title">
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="drives-title">Drive health</div>
+                    <div class="panel__sub">Each drive's SMART verdict, read from Scrutiny every 10 minutes. A failing drive raises an alert.</div>
+                </div>
+            </div>
+            <div class="settings__body">
+                <p class="backup__status" id="drives-status">Loading…</p>
+                <div class="ctr-list" id="drives-list"></div>
+                <details class="backup__setup" id="scrutiny-setup" data-admin>
+                    <summary>Connect Scrutiny</summary>
+                    <form class="drive-form" id="scrutiny-form" autocomplete="off">
+                        <ol class="channel__steps">
+                            <li>Enter the address you open Scrutiny's web page at, e.g. <code>http://192.168.0.105:8080</code>. The dashboard only reads its summary.</li>
+                            <li>So each drive shows under its node, give every collector that node's hostname:
+                                <code>scrutiny-collector-metrics run --host-id &lt;hostname&gt;</code>
+                                (in Docker, <code>COLLECTOR_HOST_ID=&lt;hostname&gt;</code>). Drives without one are listed here only.</li>
+                        </ol>
+                        <label class="check">
+                            <input type="checkbox" id="scrutiny-enabled">
+                            <span>Read drive health from Scrutiny</span>
+                        </label>
+                        <div class="field">
+                            <label for="scrutiny-url">Scrutiny URL</label>
+                            <input type="url" id="scrutiny-url" placeholder="http://192.168.0.105:8080">
+                            <p class="field__hint">You are also alerted if Scrutiny stops answering for 30 minutes.</p>
+                        </div>
+                        <p class="settings__status" id="scrutiny-form-status" hidden></p>
+                        <div class="cs-form-actions">
+                            <button type="button" class="btn btn--quiet" id="scrutiny-test">Test the connection</button>
+                            <button type="submit" class="btn">Save</button>
+                        </div>
+                    </form>
+                </details>
+            </div>
+        </section>
+
         <section class="panel settings" aria-labelledby="backup-title" data-admin>
             <div class="panel__head">
                 <div>

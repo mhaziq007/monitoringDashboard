@@ -257,7 +257,7 @@ every 15 minutes), also send a notification to the channels in 3.7.
      "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
      "user_agent": "python-requests/2.31", "detail": "" }]
   ```
-  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
 - **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
 
 The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
@@ -428,6 +428,52 @@ While a node is muted, the server raises no new alerts for it or for the service
 { "mhaziq-server": { "since": 1792832400.0, "until": 1792836000.0, "until_back": false, "back": false } }
 ```
 `until` is when the mute ends; for an `until_back` mute that has not seen the node come back yet (`back` false), it is the 24-hour limit. Changes are also broadcast as a `mutes` stream event.
+
+---
+
+### 3.3d Disk-Full Forecasts
+Every disk of every online node is sampled hourly (`disk_log`, kept 30 days).
+A straight line through the last 7 days, at the disk's current size (a grown
+disk starts over), gives how fast it fills. It needs 24 hours and 6 samples
+first. A disk forecast to be full within **7 days** raises a warning, *full in
+about …*, which clears past 10 days or once it stops filling; a disk whose alert
+is switched off (3.3b) gets none.
+
+- **Endpoint**: `GET /api/disks/forecast`
+- **Auth Required**: Yes (any account)
+- **Response**:
+  ```json
+  { "haziq-apu2": {
+      "/": { "status": "filling", "days_left": 15.7, "full_at": 1798254213.2,
+             "rate_per_day": 3221225472.0, "based_on_hours": 71.0 },
+      "/mnt/tank": { "status": "stable", "days_left": null, "full_at": null,
+                     "rate_per_day": 0.0, "based_on_hours": 71.0 } } }
+  ```
+  `status` is `learning` (not enough samples yet; only `based_on_hours` is set), `stable` (not filling, or more than a year away) or `filling`. `rate_per_day` is in bytes.
+
+### 3.3e Drive Health (Scrutiny)
+The server reads [Scrutiny](https://github.com/AnalogJ/scrutiny)'s
+`/api/summary` every 10 minutes; it does not collect SMART data itself.
+A drive is shown under the node its Scrutiny **host ID** names (exactly,
+ignoring case, or by short name). A failing drive raises a crit alert, *<node>
+<drive> is failing*, through the usual channels; Scrutiny not answering for 30
+minutes raises a warning, and drive alerts stay as they were meanwhile.
+Archived drives are left out.
+
+- **`GET /api/drives`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "url": "http://192.168.0.105:8080",
+    "drives": [{ "id": "0x50014ee2b5d1c3f0", "name": "sda", "label": "tank-1",
+                 "model": "WDC WD40EFRX-68N32N0", "serial": "WD-WCC7K1234567", "wwn": "0x50014ee2b5d1c3f0",
+                 "host": "haziq-apu2", "node": "haziq-apu2", "protocol": "ATA", "capacity": 4000787030016,
+                 "status": "failed_scrutiny", "status_text": "Failed Scrutiny's checks (attributes past observed failure rates)",
+                 "failing": true, "temp": 36, "power_on_hours": 41210, "collected": "2026-12-10T09:00:00Z" }] }
+  ```
+  `status` is `passed`, `failed_smart` (the drive's own verdict), `failed_scrutiny` (attributes past Backblaze's observed failure rates) or `failed` (both). `node` is `null` when the host ID matches no node. Failing drives come first.
+- **`GET /api/settings/scrutiny`** (admin): `{ "enabled": true, "url": "http://192.168.0.105:8080" }`.
+- **`PUT /api/settings/scrutiny`** (admin): the fields present change. Reads Scrutiny at once and records the change in the audit log.
+- **`POST /api/scrutiny/test`** (admin): `{ "url": "..." }`, blank for the saved one: `{ "ok": true, "drives": 4, "failing": 0 }`, or `502` with the reason (unreachable, a redirect, behind a login, not Scrutiny's API).
 
 ---
 

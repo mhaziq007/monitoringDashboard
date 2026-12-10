@@ -15,6 +15,7 @@ import {
     esc, bytes, bytesShort, speed, speedShort, uptime, uptimeShort, ago, watts, money, MIN_WATTS,
     loadTone, tempTone, latencyTone, deviceIcon,
 } from './format.js';
+import { forecastLine, driveRow } from './drives.js';
 
 /* --- State -------------------------------------------------------------- */
 
@@ -30,6 +31,8 @@ let charts = [];     // power, CPU, memory and network, all fed from `samples`
 let samples = [];    // history for the selected range, oldest first
 let labPower = null;   // trailing fleet-draw averages, from /api/lab-power
 let range = '6h';
+let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
+let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
 
 const grid = document.getElementById('node-grid');
 const empty = document.getElementById('node-empty');
@@ -373,7 +376,7 @@ function updateCard(device) {
     }
 
     if (size === 'large') {
-        const html = [storageSection(device), networkSection(device), gpuSection(device),
+        const html = [storageSection(device), drivesSection(device), networkSection(device), gpuSection(device),
             device.docker_containers?.length ? containersSection(device) : ''].join('');
         // Rebuilt only when something shown changed, so a hover tooltip on a
         // container is not wiped every few seconds.
@@ -894,7 +897,7 @@ function renderDrawer() {
         ${meterRow('Memory', ramPct,
             device.memory ? `${bytes(device.memory.used)} of ${bytes(device.memory.total)}` : '', 'ram')}`));
 
-    parts.push(gpuSection(device), storageSection(device), networkSection(device));
+    parts.push(gpuSection(device), storageSection(device), drivesSection(device), networkSection(device));
     if (device.docker_containers?.length) {
         parts.push(containersSection(device));
     }
@@ -945,8 +948,44 @@ function storageSection(device) {
                 <span>${bytes(disk.used)} of ${bytes(disk.total)}</span>
                 ${diskAlertSelect(device.hostname, disk.mount)}
             </div>
+            ${forecastLine(diskForecasts[device.hostname]?.[disk.mount])}
         </div>`;
     }).join(''), io);
+}
+
+/** Scrutiny's view of this node's drives; none when Scrutiny is not set up. */
+function drivesSection(device) {
+    const mine = drives.filter((d) => d.node === device.hostname);
+    if (!mine.length) return '';
+    const failing = mine.filter((d) => d.failing).length;
+    return section('Drive health', 'fa-heart-pulse', `<div class="ctr-list">${mine.map((d) => driveRow(d)).join('')}</div>`,
+        failing ? `<span class="drive__count">${failing} failing</span>` : 'SMART, from Scrutiny');
+}
+
+/* --- Disk forecasts and drive health -------------------------------------- */
+
+function redrawDetails() {
+    nodes.forEach(updateCard);
+    renderDrawer();
+}
+
+async function loadDiskForecasts() {
+    try {
+        diskForecasts = await getJson('/api/disks/forecast');
+        redrawDetails();
+    } catch (err) {
+        // A server from before this update has neither endpoint.
+        console.error('Disk forecast request failed:', err);
+    }
+}
+
+async function loadDrives() {
+    try {
+        drives = (await getJson('/api/drives')).drives || [];
+        redrawDetails();
+    } catch (err) {
+        console.error('Drive health request failed:', err);
+    }
 }
 
 function networkSection(device) {
@@ -1136,6 +1175,8 @@ async function start() {
 
     loadHistory('6h');
     loadLabPower();
+    loadDiskForecasts();
+    loadDrives();
     // Before the first reports arrive, so a disk set to "off" never alerts.
     await loadDiskAlerts();
     document.addEventListener('change', (event) => {
@@ -1159,6 +1200,8 @@ async function start() {
                 loadHistory(range);
                 loadDiskAlerts();   // changes made while the stream was down
                 loadLabPower();
+                loadDiskForecasts();
+                loadDrives();
             } else {
                 historyHosts().forEach(loadNodeHistory);
             }
@@ -1187,6 +1230,9 @@ async function start() {
 
     // The server records each node once a minute.
     setInterval(() => { loadLabPower(); historyHosts().forEach(loadNodeHistory); }, 60000);
+
+    // Forecasts are worked out hourly and Scrutiny is read every 10 minutes.
+    setInterval(() => { loadDiskForecasts(); loadDrives(); }, 5 * 60000);
 
     // Nothing pushes an "went offline" event, so re-evaluate staleness locally.
     setInterval(() => {

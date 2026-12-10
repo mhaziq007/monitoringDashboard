@@ -30,6 +30,8 @@ const ICONS = {
     backup_key_rotated: 'fa-arrows-rotate',
     backup_downloaded: 'fa-download',
     notifications_changed: 'fa-bell',
+    crowdsec_changed: 'fa-shield-halved',
+    scrutiny_changed: 'fa-heart-pulse',
     session_revoked: 'fa-plug-circle-xmark',
     sessions_revoked: 'fa-plug-circle-xmark',
 };

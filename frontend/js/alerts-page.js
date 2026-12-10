@@ -8,6 +8,7 @@ import { toast } from './toast.js';
 import { esc, uptime } from './format.js';
 import { startBackupPanel, loadBackup } from './backup-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
+import { startDrivesPanel } from './drives-panel.js';
 import { isAdmin } from './role.js';
 
 let active = [];
@@ -26,6 +27,8 @@ const ICONS = {
     container: 'fa-cube',
     checkin: 'fa-clock-rotate-left',
     crowdsec: 'fa-shield-halved',
+    diskfill: 'fa-chart-line',
+    drive: 'fa-heart-pulse',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -261,6 +264,7 @@ async function start() {
     $('telegram-find').addEventListener('click', findChats);
     $('telegram-chats').addEventListener('change', (event) => { $('telegram-chat').value = event.target.value; });
 
+    startDrivesPanel();
     if (isAdmin()) {
         startBackupPanel();
         startAgentKeyPanel();
