@@ -605,3 +605,53 @@ main {
     border-radius: var(--r-sm);
     background: var(--surface-3);
 }
+
+/* "Check now" on the Pending updates card (devices.js renderUpdateCheck). */
+.stat__check {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--s-1) var(--s-2);
+    margin-top: var(--s-2);
+}
+
+/* Viewers see only the progress line, and nothing when there is none. */
+[data-role='viewer'] .stat__check:has(.stat__check-note:empty) {
+    display: none;
+}
+
+.stat__action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    font-size: var(--t-11);
+    font-weight: 550;
+    color: var(--fg-muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    cursor: pointer;
+    transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.stat__action:hover:not(:disabled) {
+    color: var(--fg);
+    border-color: var(--border-strong);
+}
+
+.stat__action:disabled { cursor: default; opacity: 0.7; }
+.stat__action i { font-size: var(--t-10); }
+.stat__action.is-busy i { animation: stat-spin 1s linear infinite; }
+
+@keyframes stat-spin { to { transform: rotate(360deg); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .stat__action.is-busy i { animation: none; }
+}
+
+.stat__check-note {
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+}

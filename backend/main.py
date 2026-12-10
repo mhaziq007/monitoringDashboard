@@ -836,6 +836,18 @@ async def maybe_send_digest():
         await asyncio.to_thread(alerting.log_digest, DB_PATH, message, time.time())
         await deliver("Updates available", message, "digest")
 
+# --- "Check for updates now" -----------------------------------------------------
+# Agents check OS packages every 4 hours and container images every 6. An admin
+# can ask every node to check at once: the request's id goes back in the reply
+# to each report, and a node reports {"update_check": {"done": id}} once both
+# of its checks have run since. Kept in memory; a restart forgets it.
+
+UPDATE_CHECK_COOLDOWN = 60   # seconds between requests
+update_check: Dict = {"id": None, "by": "", "nodes": []}
+
+def update_check_view() -> dict:
+    return {"id": update_check["id"], "by": update_check["by"], "nodes": list(update_check["nodes"])}
+
 async def check_checkins_now():
     checks = await asyncio.to_thread(checkins.list_all, DB_PATH, time.time())
     await handle_alert_events(alert_engine.check_checkins(time.time(), checks))
@@ -1983,6 +1995,26 @@ async def rotate_agent_key(payload: dict, request: Request, current_user: str = 
 
 # Secured Dashboard Metrics Endpoints
 
+@app.get("/api/updates/check")
+async def get_update_check(current_user: str = Depends(get_current_user)):
+    """The latest "check now" request: {"id", "by", "nodes"} (the nodes online
+    when it was made); "id" is null when there has been none since a restart."""
+    return update_check_view()
+
+@app.post("/api/updates/check")
+async def request_update_check(current_user: str = Depends(require_admin)):
+    """Ask every node to check for OS and container image updates now."""
+    now = time.time()
+    last = update_check["id"]
+    if last is not None and now - last < UPDATE_CHECK_COOLDOWN:
+        raise HTTPException(status_code=429, detail=f"A check was asked for {int(now - last)} s ago; "
+                                                    f"try again in {int(UPDATE_CHECK_COOLDOWN - (now - last)) + 1} s")
+    online = sorted(h for h, d in devices.items() if now - d.get("last_seen", 0) < OFFLINE_THRESHOLD)
+    update_check.update(id=round(now, 3), by=current_user, nodes=online)
+    view = update_check_view()
+    await broadcast("update_check", view)
+    return view
+
 @app.post("/api/report")
 async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     stored_key = get_agent_auth_key()
@@ -2017,7 +2049,10 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     
     enriched = get_device_status(data, current_time)
     await broadcast("metrics", enriched)
-    return {"status": "ok"}
+    reply = {"status": "ok"}
+    if update_check["id"] is not None:
+        reply["check_updates"] = update_check["id"]   # agents older than this ignore it
+    return reply
 
 @app.get("/api/devices")
 async def get_devices(current_user: str = Depends(get_current_user)):

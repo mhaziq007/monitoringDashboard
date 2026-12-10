@@ -341,10 +341,13 @@ Endpoint for client nodes to push system metrics every 5 seconds.
       "update_note": "Could not check: registry unreachable (timed out)" }
   ],
   "pending_updates": 3,
+  "update_check": { "done": 1796897022.123, "running": false },
   "is_vm": false
 }
 ```
 Each container's `status` is docker's own Status column; `health` (`healthy`, `unhealthy`, `starting` or `null` without a health check) and `uptime` (seconds up, roughly, or `null` when not running) are read from it, and drive the container alerts. `update` is `available`, `current`, or `null` when it cannot be checked (see the agent guide); `update_note` explains. Both are absent until the agent's first check finishes, a few seconds after it starts.
+
+`update_check` answers *Check for updates now* (3.3f): `done` is the request's id once the agent has checked OS packages and (with containers) images since it, else `null`; `running` is whether a check is running. Agents check packages every 4 hours and images every 6 on their own.
 
 `is_vm: true` marks a virtual machine. Its `cpu_power` and `gpu.power` are left out of the power history and the dashboard's power and cost totals.
 
@@ -353,9 +356,11 @@ Each container's `status` is docker's own Status column; `health` (`healthy`, `u
 - **Success Response**: `200 OK`
 ```json
 {
-  "status": "ok"
+  "status": "ok",
+  "check_updates": 1796897022.123
 }
 ```
+  `check_updates` is the latest *check now* request's id (3.3f), absent when there has been none since the server started. An agent that sees a new one runs both update checks on its next report.
 - **Error Responses**:
   - `401 Unauthorized`: Missing or invalid `X-Agent-Key` header.
   - `200 OK` with `{"status": "error", "message": "Missing hostname"}` if hostname is null.
@@ -475,6 +480,18 @@ Archived drives are left out.
 - **`PUT /api/settings/scrutiny`** (admin): the fields present change. Reads Scrutiny at once and records the change in the audit log.
 - **`POST /api/scrutiny/test`** (admin): `{ "url": "..." }`, blank for the saved one: `{ "ok": true, "drives": 4, "failing": 0 }`, or `502` with the reason (unreachable, a redirect, behind a login, not Scrutiny's API).
 
+
+### 3.3f Check for Updates Now
+Asks every node to check its OS packages and container images at once, rather
+than waiting for its next scheduled check. The request goes back to each agent
+in the reply to its next report (within 5 seconds); registries are asked with
+`HEAD` requests, which Docker Hub does not count against its pull limit.
+Kept in memory: a server restart forgets it.
+
+- **`POST /api/updates/check`** (admin): `{ "id": 1796897022.123, "by": "haziq", "nodes": ["haziq-apu2", "haziq-nas"] }`, where `nodes` are those online now. `429` within 60 seconds of the last request.
+- **`GET /api/updates/check`** (any account): the same; `id` is `null` when there has been none. Also sent as an `update_check` stream event.
+
+Progress is each node's `update_check.done` (3.1): a node is done once it equals the request's `id`. Nodes without `update_check` run an older agent; update them with `scripts/update.sh`.
 ---
 
 ### 3.4 Power Draw & Fleet Load History
