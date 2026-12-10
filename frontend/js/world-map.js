@@ -37,15 +37,20 @@ const el = (name, attrs = {}) => {
     return node;
 };
 
-/** Upper bound of each shade: square-root steps, so one busy country does not
-    leave every other one in the palest shade. */
-function breaks(max) {
-    const out = [];
-    for (let i = 1; i <= STEPS; i += 1) out.push(Math.max(i, Math.ceil(max * (i / STEPS) ** 2)));
-    return out.map((b, i) => Math.max(b, i ? out[i - 1] + 1 : 1));
-}
+/** Shade 1-5 relative to the busiest country, which always gets the strongest
+    shade. Square-root steps, so one busy country does not leave every other
+    one in the palest shade. 0 means none. */
+const shadeOf = (count, max) => (count ? Math.min(STEPS, Math.max(1, Math.ceil(Math.sqrt(count / max) * STEPS))) : 0);
 
-const shadeOf = (count, bounds) => (count ? bounds.findIndex((b) => count <= b) + 1 || STEPS : 0);
+/** The counts each shade stands for, for the legend: [[low, high] | null, ...]. */
+function shadeRanges(max) {
+    const ranges = Array(STEPS).fill(null);
+    for (let c = 1; c <= max; c += 1) {
+        const i = shadeOf(c, max) - 1;
+        ranges[i] = ranges[i] ? [ranges[i][0], c] : [c, c];
+    }
+    return ranges;
+}
 
 /**
  * @param {HTMLElement} host  an empty element; the map fills its width
@@ -192,9 +197,8 @@ export async function createWorldMap(host, opts) {
         data = next;
         const counts = Object.values(data.countries).map((c) => c.count);
         const max = Math.max(0, ...counts);
-        const bounds = breaks(Math.max(1, max));
         Object.entries(paths).forEach(([code, p]) => {
-            p.dataset.shade = String(shadeOf(data.countries[code]?.count || 0, bounds));
+            p.dataset.shade = String(shadeOf(data.countries[code]?.count || 0, max));
         });
 
         const peak = Math.max(1, ...data.points.map((p) => p.count));
@@ -213,12 +217,10 @@ export async function createWorldMap(host, opts) {
         const total = counts.reduce((a, b) => a + b, 0);
         svg.setAttribute('aria-label', `World map: ${opts.noun(total)} from ${counts.length} countries`);
         legend.innerHTML = max ? `
-            <span class="world__legend-label">Fewer</span>
-            ${bounds.map((b, i) => {
-                const low = i ? bounds[i - 1] + 1 : 1;
-                return `<span class="world__swatch" data-shade="${i + 1}" title="${low === b ? b : `${low}–${b}`}"></span>`;
-            }).join('')}
-            <span class="world__legend-label">More (up to ${max} per country)</span>
+            <span class="world__legend-label">Per country: fewer</span>
+            ${shadeRanges(Math.min(max, 100000)).map((r, i) => `<span class="world__swatch" data-shade="${i + 1}"
+                title="${r ? (r[0] === r[1] ? opts.noun(r[0]) : `${r[0]}–${opts.noun(r[1])}`) : 'not used at this scale'}"></span>`).join('')}
+            <span class="world__legend-label">more (the busiest has ${esc(opts.noun(max))})</span>
             ${data.points.length ? '<span class="world__legend-dot"></span><span class="world__legend-label">a city, sized by count</span>' : ''}`
             : '';
     }
