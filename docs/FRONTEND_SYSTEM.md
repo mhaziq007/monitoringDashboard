@@ -1,6 +1,6 @@
 # 🎨 Frontend Architecture & Design System
 
-The HomeLab Dashboard frontend is built entirely with **Vanilla JavaScript (ES6 Modules)**, **HTML5 Canvas**, and a **token-driven CSS architecture**. It requires zero build tooling, zero bundlers, and zero external runtime dependencies (except for FontAwesome icons and the Google Inter web font).
+Wyrmwatch frontend is built entirely with **Vanilla JavaScript (ES6 Modules)**, **HTML5 Canvas**, and a **token-driven CSS architecture**. It requires zero build tooling, zero bundlers, and zero external runtime dependencies (except for FontAwesome icons and the Google Inter web font).
 
 ---
 

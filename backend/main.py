@@ -1987,7 +1987,7 @@ async def send_test_notification(payload: dict, current_user: str = Depends(requ
     saved settings, the token included."""
     settings = await asyncio.to_thread(alerting.read_settings, DB_PATH)
     channel = payload.get("channel", "ntfy")
-    title, message = "Test from HomeLab Monitor", "Alerts from your dashboard will arrive here."
+    title, message = "Test from Wyrmwatch", "Alerts from your dashboard will arrive here."
     try:
         if channel == "telegram":
             saved = settings["telegram"]

@@ -1,6 +1,6 @@
 # 📡 API Reference
 
-This document provides a comprehensive specification for the **HomeLab Dashboard API**, including endpoint definitions, authentication mechanisms, request/response formats, error codes, and real-time Server-Sent Events (SSE) data streams.
+This document provides a comprehensive specification for the **Wyrmwatch API**, including endpoint definitions, authentication mechanisms, request/response formats, error codes, and real-time Server-Sent Events (SSE) data streams.
 
 ---
 

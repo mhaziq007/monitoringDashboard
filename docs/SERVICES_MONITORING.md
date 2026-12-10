@@ -1,6 +1,6 @@
 # 🌐 Services Monitoring
 
-The HomeLab Dashboard includes a dedicated **Services Monitoring** subsystem that periodically tracks the health, reachability, and HTTP response latency of self-hosted web applications running in your homelab.
+Wyrmwatch includes a dedicated **Services Monitoring** subsystem that periodically tracks the health, reachability, and HTTP response latency of self-hosted web applications running in your homelab.
 
 ---
 
