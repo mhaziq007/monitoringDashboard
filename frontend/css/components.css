@@ -1669,12 +1669,6 @@ body.is-arranging * {
 /* --- World map (Security page) ------------------------------------------ */
 .geo-map { padding: var(--s-3); }
 
-.world {
-    /* Land, and five shades of the accent from faint to full for the counts. */
-    --world-land: var(--surface-3);
-    --world-sea: var(--surface-2);
-}
-
 .world__frame {
     position: relative;
     touch-action: pan-y;
@@ -1690,11 +1684,11 @@ body.is-arranging * {
     user-select: none;
 }
 
-.world__sphere { fill: var(--world-sea); }
+.world__sphere { fill: var(--world-sea); stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 
 .world__country {
     fill: var(--world-land);
-    stroke: var(--surface-1);
+    stroke: var(--world-edge);
     stroke-width: 0.6;
     vector-effect: non-scaling-stroke;
     transition: fill var(--dur-fast) var(--ease);
