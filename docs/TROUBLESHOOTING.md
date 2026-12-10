@@ -20,7 +20,7 @@ This document provides resolutions for common operational issues, hardware senso
 ---
 
 ### Symptom: Node appears "Offline" on Dashboard
-- **Explanation**: A node is marked offline if the dashboard has not received an HTTP report within **15 seconds** (`OFFLINE_AFTER = 15`).
+- **Explanation**: A node is marked offline if the dashboard has not received an HTTP report within **30 seconds** (`OFFLINE_AFTER = 30` in `frontend/js/config.js`).
 - **Diagnosis Checklist**:
   1. Check if `agent.py` is actively running on the client machine:
      ```bash
