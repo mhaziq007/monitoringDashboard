@@ -22,6 +22,7 @@ import auth
 import backups
 import checkins
 import crowdsec
+import geo
 import alerting
 import mutes
 import sessions as session_store
@@ -156,6 +157,13 @@ def too_many_attempts(wait: int) -> HTTPException:
         detail=f"Too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.",
         headers={"Retry-After": str(wait)},
     )
+
+# Where addresses are, from a geolocation database on this server (geo.py).
+locator = geo.Locator()
+
+def with_locations(rows: List[dict], field: str = "ip") -> List[dict]:
+    """Each row gains "location": "London, GB", or "" when unknown."""
+    return [{**row, "location": locator.label(row.get(field) or "")} for row in rows]
 
 # --- Audit log (audit.py) -------------------------------------------------------
 
@@ -1045,9 +1053,10 @@ async def login(payload: dict, request: Request):
     login_limiter.succeeded(ip, username)
     session = await asyncio.to_thread(_session_for, stored, _client(request))
     if await audit_event(request, "login_ok", username=stored) and not is_local_address(ip):
+        place = await asyncio.to_thread(locator.label, ip)
         _in_background(deliver(
             "New sign-in address",
-            f"{stored} signed in from {ip}, an address this account has not used in the last "
+            f"{stored} signed in from {ip}{f' ({place})' if place else ''}, an address this account has not used in the last "
             f"{audit.RETENTION_DAYS} days ({_browser(request.headers.get('user-agent', ''))}). "
             f"If this was not you, change your password and check the Security page.",
             "warn"))
@@ -1150,8 +1159,9 @@ async def get_audit(limit: int = Query(100, ge=1, le=audit.PAGE_MAX), before: Op
                     failures: bool = False, user: Optional[str] = None,
                     current_user: str = Depends(require_admin)):
     """Newest first. Page with ?before=<id of the last row you have>."""
-    return await asyncio.to_thread(audit.entries, DB_PATH, limit=limit, before=before,
+    rows = await asyncio.to_thread(audit.entries, DB_PATH, limit=limit, before=before,
                                    failures_only=failures, username=(user or "").strip() or None)
+    return await asyncio.to_thread(with_locations, rows)
 
 @app.get("/api/audit/summary")
 async def get_audit_summary(current_user: str = Depends(require_admin)):
@@ -1168,9 +1178,10 @@ async def list_sessions(all: bool = False, authorization: str = Header(None),
     """Your live sessions; ?all=true lists every account's (admins only)."""
     if all and await asyncio.to_thread(user_role, current_user) != "admin":
         raise HTTPException(status_code=403, detail="This account is read-only")
-    return await asyncio.to_thread(session_store.listing, DB_PATH, time.time(),
+    rows = await asyncio.to_thread(session_store.listing, DB_PATH, time.time(),
                                    auth.session_key(bearer_token(authorization)),
                                    None if all else current_user)
+    return await asyncio.to_thread(with_locations, rows)
 
 @app.delete("/api/sessions/{sid}")
 async def revoke_session(sid: str, request: Request, current_user: str = Depends(get_current_user)):
@@ -1222,10 +1233,49 @@ async def get_crowdsec(limit: int = Query(200, ge=1, le=1000), current_user: str
         "settings": crowdsec.public_settings(settings),
         "status": crowdsec_status.public(),
         "active": len(bans),
-        "bans": [{**b, "tried_dashboard": b["value"] in tried} for b in bans[:limit]],
+        "bans": await asyncio.to_thread(
+            with_locations, [{**b, "tried_dashboard": b["value"] in tried} for b in bans[:limit]], "value"),
         "tried_dashboard": sorted({b["value"] for b in bans if b["value"] in tried}),
         "history": await asyncio.to_thread(crowdsec.history, DB_PATH, now),
     }
+
+# --- The map: where addresses are (geo.py) -------------------------------------------
+
+GEO_LAYERS = {
+    "bans": "Active CrowdSec bans",
+    "bans_30d": "CrowdSec bans, last 30 days",
+    "failures": "Failed sign-ins, last 30 days",
+    "signins": "Sign-ins, last 30 days",
+}
+
+def _geo_counts(layer: str, now: float) -> Dict[str, int]:
+    month = now - 30 * 86400
+    if layer == "bans":
+        counts: Dict[str, int] = {}
+        for ban in crowdsec_status.bans:
+            if ban["scope"].lower() == "ip":
+                counts[ban["value"]] = counts.get(ban["value"], 0) + 1
+        return counts
+    if layer == "bans_30d":
+        return crowdsec.counts_by_ip(DB_PATH, month)
+    if layer == "failures":
+        return audit.counts_by_ip(DB_PATH, ("login_failed", "login_locked", "password_check_failed"), month)
+    return audit.counts_by_ip(DB_PATH, ("login_ok",), month)
+
+@app.get("/api/geo")
+async def get_geo(layer: str = "bans", current_user: str = Depends(require_admin)):
+    """Addresses of one layer grouped by country and by place, for the map."""
+    if layer not in GEO_LAYERS:
+        raise HTTPException(status_code=400, detail=f"layer must be one of: {', '.join(GEO_LAYERS)}")
+
+    def build():
+        info = locator.info()
+        counts = _geo_counts(layer, time.time())
+        grouped = geo.aggregate(locator, counts) if info else {
+            "countries": {}, "points": [], "unlocated": sum(counts.values()), "total": sum(counts.values())}
+        return {"layer": layer, "label": GEO_LAYERS[layer], "database": info, **grouped}
+
+    return await asyncio.to_thread(build)
 
 def _crowdsec_fields(payload: dict) -> dict:
     """Validated changes from a settings payload; only the fields present."""

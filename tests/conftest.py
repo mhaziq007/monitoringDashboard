@@ -23,6 +23,10 @@ def fast_auth(monkeypatch):
     main.stream_tickets.clear()
     main.lockouts_logged.clear()
     main.lockout_notice.clear()
+    # No geolocation database unless a test brings one: results must not
+    # depend on what happens to be installed on the machine running them.
+    import geo
+    monkeypatch.setattr(main, "locator", geo.Locator(paths=[]))
     yield
     auth._dummy.cache_clear()
     main.login_limiter.clear()

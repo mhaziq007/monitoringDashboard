@@ -210,6 +210,16 @@ def history(db_path: str, now: float) -> dict:
     }
 
 
+def counts_by_ip(db_path: str, since: float) -> Dict[str, int]:
+    """address -> bans first seen since `since` (an address banned twice counts twice)."""
+    conn = sqlite3.connect(db_path)
+    try:
+        return dict(conn.execute("SELECT value, COUNT(*) FROM crowdsec_bans WHERE first_seen > ? "
+                                 "AND lower(scope) = 'ip' GROUP BY value", (since,)).fetchall())
+    finally:
+        conn.close()
+
+
 class Status:
     """The latest poll: what the page shows and what the alert rules read."""
 

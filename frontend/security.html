@@ -82,6 +82,49 @@
     </div>
     <div class="alert-list" id="sessions-list"></div>
 
+    <!-- Where addresses come from, looked up on this server (js/geo-panel.js, js/world-map.js). -->
+    <section data-admin aria-labelledby="geo-title">
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="geo-title">Where they come from</h2>
+                <p class="section-head__sub" id="geo-sub">Located on this server; no address is sent anywhere</p>
+            </div>
+            <div class="section-head__tools">
+                <div class="segmented" id="geo-layer">
+                    <button type="button" class="is-active" data-layer="bans">Active bans</button>
+                    <button type="button" data-layer="bans_30d">Bans, 30 days</button>
+                    <button type="button" data-layer="failures">Failed sign-ins</button>
+                    <button type="button" data-layer="signins">Sign-ins</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="empty" id="geo-missing" hidden>
+            <span class="empty__icon"><i class="fa-solid fa-earth-europe"></i></span>
+            <p class="empty__title">No IP location database yet</p>
+            <p class="empty__sub">On the dashboard server, run <code>./scripts/update-geoip.sh</code> to download DB-IP's free
+                database (and add it to cron monthly), or install CrowdSec's GeoLite2 City database. The map appears within a minute.</p>
+        </div>
+
+        <div class="alerts-layout" id="geo-body" hidden>
+            <div class="panel geo-map">
+                <div id="geo-map"></div>
+            </div>
+            <div class="alerts-side">
+                <div class="panel">
+                    <div class="panel__head">
+                        <div>
+                            <div class="panel__title">Top countries</div>
+                            <div class="panel__sub" id="geo-countries-sub"></div>
+                        </div>
+                    </div>
+                    <div class="settings__body"><table class="cs-table geo-table"><tbody id="geo-countries"></tbody></table></div>
+                </div>
+                <p class="field__hint" id="geo-credit"></p>
+            </div>
+        </div>
+    </section>
+
     <!-- CrowdSec's bans, read from its local API with a bouncer key (js/crowdsec-panel.js). -->
     <section data-admin aria-labelledby="crowdsec-title">
         <div class="section-head">
@@ -140,13 +183,13 @@
                     </div>
                     <div class="section-head__tools">
                         <div class="field cs-search">
-                            <input type="search" id="cs-search" placeholder="Filter by address or scenario" aria-label="Filter bans">
+                            <input type="search" id="cs-search" placeholder="Filter by address, place or scenario" aria-label="Filter bans">
                         </div>
                     </div>
                 </div>
                 <div class="cs-table-wrap">
                     <table class="cs-table">
-                        <thead><tr><th>Address</th><th>Scenario</th><th>Source</th><th>Expires in</th></tr></thead>
+                        <thead><tr><th>Address</th><th>Location</th><th>Scenario</th><th>Source</th><th>Expires in</th></tr></thead>
                         <tbody id="cs-bans"></tbody>
                     </table>
                 </div>

@@ -88,17 +88,19 @@ function mountBarTips() {
 function renderBans() {
     const query = $('cs-search').value.trim().toLowerCase();
     const matching = data.bans.filter((b) => !query
-        || b.value.toLowerCase().includes(query) || b.scenario.toLowerCase().includes(query));
+        || b.value.toLowerCase().includes(query) || b.scenario.toLowerCase().includes(query)
+        || (b.location || '').toLowerCase().includes(query));
     const rows = matching.slice(0, shown);
     $('cs-bans').innerHTML = rows.length ? rows.map((b) => `
         <tr>
             <td><code>${esc(b.value)}</code>${b.scope && b.scope.toLowerCase() !== 'ip' ? ` <span class="cs-muted">${esc(b.scope)}</span>` : ''}${
                 b.tried_dashboard ? ' <span class="badge" title="Also failed to sign in to this dashboard in the last 7 days"><i class="fa-solid fa-user-secret"></i>Tried the dashboard</span>' : ''}</td>
+            <td>${esc(b.location || '—')}</td>
             <td title="${esc(b.scenario)}">${esc(shortScenario(b.scenario))}</td>
             <td>${esc(b.origin === 'cscli' ? 'manual' : b.origin)}</td>
             <td class="cs-num">${esc(left(b.until))}</td>
         </tr>`).join('')
-        : `<tr><td colspan="4" class="cs-empty">${query ? 'No ban matches that filter' : 'No active bans'}</td></tr>`;
+        : `<tr><td colspan="5" class="cs-empty">${query ? 'No ban matches that filter' : 'No active bans'}</td></tr>`;
 
     const total = data.active;
     const parts = [`${total} active`];

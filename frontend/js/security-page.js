@@ -8,6 +8,7 @@ import { api, getJson } from './api.js';
 import { logout } from './auth.js';
 import { toast } from './toast.js';
 import { startCrowdsec } from './crowdsec-panel.js';
+import { startGeo } from './geo-panel.js';
 import { esc, ago } from './format.js';
 import { isAdmin } from './role.js';
 
@@ -61,7 +62,7 @@ function row(entry) {
         : esc(entry.username || '—');
     const meta = [
         `<span>${esc(when(entry.timestamp))}</span>`,
-        `<span title="${esc(entry.ip || '')}">${esc(entry.ip || 'no address')}</span>`,
+        `<span title="${esc(entry.ip || '')}">${esc(entry.ip || 'no address')}${entry.location ? ` (${esc(entry.location)})` : ''}</span>`,
         `<span title="${esc(entry.user_agent || '')}">${esc(client(entry.user_agent))}</span>`,
     ].join(' · ');
     const warn = entry.severity === 'warn';
@@ -146,7 +147,7 @@ function sessionRow(s) {
     const now = Date.now() / 1000;
     const seen = s.current ? 'active now' : s.last_seen ? `last active ${ago(now - s.last_seen)}` : 'not used since the update';
     const meta = [
-        `<span title="${esc(s.ip)}">${esc(s.ip || 'no address yet')}</span>`,
+        `<span title="${esc(s.ip)}">${esc(s.ip || 'no address yet')}${s.location ? ` (${esc(s.location)})` : ''}</span>`,
         esc(seen),
         s.created_at ? `signed in ${esc(when(s.created_at).split(' · ')[0])}` : '',
     ].filter(Boolean).join(' · ');
@@ -294,6 +295,7 @@ async function start() {
     $('audit-more').addEventListener('click', () => loadLog({ append: true }));
 
     startCrowdsec();
+    startGeo();
     await Promise.all([loadSessions(), loadLog(), loadSummary()]);
 }
 

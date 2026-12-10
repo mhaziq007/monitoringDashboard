@@ -1,3 +1,4 @@
 # For running the tests (pytest from the repository root).
 pytest==9.2.0
 httpx==0.29.0
+mmdb-writer==0.2.7   # builds small IP location databases for tests/test_geo.py

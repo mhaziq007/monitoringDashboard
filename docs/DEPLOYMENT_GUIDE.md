@@ -338,6 +338,28 @@ get a *CrowdSec is not answering* alert, because nothing new is blocked then.
 If the LAPI is on another machine, keep it on the LAN or a VPN: the key travels
 in a header, so use `https://` for anything that crosses an untrusted network.
 
+### 5.2b IP Locations (the map)
+The Security page's map, and the places shown beside addresses, need an IP
+location database on the dashboard server. Lookups happen locally; no address
+is sent anywhere. If CrowdSec's GeoLite2 City database is installed
+(`/var/lib/crowdsec/data/GeoLite2-City.mmdb`, part of its usual Linux
+collection) and readable by the dashboard's user, it is used as it is.
+Otherwise download DB-IP's free database:
+
+```bash
+./scripts/update-geoip.sh
+```
+
+and refresh it monthly from cron (DB-IP publishes at the start of each month):
+
+```bash
+17 4 3 * * /path/to/homelab-dashboard/scripts/update-geoip.sh --quiet
+```
+
+The city file is about 130 MB; `--country` fetches a small country-only file
+instead (countries are shaded, with no city dots). Set `HOMELAB_GEOIP` in the
+service's environment to use a database somewhere else.
+
 ### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash

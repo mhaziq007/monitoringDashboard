@@ -22,3 +22,6 @@ agent/run-agent.cmd
 
 # Snapshots being made for a backup download (backend/backups.py)
 backend/.backup-tmp/
+
+# IP geolocation databases (scripts/update-geoip.sh); large, and licensed separately
+backend/geoip/

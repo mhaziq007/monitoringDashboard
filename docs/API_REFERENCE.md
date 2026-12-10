@@ -641,6 +641,30 @@ Make the key on the CrowdSec host with `sudo cscli bouncers add homelab-dashboar
 - **`PUT /api/settings/crowdsec`**: `{ "enabled": true, "url": "http://127.0.0.1:8080", "key": "...", "spike": 20 }`; the fields present change. A `key` of `null` (or absent) keeps the saved one. `spike` is 5–1000. Polls at once, and records the change in the audit log (field names only).
 - **`POST /api/crowdsec/test`**: `{ "url": "...", "key": "..." }`, either left blank to use the saved one: `{ "ok": true, "active": 63 }`, or `502` with the reason (unreachable, key refused, not JSON, a redirect).
 
+### 3.13 Where Addresses Come From (the map)
+Admin only. Addresses are located in a MaxMind-format database **on this
+server** (`backend/geo.py`): nothing is sent to an outside service. The first of
+these found is used: `$HOMELAB_GEOIP`; the newest `.mmdb` in `backend/geoip/`
+(`scripts/update-geoip.sh` downloads DB-IP's free City Lite there);
+CrowdSec's `/var/lib/crowdsec/data/GeoLite2-City.mmdb`; a GeoLite2 City or
+Country file in `/usr/share/GeoIP` or `/var/lib/GeoIP`. A replaced file is
+picked up without a restart. Private, CGNAT and loopback addresses are never placed.
+
+- **`GET /api/geo?layer=bans`**: `layer` is `bans` (active CrowdSec bans), `bans_30d`, `failures` (failed sign-ins, lockouts and wrong passwords, 30 days) or `signins` (30 days).
+  ```json
+  { "layer": "bans", "label": "Active CrowdSec bans",
+    "database": { "path": "/.../backend/geoip/dbip-city-lite-2026-12.mmdb", "type": "DBIP-City-Lite",
+                  "built": 1764547200, "attribution": "IP geolocation by DB-IP (db-ip.com), CC BY 4.0" },
+    "countries": { "CN": { "name": "China", "count": 10, "ips": 10 } },
+    "points": [{ "lat": 39.9, "lon": 116.4, "city": "Beijing", "country": "CN", "count": 6, "top": ["1.2.3.4", "..."] }],
+    "unlocated": 4, "total": 63 }
+  ```
+  `points` group addresses to about 10 km and list up to five of them; a country-only database gives no points. `database` is `null` when none is found (everything is then `unlocated`).
+
+Rows from `/api/audit`, `/api/sessions` and the bans in `/api/crowdsec` carry `"location": "London, GB"` (`""` when unknown), and the *New sign-in address* notification names the place.
+
+The map's outlines (`frontend/data/world-map.json`) are Natural Earth 1:110m (public domain) via world-atlas, projected with Equal Earth by `scripts/build-world-map.py`.
+
 ---
 
 ## 4. Real-Time Streaming (SSE)

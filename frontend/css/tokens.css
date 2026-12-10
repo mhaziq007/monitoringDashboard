@@ -7,6 +7,12 @@
 :root {
     color-scheme: dark;
 
+    /* --- World map shades: % of the accent over the land, faint to full --- */
+    --world-1: 34%;
+    --world-2: 52%;
+    --world-3: 70%;
+    --world-4: 86%;
+
     /* --- Surfaces ------------------------------------------------------- */
     --bg:              #0a0a0d;
     --bg-subtle:       #0d0d11;
@@ -119,6 +125,11 @@
    colour-blind separation and 3:1 contrast against white. */
 :root[data-theme='light'] {
     color-scheme: light;
+
+    --world-1: 22%;
+    --world-2: 40%;
+    --world-3: 58%;
+    --world-4: 78%;
 
     --bg:              #f6f7f9;
     --bg-subtle:       #f1f2f5;

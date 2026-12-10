@@ -187,6 +187,18 @@ def failing_ips(db_path: str, since: float) -> set:
         conn.close()
 
 
+def counts_by_ip(db_path: str, events, since: float) -> dict:
+    """ip -> how many rows of these events since `since`."""
+    events = list(events)
+    conn = sqlite3.connect(db_path)
+    try:
+        return dict(conn.execute(
+            f"SELECT ip, COUNT(*) FROM audit_log WHERE event IN ({','.join('?' * len(events))}) "
+            "AND timestamp > ? AND ip != '' GROUP BY ip", (*events, since)).fetchall())
+    finally:
+        conn.close()
+
+
 class Cooldown:
     """At most one notification per key per `seconds`, so a lockout repeated
     on every refused attempt notifies (and logs) once, not hundreds of times."""
