@@ -1133,6 +1133,44 @@ body.is-arranging * {
     cursor: pointer;
 }
 
+/* Forecast under a disk's meter (js/drives.js forecastLine). */
+.disk__forecast {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: var(--t-10);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+}
+
+.disk__forecast i { font-size: 9px; color: var(--fg-faint); }
+.disk__forecast[data-status='learning'] { color: var(--fg-faint); }
+.disk__forecast[data-tone='warn'],
+.disk__forecast[data-tone='warn'] i { color: var(--warn); font-weight: 600; }
+
+.disk__rate {
+    margin-left: auto;
+    color: var(--fg-faint);
+    font-weight: 400;
+}
+
+/* Drive health rows (js/drives.js driveRow) reuse the container row. */
+.drive[data-status='passed'] .ctr__dot { background: var(--ok); }
+.drive:not([data-status='passed']) .ctr__dot { background: var(--crit); }
+.drive:not([data-status='passed']) { border-color: var(--crit-line); }
+.drive:not([data-status='passed']) .ctr__state { color: var(--crit); }
+.drive .ctr__name b { font-weight: 600; }
+.drive .ctr__image { white-space: normal; }
+
+.drive__why {
+    font-size: var(--t-10);
+    color: var(--crit);
+    white-space: normal;
+}
+
+.drive__count { color: var(--crit); font-weight: 600; }
+
 /* Container rows */
 .ctr {
     display: flex;
@@ -2015,3 +2053,12 @@ body.is-arranging * {
 .btn--quiet:hover {
     background: var(--border-strong);
 }
+
+/* Drive health panel (Alerts page, js/drives-panel.js). */
+.drive-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-3);
+}
+
+#drives-list:empty { display: none; }

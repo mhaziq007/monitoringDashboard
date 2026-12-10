@@ -22,9 +22,11 @@ import auth
 import backups
 import checkins
 import crowdsec
+import forecast
 import geo
 import alerting
 import mutes
+import scrutiny
 import sessions as session_store
 
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
@@ -280,6 +282,7 @@ def init_db():
         checkins.create_tables(cursor)
         audit.create_tables(cursor)
         crowdsec.create_tables(cursor)
+        forecast.create_tables(cursor)
 
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(power_log)")}
         for column in FLEET_COLUMNS:
@@ -890,6 +893,72 @@ async def crowdsec_loop():
             print(f"Error in CrowdSec loop: {e}")
         await asyncio.sleep(crowdsec.POLL_EVERY)
 
+# --- Disk forecasts (forecast.py) -------------------------------------------------
+
+disk_forecasts: Dict[str, Dict[str, dict]] = {}   # {hostname: {mount: forecast}}, refreshed hourly
+
+def known_forecasts() -> Dict[str, Dict[str, dict]]:
+    return {h: d for h, d in disk_forecasts.items() if h in devices}
+
+async def refresh_disk_forecasts(sample: bool = True):
+    now = time.time()
+    if sample:
+        rows = forecast.sample_rows(devices, now, OFFLINE_THRESHOLD)
+        await asyncio.to_thread(forecast.record, DB_PATH, rows, now)
+    found = await asyncio.to_thread(forecast.forecasts, DB_PATH, now)
+    # Kept whole: right after a restart no node has reported yet, and their
+    # forecasts are still good. Readers keep only the nodes known now.
+    disk_forecasts.clear()
+    disk_forecasts.update(found)
+    disk_settings = await asyncio.to_thread(read_disk_alerts)
+    await handle_alert_events(alert_engine.check_forecasts(
+        now, known_forecasts(), disk_settings, forecast.WARN_DAYS, forecast.CLEAR_DAYS))
+
+async def disk_forecast_loop():
+    # Forecasts from what is already stored at once; the first new sample
+    # waits a few minutes, for nodes to report after a restart.
+    with contextlib.suppress(Exception):
+        await refresh_disk_forecasts(sample=False)
+    await asyncio.sleep(300)
+    while True:
+        try:
+            await refresh_disk_forecasts()
+        except Exception as e:
+            print(f"Error in disk forecast loop: {e}")
+        await asyncio.sleep(forecast.SAMPLE_EVERY)
+
+# --- Drive health from Scrutiny (scrutiny.py) ------------------------------------
+
+scrutiny_status = scrutiny.Status()
+_scrutiny_settings_lock = asyncio.Lock()
+_scrutiny_poll_lock = asyncio.Lock()
+
+async def poll_scrutiny():
+    async with _scrutiny_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(scrutiny.read_settings, DB_PATH)
+        if not scrutiny.ready(settings):
+            scrutiny_status.reset()
+        else:
+            scrutiny_status.configured = True
+            try:
+                summary = await asyncio.to_thread(scrutiny.fetch_summary, settings["url"])
+                scrutiny_status.succeeded(scrutiny.parse(summary), now)
+            except scrutiny.ScrutinyError as e:
+                scrutiny_status.failed(str(e), now)
+            except Exception as e:
+                scrutiny_status.failed(f"unexpected error: {e}", now)
+        await handle_alert_events(alert_engine.check_drives(now, scrutiny_status, list(devices),
+                                                            scrutiny.DOWN_AFTER))
+
+async def scrutiny_loop():
+    while True:
+        try:
+            await poll_scrutiny()
+        except Exception as e:
+            print(f"Error in Scrutiny loop: {e}")
+        await asyncio.sleep(scrutiny.POLL_EVERY)
+
 async def startup_event():
     init_db()
     # Alerts still open from before a restart: tracked again, not re-sent.
@@ -906,6 +975,8 @@ async def startup_event():
     asyncio.create_task(check_services_loop())
     asyncio.create_task(alerts_loop())
     asyncio.create_task(crowdsec_loop())
+    asyncio.create_task(disk_forecast_loop())
+    asyncio.create_task(scrutiny_loop())
 
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
@@ -1224,6 +1295,73 @@ async def revoke_user_sessions(username: str, request: Request, current_user: st
         await audit_event(request, "sessions_revoked", username=username, actor=current_user,
                           detail=f"all {count} session{'s' if count != 1 else ''}")
     return {"revoked": count}
+
+# --- Disk forecasts and drive health -------------------------------------------------
+
+@app.get("/api/disks/forecast")
+async def get_disk_forecasts(current_user: str = Depends(get_current_user)):
+    """{hostname: {mount: {"status": "learning" | "stable" | "filling", "days_left",
+    "full_at", "rate_per_day", "based_on_hours"}}}, refreshed hourly."""
+    return known_forecasts()
+
+def _drive_view(drive: dict) -> dict:
+    return {**drive, "node": scrutiny.match_host(drive["host"], list(devices))}
+
+@app.get("/api/drives")
+async def get_drives(current_user: str = Depends(get_current_user)):
+    """Drive health as Scrutiny last reported it; "node" is the dashboard node
+    the drive's host ID matched, or null."""
+    settings = await asyncio.to_thread(scrutiny.read_settings, DB_PATH)
+    return {"status": scrutiny_status.public(), "url": settings["url"] if scrutiny.ready(settings) else "",
+            "drives": [_drive_view(d) for d in scrutiny_status.drives]}
+
+def _scrutiny_fields(payload: dict) -> dict:
+    out = {}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    if "url" in payload:
+        url = payload["url"]
+        if not isinstance(url, str) or not (url.strip() == "" or url.strip().startswith(("http://", "https://"))):
+            raise HTTPException(status_code=400, detail="Scrutiny's URL must start with http:// or https://")
+        out["url"] = url.strip().rstrip("/")
+    return out
+
+@app.get("/api/settings/scrutiny")
+async def get_scrutiny_settings(current_user: str = Depends(require_admin)):
+    return await asyncio.to_thread(scrutiny.read_settings, DB_PATH)
+
+@app.put("/api/settings/scrutiny")
+async def set_scrutiny_settings(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"enabled": true, "url": "http://192.168.0.105:8080"}: the fields present change."""
+    change = _scrutiny_fields(payload)
+    async with _scrutiny_settings_lock:
+        def apply():
+            settings = scrutiny.read_settings(DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            scrutiny.write_settings(DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        await audit_event(request, "scrutiny_changed", username=current_user, actor=current_user,
+                          detail=", ".join(changed))
+        await poll_scrutiny()
+    return settings
+
+@app.post("/api/scrutiny/test")
+async def test_scrutiny(payload: dict, current_user: str = Depends(require_admin)):
+    """Read Scrutiny at the typed URL (or the saved one): {"ok": true, "drives": 4, "failing": 0}."""
+    url = _scrutiny_fields({"url": payload.get("url") or ""}).get("url") \
+        or (await asyncio.to_thread(scrutiny.read_settings, DB_PATH))["url"]
+    if not url:
+        raise HTTPException(status_code=400, detail="Enter Scrutiny's URL first")
+    try:
+        drives = scrutiny.parse(await asyncio.to_thread(scrutiny.fetch_summary, url))
+    except scrutiny.ScrutinyError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True, "drives": len(drives), "failing": sum(d["failing"] for d in drives)}
 
 # --- CrowdSec (admins only) --------------------------------------------------------
 

@@ -39,6 +39,7 @@ EVENTS: Dict[str, Tuple[str, str]] = {
     "backup_downloaded": ("Downloaded the database", "info"),
     "notifications_changed": ("Changed notification settings", "info"),
     "crowdsec_changed": ("Changed CrowdSec settings", "info"),
+    "scrutiny_changed": ("Changed Scrutiny settings", "info"),
 }
 
 

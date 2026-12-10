@@ -371,6 +371,25 @@ The city file is about 130 MB; `--country` fetches a small country-only file
 instead (countries are shaded, with no city dots). Set `HOMELAB_GEOIP` in the
 service's environment to use a database somewhere else.
 
+### 5.2c Drive Health (Scrutiny)
+SMART data is collected by [Scrutiny](https://github.com/AnalogJ/scrutiny),
+which the dashboard reads; keep it running. On the **Alerts** page, open
+**Drive health → Connect Scrutiny**, enter the address of Scrutiny's web page
+(e.g. `http://192.168.0.105:8080`), test, and save. Scrutiny's API has no login
+of its own, so keep it on the LAN or tailnet, not behind Authelia: the
+dashboard would get the login page instead (the test says so).
+
+For each drive to show under its node, start every collector with that node's
+hostname as its host ID:
+
+```bash
+scrutiny-collector-metrics run --api-endpoint http://192.168.0.105:8080 --host-id "$(hostname)"
+```
+
+In Docker, set `COLLECTOR_HOST_ID=<hostname>` on the collector (or the omnibus
+image). Drives without a host ID are still listed on the Alerts page and still
+alert, just not under a node.
+
 ### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash

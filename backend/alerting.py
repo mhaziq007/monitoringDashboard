@@ -48,6 +48,10 @@ CONTAINER_STABLE = 60    # seconds a restarted container must stay up before it 
 PRIORITY = {"crit": 4, "warn": 3, "resolved": 2, "digest": 2}
 TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_check_mark"], "digest": ["package"]}
 
+# Alert keys that check_nodes leaves alone: each kind is resolved or dropped
+# by its own check (services, check-ins, CrowdSec, disk forecasts, drives).
+OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrutiny:")
+
 Event = Tuple[str, dict]   # ("fired" | "resolved" | "dropped", alert)
 
 
@@ -96,7 +100,7 @@ class AlertEngine:
     def is_muted(self, key: str) -> bool:
         """Keys are "service:<name>" or "<kind>:<host>[:...]"."""
         kind, _, rest = key.partition(":")
-        if kind == "crowdsec":
+        if kind in ("crowdsec", "scrutiny"):
             return False   # belongs to no node
         if kind == "service":
             return rest in self.muted_services
@@ -211,7 +215,8 @@ class AlertEngine:
             self._check_containers(events, now, host, device.get("docker_containers") or [])
 
         hosts = set(devices)
-        self._drop(events, now, lambda k: k.startswith(("service:", "checkin:")) or k.split(":")[1] in hosts)
+        # Only node alerts go with their node here; the others have checks of their own.
+        self._drop(events, now, lambda k: k.startswith(OWN_CHECKS) or k.split(":")[1] in hosts)
         return events
 
     def _check_containers(self, events: List[Event], now: float, host: str, containers: List[dict]):
@@ -347,6 +352,81 @@ class AlertEngine:
             },
             resolve=lambda alert: ("CrowdSec bans back to normal", f"{new} new in the last {duration(window)}."),
         )
+        return events
+
+
+    def check_forecasts(self, now: float, forecasts: Dict[str, Dict[str, dict]], disk_alerts: dict,
+                        warn_days: float, clear_days: float) -> List[Event]:
+        """A disk forecast (forecast.py) to be full within `warn_days`. Clears
+        once the forecast is past `clear_days` or the disk stops filling. A
+        disk whose alerts are switched off gets none."""
+        events: List[Event] = []
+        seen = set()
+        for host, disks in forecasts.items():
+            for mount, f in disks.items():
+                key = f"diskfill:{host}:{mount}"
+                seen.add(key)
+                off = (disk_alerts.get(host) or {}).get(mount) == "off"
+                days = f.get("days_left")
+                filling = f.get("status") == "filling" and days is not None
+                self._hold(
+                    events, now, key,
+                    not off and filling and days < warn_days,
+                    off or f.get("status") == "stable" or (filling and days > clear_days), 0,
+                    fire=lambda host=host, mount=mount, f=f, days=days: {
+                        "kind": "diskfill", "host": host, "severity": "warn",
+                        "title": f"{host} {mount} full in about {duration(days * 86400)}",
+                        "message": f"Filling at {size(f['rate_per_day'])} a day over the last "
+                                   f"{duration(f['based_on_hours'] * 3600)}.",
+                    },
+                    resolve=lambda alert, host=host, mount=mount, f=f: (
+                        f"{host} {mount} no longer filling fast",
+                        "Not filling up." if f.get("status") != "filling"
+                        else f"Now full in about {duration(f['days_left'] * 86400)}."),
+                )
+        self._drop(events, now, lambda k: not k.startswith("diskfill:") or k in seen)
+        return events
+
+    def check_drives(self, now: float, status, hostnames, down_after: float) -> List[Event]:
+        """Drives Scrutiny (scrutiny.py) says are failing, and Scrutiny not
+        answering for `down_after` seconds. Not configured clears everything."""
+        from scrutiny import match_host   # here, so alerting.py stays importable on its own
+        events: List[Event] = []
+        on = status.configured
+        failing_since = status.failing_since
+        self._hold(
+            events, now, "scrutiny:api",
+            bool(on and failing_since is not None and now - failing_since >= down_after),
+            not on or status.ok is True, 0,
+            fire=lambda: {"kind": "drive", "host": None, "severity": "warn",
+                          "title": "Scrutiny is not answering",
+                          "message": f"No drive health for {duration(now - failing_since)}: {status.error}."},
+            resolve=lambda alert: ("Scrutiny is answering again", ""),
+        )
+        seen = set()
+        if on and status.ok:
+            for drive in status.drives:
+                host = match_host(drive["host"], hostnames)
+                # Keyed on Scrutiny's own host ID, not the matched node: just
+                # after a restart no node has reported yet, and a key that
+                # changed then would resolve the alert and fire it again.
+                key = f"drive:{drive['host'] or 'scrutiny'}:{drive['id']}"
+                seen.add(key)
+                where = host or drive["host"] or "a drive"
+                name = drive["label"] or (f"/dev/{drive['name']}" if drive["name"] else drive["model"])
+                self._hold(
+                    events, now, key, drive["failing"], not drive["failing"], 0,
+                    fire=lambda drive=drive, host=host, where=where, name=name: {
+                        "kind": "drive", "host": host, "severity": "crit",
+                        "title": f"{where} {name} is failing",
+                        "message": f"{drive['status_text']}. {drive['model']} {drive['serial']}".strip()
+                                   + ". Check it in Scrutiny and back it up.",
+                    },
+                    resolve=lambda alert, where=where, name=name: (f"{where} {name} passes again", ""),
+                )
+        # While Scrutiny cannot be read, drive alerts stay as they were.
+        if not on or status.ok:
+            self._drop(events, now, lambda k: not k.startswith("drive:") or k in seen)
         return events
 
 

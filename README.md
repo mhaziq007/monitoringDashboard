@@ -41,6 +41,8 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **CPU & RAM**: Marketing model retrieval, core count breakdown, and live utilization bars with real-time Canvas sparklines.
   - **Power Draw (Watts)**: Real-time CPU and GPU wattage tracking (via Linux RAPL / hwmon, Windows Performance Counters, or TDP load interpolation) with estimated monthly running electricity costs.
   - **Storage & I/O**: Multi-disk partition scanning with individual utilization meters and live read/write throughput speeds ($\text{MB/s}$).
+  - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
+  - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Alerts page, with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **NVIDIA GPU Monitoring**: Auto-detects NVIDIA cards with utilization, VRAM usage, temperature, and wattage.
   - **VPN & Docker**: Live state detection for Tailscale, OpenVPN, and running Docker containers.
