@@ -1,6 +1,6 @@
 # 🩺 Troubleshooting & Diagnostics Guide
 
-This document provides resolutions for common operational issues, hardware sensor detection failures, networking problems, and browser behaviors in the **HomeLab Dashboard**.
+This document provides resolutions for common operational issues, hardware sensor detection failures, networking problems, and browser behaviors in the **Wyrmwatch**.
 
 ---
 

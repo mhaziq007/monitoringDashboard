@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Installs the HomeLab Dashboard agent on a Windows node as a scheduled task.
+    Installs the Wyrmwatch agent on a Windows node as a scheduled task.
 
 .DESCRIPTION
     Creates a virtualenv, installs psutil, writes a launcher that carries the

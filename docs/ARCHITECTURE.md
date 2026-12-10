@@ -1,12 +1,12 @@
 # 🏗️ System Architecture
 
-This document provides an in-depth technical overview of the **HomeLab Dashboard** architecture, data flow pipelines, storage model, concurrency strategies, and design decisions.
+This document provides an in-depth technical overview of the **Wyrmwatch** architecture, data flow pipelines, storage model, concurrency strategies, and design decisions.
 
 ---
 
 ## 1. High-Level Architecture Overview
 
-The HomeLab Dashboard is designed specifically for resource-constrained, low-power homelab environments (such as PC Engines APU2, Intel NUCs, Raspberry Pis, and NAS servers) where traditional enterprise monitoring stacks (e.g., Prometheus + Grafana + Telegraf) are too heavy or cumbersome to configure across diverse operating systems and firewalls.
+Wyrmwatch is designed specifically for resource-constrained, low-power homelab environments (such as PC Engines APU2, Intel NUCs, Raspberry Pis, and NAS servers) where traditional enterprise monitoring stacks (e.g., Prometheus + Grafana + Telegraf) are too heavy or cumbersome to configure across diverse operating systems and firewalls.
 
 ### Architectural Philosophy
 1. **Push-based over Pull-based**: Client nodes push telemetry outbound via HTTP POST to the central dashboard server. This eliminates the need for the central server to know or access private IPs behind NATs, firewalls, or wireguard tunnels.

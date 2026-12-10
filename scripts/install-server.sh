@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Installs the HomeLab Dashboard server (FastAPI backend + static frontend)
+# Installs the Wyrmwatch server (FastAPI backend + static frontend)
 # as a systemd service. Run this on the collector box, from a checkout of
 # this repository:
 #
@@ -106,7 +106,7 @@ chown -R "$RUN_USER" "$BACKEND_DIR"
 echo "==> Writing /etc/systemd/system/$SERVICE_NAME.service"
 cat > "/etc/systemd/system/$SERVICE_NAME.service" <<UNIT
 [Unit]
-Description=HomeLab Dashboard Service
+Description=Wyrmwatch Dashboard
 After=network.target
 
 [Service]

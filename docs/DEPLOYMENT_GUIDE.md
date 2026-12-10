@@ -1,6 +1,6 @@
 # 🚀 Production Deployment & Hardening Guide
 
-This guide covers complete deployment instructions for running the **HomeLab Dashboard** in production on bare-metal servers, microservers (e.g. PC Engines APU2, Intel NUC), virtual machines, or Raspberry Pis.
+This guide covers complete deployment instructions for running the **Wyrmwatch** in production on bare-metal servers, microservers (e.g. PC Engines APU2, Intel NUC), virtual machines, or Raspberry Pis.
 
 ---
 

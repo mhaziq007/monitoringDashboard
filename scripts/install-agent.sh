@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Installs the HomeLab Dashboard agent as a systemd service on a monitored
+# Installs the Wyrmwatch agent as a systemd service on a monitored
 # node. Run this on every machine you want on the dashboard, including the
 # server box itself (otherwise it never reports its own metrics):
 #
@@ -163,7 +163,7 @@ chown "$RUN_USER" "$ENV_FILE"
 echo "==> Writing /etc/systemd/system/$SERVICE_NAME.service"
 cat > "/etc/systemd/system/$SERVICE_NAME.service" <<UNIT
 [Unit]
-Description=HomeLab Dashboard Agent Service
+Description=Wyrmwatch Agent
 After=network.target
 
 [Service]

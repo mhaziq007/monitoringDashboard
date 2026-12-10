@@ -1,4 +1,6 @@
-# 🖥️ HomeLab Dashboard & Monitoring Fleet
+# 🐉 Wyrmwatch
+
+Keeps watch over a homelab fleet: telemetry, services, alerts and security in one place.
 
 A lightweight, real-time homelab monitoring suite designed specifically for resource-constrained microservers, low-power appliances (such as PC Engines APU2, Intel NUCs, Raspberry Pis), NAS systems, and workstations.
 

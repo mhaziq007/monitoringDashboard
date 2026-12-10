@@ -1,6 +1,6 @@
 # 🤖 Agent Guide & Hardware Telemetry
 
-The HomeLab Dashboard Agent (`agent/agent.py`) is a lightweight, portable Python script designed to run as a low-overhead background daemon on each monitored machine. It extracts deep hardware telemetry, power draw, container states, storage throughput, and pending updates across Linux, Windows, and macOS.
+The Wyrmwatch agent (`agent/agent.py`) is a lightweight, portable Python script designed to run as a low-overhead background daemon on each monitored machine. It extracts deep hardware telemetry, power draw, container states, storage throughput, and pending updates across Linux, Windows, and macOS.
 
 ---
 
