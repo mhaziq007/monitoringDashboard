@@ -96,6 +96,8 @@ class AlertEngine:
     def is_muted(self, key: str) -> bool:
         """Keys are "service:<name>" or "<kind>:<host>[:...]"."""
         kind, _, rest = key.partition(":")
+        if kind == "crowdsec":
+            return False   # belongs to no node
         if kind == "service":
             return rest in self.muted_services
         return rest.split(":", 1)[0] in self.muted_hosts
@@ -310,6 +312,41 @@ class AlertEngine:
                 resolve=lambda alert, name=name: (f"{name} checked in", "It reported success."),
             )
         self._drop(events, now, lambda k: not k.startswith("checkin:") or k in ids)
+        return events
+
+
+    def check_crowdsec(self, now: float, status, spike: int, down_after: float, window: float) -> List[Event]:
+        """CrowdSec's LAPI not answering for `down_after` seconds (nothing is
+        being blocked then), and `spike` or more new bans within `window`
+        seconds. `status` is a crowdsec.Status; not configured clears both."""
+        events: List[Event] = []
+        on = status.configured
+        failing = status.failing_since
+        self._hold(
+            events, now, "crowdsec:lapi",
+            bool(on and failing is not None and now - failing >= down_after),
+            not on or status.ok is True, 0,
+            fire=lambda: {
+                "kind": "crowdsec", "host": None, "severity": "crit",
+                "title": "CrowdSec is not answering",
+                "message": f"Its local API has not answered for {duration(now - failing)}: "
+                           f"{status.error}. New attacks are not being blocked.",
+            },
+            resolve=lambda alert: ("CrowdSec is answering again", "Its local API is back."),
+        )
+        new = status.new_recent
+        self._hold(
+            events, now, "crowdsec:spike",
+            bool(on and status.ok and new >= spike),
+            not on or new < max(1, spike // 2), 0,
+            fire=lambda: {
+                "kind": "crowdsec", "host": None, "severity": "warn",
+                "title": "Surge of CrowdSec bans",
+                "message": f"{new} new bans in the last {duration(window)} "
+                           f"(alerts at {spike}). See the Security page.",
+            },
+            resolve=lambda alert: ("CrowdSec bans back to normal", f"{new} new in the last {duration(window)}."),
+        )
         return events
 
 

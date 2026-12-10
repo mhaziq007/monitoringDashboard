@@ -25,6 +25,7 @@ const ICONS = {
     mem: 'fa-memory',
     container: 'fa-cube',
     checkin: 'fa-clock-rotate-left',
+    crowdsec: 'fa-shield-halved',
 };
 
 const $ = (id) => document.getElementById(id);

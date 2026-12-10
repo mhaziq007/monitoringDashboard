@@ -1576,6 +1576,190 @@ body.is-arranging * {
     font-size: var(--t-11);
 }
 
+/* --- CrowdSec (Security page) -------------------------------------------- */
+.cs-chart { margin-bottom: var(--s-2); }
+
+/* New bans per hour: thin bars from a baseline, 2px apart, rounded tops. */
+.cs-bars {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    height: 120px;
+    margin: 0 var(--s-4);
+    border-bottom: 1px solid var(--border);
+}
+
+.cs-bars__slot {
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    min-width: 0;
+    cursor: default;
+}
+
+.cs-bars__slot i {
+    display: block;
+    width: 100%;
+    max-width: 18px;
+    margin: 0 auto;
+    border-radius: 4px 4px 0 0;
+    background: var(--accent);
+}
+
+.cs-bars__slot.is-hover i { background: var(--accent-hover); }
+
+.cs-axis {
+    display: flex;
+    justify-content: space-between;
+    padding: var(--s-1) var(--s-4) var(--s-3);
+    font-size: var(--t-11);
+    color: var(--fg-faint);
+    font-variant-numeric: tabular-nums;
+}
+
+.cs-search { margin: 0; min-width: 240px; }
+
+.cs-table-wrap {
+    overflow-x: auto;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+}
+
+.cs-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--t-12);
+}
+
+.cs-table th {
+    padding: var(--s-2) var(--s-3);
+    text-align: left;
+    font-size: var(--t-11);
+    font-weight: 600;
+    color: var(--fg-subtle);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+}
+
+.cs-table td {
+    padding: var(--s-2) var(--s-3);
+    border-bottom: 1px solid var(--border);
+    color: var(--fg-muted);
+    white-space: nowrap;
+}
+
+.cs-table tr:last-child td { border-bottom: 0; }
+.cs-table td code { color: var(--fg); }
+.cs-table .badge { margin-left: var(--s-1); }
+.cs-num { font-variant-numeric: tabular-nums; }
+.cs-muted { color: var(--fg-faint); }
+.cs-empty { text-align: center; color: var(--fg-subtle); padding: var(--s-4); }
+
+.cs-more { margin-top: var(--s-2); }
+
+.cs-form-actions {
+    display: flex;
+    gap: var(--s-2);
+    flex-wrap: wrap;
+}
+
+/* --- World map (Security page) ------------------------------------------ */
+.geo-map { padding: var(--s-3); }
+
+.world {
+    /* Land, and five shades of the accent from faint to full for the counts. */
+    --world-land: var(--surface-3);
+    --world-sea: var(--surface-2);
+}
+
+.world__frame {
+    position: relative;
+    touch-action: pan-y;
+}
+
+.world__frame.is-zoomed { touch-action: none; cursor: grab; }
+.world__frame.is-dragging { cursor: grabbing; }
+
+.world__svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    user-select: none;
+}
+
+.world__sphere { fill: var(--world-sea); }
+
+.world__country {
+    fill: var(--world-land);
+    stroke: var(--surface-1);
+    stroke-width: 0.6;
+    vector-effect: non-scaling-stroke;
+    transition: fill var(--dur-fast) var(--ease);
+}
+
+.world__country[data-shade='1'], .world__swatch[data-shade='1'] { fill: color-mix(in oklab, var(--accent) var(--world-1), var(--world-land)); background: color-mix(in oklab, var(--accent) var(--world-1), var(--world-land)); }
+.world__country[data-shade='2'], .world__swatch[data-shade='2'] { fill: color-mix(in oklab, var(--accent) var(--world-2), var(--world-land)); background: color-mix(in oklab, var(--accent) var(--world-2), var(--world-land)); }
+.world__country[data-shade='3'], .world__swatch[data-shade='3'] { fill: color-mix(in oklab, var(--accent) var(--world-3), var(--world-land)); background: color-mix(in oklab, var(--accent) var(--world-3), var(--world-land)); }
+.world__country[data-shade='4'], .world__swatch[data-shade='4'] { fill: color-mix(in oklab, var(--accent) var(--world-4), var(--world-land)); background: color-mix(in oklab, var(--accent) var(--world-4), var(--world-land)); }
+.world__country[data-shade='5'], .world__swatch[data-shade='5'] { fill: var(--accent); background: var(--accent); }
+
+.world__country:hover { stroke: var(--fg); stroke-width: 1.2; }
+
+/* Cities: neutral ink with a surface ring, so they read on any shade. */
+.world__dot {
+    fill: var(--fg);
+    fill-opacity: 0.85;
+    stroke: var(--surface-1);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+}
+
+.world__dot:hover { fill-opacity: 1; stroke: var(--accent); }
+
+.world__zoom {
+    position: absolute;
+    top: var(--s-2);
+    right: var(--s-2);
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-1);
+    z-index: 1;
+}
+
+.world__zoom .icon-btn { font-size: var(--t-13); font-weight: 600; background: var(--surface-1); }
+
+.world__tip { white-space: nowrap; }
+.world__tip span { color: var(--fg-subtle); }
+
+.world__legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: var(--s-2) var(--s-1) 0;
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+}
+
+.world__swatch { width: 18px; height: 10px; border-radius: 2px; }
+.world__legend-label { margin: 0 var(--s-1); }
+.world__legend-dot {
+    width: 8px;
+    height: 8px;
+    margin-left: var(--s-3);
+    border-radius: 50%;
+    background: var(--fg);
+}
+
+.geo-table td { white-space: normal; }
+.geo-flag { margin-right: var(--s-2); }
+
+/* A signed-in session on the Security page: the sign-out button sits at the end. */
+.session-row { align-items: center; }
+.session-row .alert-row__title .badge { margin-left: var(--s-1); vertical-align: 1px; }
+
 .alert-empty {
     display: flex;
     align-items: center;

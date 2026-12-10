@@ -223,6 +223,45 @@ with the updated list.
 - **`PUT /api/users/{username}/password`**: `{ "new_password": "...", "current_password": "..." }`. Signs that account out everywhere. Not for your own account (`400`: use 2.4b); `404` for an unknown name.
 - **`DELETE /api/users/{username}`**: body `{ "current_password": "..." }`. Removes the account and signs it out everywhere. Your own account cannot be removed (`400`), so an admin always remains; `404` for an unknown name.
 
+### 2.8a Signed-in Sessions
+Every account sees and signs out its own sessions; admins see everyone's and
+can sign out any of them. No password is asked: signing out only takes access
+away. Each session keeps when it started, when it was last used (noted at most
+once a minute, and while a dashboard stream is open) and the address and
+browser it was last used from. A signed-out session's open streams end within
+30 seconds.
+
+- **`GET /api/sessions`** (`?all=true` for every account, admins only): most recently used first.
+  ```json
+  [{ "id": "3f9c2a7e1b4d8c60", "username": "haziq", "created_at": 1765300000.0, "last_seen": 1765303600.0,
+     "ip": "81.2.69.160", "user_agent": "Mozilla/5.0 ...", "expires_at": 1766509600.0, "current": true }]
+  ```
+  `id` is the start of the stored hash of the token: it names the session and is no credential. Sessions from before this was added show `null` for `created_at` and `last_seen` until they are next used.
+- **`DELETE /api/sessions/{id}`**: sign out one session, your own (or anyone's, for an admin). `404` when there is no such live session.
+- **`POST /api/sessions/revoke-others`**: sign your account out everywhere but the browser making the call: `{ "revoked": 2 }`.
+- **`DELETE /api/users/{username}/sessions`**: admins: sign another account out everywhere: `{ "revoked": 1 }`. Not for your own account (`400`).
+
+Each of these is recorded in the audit log (2.9).
+
+### 2.9 Security Audit Log
+Admin only (`403` for viewers). Every sign-in and failed attempt, lockouts,
+sign-outs, wrong passwords before a sensitive step, and changes to accounts,
+the agent and backup keys, the database download and notification settings.
+Kept 90 days and at most 50,000 rows. A successful sign-in from a public
+address the account has not used in those 90 days, and a lockout (at most one
+every 15 minutes), also send a notification to the channels in 3.7.
+
+- **`GET /api/audit?limit=100&before=<id>&failures=true&user=<name>`**: newest first. `limit` is 1–200; page with `before` set to the `id` of the last row you have. `failures=true` keeps only failed sign-ins, lockouts and wrong passwords; `user` keeps rows where that account is the subject or the actor.
+  ```json
+  [{ "id": 42, "timestamp": 1765300000.0, "event": "login_failed", "label": "Failed sign-in",
+     "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
+     "user_agent": "python-requests/2.31", "detail": "" }]
+  ```
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+- **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
+
+The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
+
 ---
 
 ## 3. Telemetry & Device Endpoints
@@ -572,6 +611,59 @@ Copies of this dashboard's own database. A node's agent (see the agent guide, 2.
 - **`GET /api/backup/snapshot`** (header `X-Backup-Key: <key>`): a consistent, integrity-checked, gzipped copy of the database (`application/gzip`, named `homelab-dashboard-YYYY-MM-DD.db.gz`), with its SHA-256 in the `X-Backup-SHA256` header. `401` without a valid key; a session is not enough.
 - **`POST /api/backup/download`** (admin): `{ "current_password": "..." }`, the same copy for a browser. The database holds every secret the dashboard has (password hashes, notification tokens, the agent and backup keys), so a session alone cannot take it: `400` without the password, `403` when it is wrong, `429` past the rate limit.
 - **`POST /api/backup/report`** (header `X-Backup-Key`): `{ "ok": true, "detail": "...", "host": "haziq-apu2" }`. Kept as `last`, and pinged into a built-in check-in, *Dashboard backup to <host>* (every day, 2 hours' grace), made on the first report: a failure alerts at once, and no successful report for 26 hours alerts as late.
+
+### 3.12 CrowdSec
+Admin only (`403` for viewers). The server reads CrowdSec's own bans (origins
+`crowdsec` and `cscli`, not the community blocklist) from its local API every
+minute with a **bouncer key**, which can only read decisions: the dashboard can
+neither ban nor unban. Each ban is recorded the first time it is seen, for 30
+days, so new bans can be charted after they expire. Two alerts: **CrowdSec is
+not answering** (crit) after 3 minutes of failed reads, and **Surge of CrowdSec
+bans** (warn) when `spike` or more new bans arrive within 10 minutes; it
+resolves under half that.
+
+Make the key on the CrowdSec host with `sudo cscli bouncers add homelab-dashboard`.
+
+- **`GET /api/crowdsec?limit=200`**: `limit` is 1–1000.
+  ```json
+  { "settings": { "enabled": true, "url": "http://127.0.0.1:8080", "spike": 20, "has_key": true },
+    "status": { "configured": true, "ok": true, "error": "", "checked": 1765300000.0, "failing_since": null },
+    "active": 63,
+    "bans": [{ "id": 4120, "value": "81.2.69.160", "scope": "Ip", "type": "ban", "origin": "crowdsec",
+               "scenario": "crowdsecurity/ssh-bf", "until": 1765450000.0, "tried_dashboard": true }],
+    "tried_dashboard": ["81.2.69.160"],
+    "history": { "hours": [0, 2, 1, "... 24 in all, oldest first"], "hour_start": 1765220400.0,
+                 "new_24h": 63, "new_7d": 63, "new_recent": 0,
+                 "scenarios": [{ "scenario": "crowdsecurity/ssh-bf", "count": 25 }] } }
+  ```
+  `bans` are latest-expiring first. `tried_dashboard` marks banned addresses that also failed a sign-in here (audit log, last 7 days). Simulated decisions are left out.
+- **`GET /api/settings/crowdsec`**: the `settings` object above. The key is never returned.
+- **`PUT /api/settings/crowdsec`**: `{ "enabled": true, "url": "http://127.0.0.1:8080", "key": "...", "spike": 20 }`; the fields present change. A `key` of `null` (or absent) keeps the saved one. `spike` is 5–1000. Polls at once, and records the change in the audit log (field names only).
+- **`POST /api/crowdsec/test`**: `{ "url": "...", "key": "..." }`, either left blank to use the saved one: `{ "ok": true, "active": 63 }`, or `502` with the reason (unreachable, key refused, not JSON, a redirect).
+
+### 3.13 Where Addresses Come From (the map)
+Admin only. Addresses are located in a MaxMind-format database **on this
+server** (`backend/geo.py`): nothing is sent to an outside service. The first of
+these found is used: `$HOMELAB_GEOIP`; the newest `.mmdb` in `backend/geoip/`
+(`scripts/update-geoip.sh` downloads DB-IP's free City Lite there);
+CrowdSec's `/var/lib/crowdsec/data/GeoLite2-City.mmdb`; a GeoLite2 City or
+Country file in `/usr/share/GeoIP` or `/var/lib/GeoIP`. A replaced file is
+picked up without a restart. Private, CGNAT and loopback addresses are never placed.
+
+- **`GET /api/geo?layer=bans`**: `layer` is `bans` (active CrowdSec bans), `bans_30d`, `failures` (failed sign-ins, lockouts and wrong passwords, 30 days) or `signins` (30 days).
+  ```json
+  { "layer": "bans", "label": "Active CrowdSec bans",
+    "database": { "path": "/.../backend/geoip/dbip-city-lite-2026-12.mmdb", "type": "DBIP-City-Lite",
+                  "built": 1764547200, "attribution": "IP geolocation by DB-IP (db-ip.com), CC BY 4.0" },
+    "countries": { "CN": { "name": "China", "count": 10, "ips": 10 } },
+    "points": [{ "lat": 39.9, "lon": 116.4, "city": "Beijing", "country": "CN", "count": 6, "top": ["1.2.3.4", "..."] }],
+    "unlocated": 4, "total": 63 }
+  ```
+  `points` group addresses to about 10 km and list up to five of them; a country-only database gives no points. `database` is `null` when none is found (everything is then `unlocated`).
+
+Rows from `/api/audit`, `/api/sessions` and the bans in `/api/crowdsec` carry `"location": "London, GB"` (`""` when unknown), and the *New sign-in address* notification names the place.
+
+The map's outlines (`frontend/data/world-map.json`) are Natural Earth 1:110m (public domain) via world-atlas, projected with Equal Earth by `scripts/build-world-map.py`.
 
 ---
 
