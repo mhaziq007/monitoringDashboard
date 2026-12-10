@@ -82,6 +82,137 @@
     </div>
     <div class="alert-list" id="sessions-list"></div>
 
+    <!-- CrowdSec's bans, read from its local API with a bouncer key (js/crowdsec-panel.js). -->
+    <section data-admin aria-labelledby="crowdsec-title">
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="crowdsec-title">CrowdSec</h2>
+                <p class="section-head__sub" id="cs-sub">Bans CrowdSec has made on this server</p>
+            </div>
+            <div class="section-head__tools">
+                <span class="status" id="cs-state" data-state="offline"><i class="status__dot"></i><span>Not set up</span></span>
+                <button type="button" class="btn btn--quiet btn--small" id="cs-settings-btn">
+                    <i class="fa-solid fa-gear"></i>Settings
+                </button>
+            </div>
+        </div>
+
+        <div class="fleet" id="cs-stats" hidden>
+            <div class="stat">
+                <span class="stat__label eyebrow"><i class="fa-solid fa-ban"></i>Active bans</span>
+                <div class="stat__value" id="cs-active">0</div>
+                <div class="stat__foot">Blocked right now</div>
+            </div>
+            <div class="stat">
+                <span class="stat__label eyebrow"><i class="fa-solid fa-clock"></i>New today</span>
+                <div class="stat__value" id="cs-day">0</div>
+                <div class="stat__foot">Last 24 hours</div>
+            </div>
+            <div class="stat">
+                <span class="stat__label eyebrow"><i class="fa-solid fa-calendar-week"></i>New this week</span>
+                <div class="stat__value" id="cs-week">0</div>
+                <div class="stat__foot">Last 7 days</div>
+            </div>
+            <div class="stat" id="cs-tried-card">
+                <span class="stat__label eyebrow"><i class="fa-solid fa-user-secret"></i>Tried this dashboard</span>
+                <div class="stat__value" id="cs-tried">0</div>
+                <div class="stat__foot">Banned and failed a sign-in here</div>
+            </div>
+        </div>
+
+        <div class="alerts-layout">
+            <div id="cs-main" hidden>
+                <div class="panel cs-chart">
+                    <div class="panel__head">
+                        <div>
+                            <div class="panel__title">New bans per hour</div>
+                            <div class="panel__sub">Last 24 hours, by the hour each ban was first seen</div>
+                        </div>
+                    </div>
+                    <div class="cs-bars" id="cs-bars" role="img"></div>
+                    <div class="cs-axis"><span id="cs-axis-start"></span><span>now</span></div>
+                </div>
+
+                <div class="section-head">
+                    <div>
+                        <h3 class="section-head__title">Active bans</h3>
+                        <p class="section-head__sub" id="cs-bans-sub">Longest remaining first</p>
+                    </div>
+                    <div class="section-head__tools">
+                        <div class="field cs-search">
+                            <input type="search" id="cs-search" placeholder="Filter by address or scenario" aria-label="Filter bans">
+                        </div>
+                    </div>
+                </div>
+                <div class="cs-table-wrap">
+                    <table class="cs-table">
+                        <thead><tr><th>Address</th><th>Scenario</th><th>Source</th><th>Expires in</th></tr></thead>
+                        <tbody id="cs-bans"></tbody>
+                    </table>
+                </div>
+                <button type="button" class="link-btn link-btn--quiet cs-more" id="cs-more" hidden>Show more</button>
+                <p class="field__hint">To lift a ban by hand, on the server run <code>sudo cscli decisions delete --ip ADDRESS</code>.
+                    The dashboard only reads bans; it cannot add or remove them.</p>
+            </div>
+
+            <div class="alerts-side">
+                <div class="panel" id="cs-scenarios-panel" hidden>
+                    <div class="panel__head">
+                        <div>
+                            <div class="panel__title">Top scenarios</div>
+                            <div class="panel__sub">What triggered bans in the last 24 hours</div>
+                        </div>
+                    </div>
+                    <div class="settings__body" id="cs-scenarios"></div>
+                </div>
+
+                <form class="panel settings" id="cs-form" autocomplete="off" hidden>
+                    <div class="panel__head">
+                        <div>
+                            <div class="panel__title">Connect CrowdSec</div>
+                            <div class="panel__sub">The dashboard reads bans from CrowdSec's local API with a read-only bouncer key.</div>
+                        </div>
+                    </div>
+                    <div class="settings__body">
+                        <ol class="channel__steps">
+                            <li>On the server running CrowdSec, run <code>sudo cscli bouncers add homelab-dashboard</code> and copy the key it prints.</li>
+                            <li>Paste it below. The local API usually listens on <code>http://127.0.0.1:8080</code>
+                                (see <code>listen_uri</code> in <code>/etc/crowdsec/config.yaml</code>).</li>
+                        </ol>
+                        <label class="check">
+                            <input type="checkbox" id="cs-enabled">
+                            <span>Read bans from CrowdSec</span>
+                        </label>
+                        <div class="field">
+                            <label for="cs-url">Local API URL</label>
+                            <input type="url" id="cs-url" placeholder="http://127.0.0.1:8080">
+                        </div>
+                        <div class="field">
+                            <label for="cs-key">Bouncer key</label>
+                            <input type="password" id="cs-key" placeholder="Paste the key from cscli">
+                            <p class="field__hint" id="cs-key-hint" hidden>A key is saved. Leave this blank to keep it.</p>
+                        </div>
+                        <div class="field">
+                            <label for="cs-spike">Alert on a surge of</label>
+                            <select id="cs-spike">
+                                <option value="10">10 new bans in 10 minutes</option>
+                                <option value="20">20 new bans in 10 minutes</option>
+                                <option value="50">50 new bans in 10 minutes</option>
+                                <option value="100">100 new bans in 10 minutes</option>
+                            </select>
+                            <p class="field__hint">You are also alerted if CrowdSec stops answering for 3 minutes, since nothing new is blocked then.</p>
+                        </div>
+                        <p class="settings__status" id="cs-form-status" hidden></p>
+                        <div class="cs-form-actions">
+                            <button type="button" class="btn btn--quiet" id="cs-test">Test the connection</button>
+                            <button type="submit" class="btn">Save</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </section>
+
     <div data-admin>
         <div class="fleet">
             <div class="stat">

@@ -21,6 +21,7 @@ import audit
 import auth
 import backups
 import checkins
+import crowdsec
 import alerting
 import mutes
 import sessions as session_store
@@ -270,6 +271,7 @@ def init_db():
         alerting.create_tables(cursor)
         checkins.create_tables(cursor)
         audit.create_tables(cursor)
+        crowdsec.create_tables(cursor)
 
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(power_log)")}
         for column in FLEET_COLUMNS:
@@ -838,6 +840,42 @@ async def alerts_loop():
         except Exception as e:
             print(f"Error in alerts loop: {e}")
 
+# --- CrowdSec (crowdsec.py) ---------------------------------------------------------
+
+crowdsec_status = crowdsec.Status()
+_crowdsec_settings_lock = asyncio.Lock()
+_crowdsec_poll_lock = asyncio.Lock()
+
+async def poll_crowdsec():
+    """Read the bans from CrowdSec's LAPI, note new ones, and run its alert rules."""
+    async with _crowdsec_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(crowdsec.read_settings, DB_PATH)
+        if not crowdsec.ready(settings):
+            crowdsec_status.reset()
+        else:
+            crowdsec_status.configured = True
+            try:
+                raw = await asyncio.to_thread(crowdsec.fetch_decisions, settings["url"], settings["key"])
+                bans = crowdsec.normalise(raw, now)
+                await asyncio.to_thread(crowdsec.record, DB_PATH, bans, now)
+                crowdsec_status.succeeded(bans, now)
+                crowdsec_status.new_recent = (await asyncio.to_thread(crowdsec.history, DB_PATH, now))["new_recent"]
+            except crowdsec.LapiError as e:
+                crowdsec_status.failed(str(e), now)
+            except Exception as e:
+                crowdsec_status.failed(f"unexpected error: {e}", now)
+        await handle_alert_events(alert_engine.check_crowdsec(
+            now, crowdsec_status, settings["spike"], crowdsec.DOWN_AFTER, crowdsec.SPIKE_WINDOW))
+
+async def crowdsec_loop():
+    while True:
+        try:
+            await poll_crowdsec()
+        except Exception as e:
+            print(f"Error in CrowdSec loop: {e}")
+        await asyncio.sleep(crowdsec.POLL_EVERY)
+
 async def startup_event():
     init_db()
     # Alerts still open from before a restart: tracked again, not re-sent.
@@ -853,6 +891,7 @@ async def startup_event():
     # Start the services loop
     asyncio.create_task(check_services_loop())
     asyncio.create_task(alerts_loop())
+    asyncio.create_task(crowdsec_loop())
 
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
@@ -1168,6 +1207,86 @@ async def revoke_user_sessions(username: str, request: Request, current_user: st
         await audit_event(request, "sessions_revoked", username=username, actor=current_user,
                           detail=f"all {count} session{'s' if count != 1 else ''}")
     return {"revoked": count}
+
+# --- CrowdSec (admins only) --------------------------------------------------------
+
+@app.get("/api/crowdsec")
+async def get_crowdsec(limit: int = Query(200, ge=1, le=1000), current_user: str = Depends(require_admin)):
+    """The latest poll, the active bans (latest-expiring first), new bans over
+    time, and which banned addresses also failed to sign in here (7 days)."""
+    now = time.time()
+    settings = await asyncio.to_thread(crowdsec.read_settings, DB_PATH)
+    tried = await asyncio.to_thread(audit.failing_ips, DB_PATH, now - 7 * 86400)
+    bans = crowdsec_status.bans
+    return {
+        "settings": crowdsec.public_settings(settings),
+        "status": crowdsec_status.public(),
+        "active": len(bans),
+        "bans": [{**b, "tried_dashboard": b["value"] in tried} for b in bans[:limit]],
+        "tried_dashboard": sorted({b["value"] for b in bans if b["value"] in tried}),
+        "history": await asyncio.to_thread(crowdsec.history, DB_PATH, now),
+    }
+
+def _crowdsec_fields(payload: dict) -> dict:
+    """Validated changes from a settings payload; only the fields present."""
+    out = {}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    if "url" in payload:
+        url = payload["url"]
+        if not isinstance(url, str) or not url.strip().startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="The LAPI URL must start with http:// or https://")
+        out["url"] = url.strip().rstrip("/")
+    if payload.get("key") is not None:
+        key = payload["key"]
+        if not isinstance(key, str) or len(key) > 256 or any(c.isspace() for c in key.strip()):
+            raise HTTPException(status_code=400, detail="That does not look like a bouncer key")
+        out["key"] = key.strip()
+    if "spike" in payload:
+        low, high = crowdsec.SPIKE_RANGE
+        spike = payload["spike"]
+        if not isinstance(spike, int) or isinstance(spike, bool) or not low <= spike <= high:
+            raise HTTPException(status_code=400, detail=f"The spike threshold must be {low} to {high} bans")
+        out["spike"] = spike
+    return out
+
+@app.get("/api/settings/crowdsec")
+async def get_crowdsec_settings(current_user: str = Depends(require_admin)):
+    return crowdsec.public_settings(await asyncio.to_thread(crowdsec.read_settings, DB_PATH))
+
+@app.put("/api/settings/crowdsec")
+async def set_crowdsec_settings(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"enabled", "url", "key", "spike"}: the fields present change. A key of
+    null (or absent) keeps the stored one; "" clears it."""
+    change = _crowdsec_fields(payload)
+    async with _crowdsec_settings_lock:
+        def apply():
+            settings = crowdsec.read_settings(DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            crowdsec.write_settings(DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        await audit_event(request, "crowdsec_changed", username=current_user, actor=current_user,
+                          detail=", ".join("bouncer key" if k == "key" else k for k in changed))
+        await poll_crowdsec()
+    return crowdsec.public_settings(settings)
+
+@app.post("/api/crowdsec/test")
+async def test_crowdsec(payload: dict, current_user: str = Depends(require_admin)):
+    """Try the LAPI with the typed URL and key, or the saved ones for any left blank."""
+    typed = _crowdsec_fields({k: payload[k] for k in ("url", "key") if payload.get(k)})
+    settings = {**await asyncio.to_thread(crowdsec.read_settings, DB_PATH), **typed}
+    if not settings["url"] or not settings["key"]:
+        raise HTTPException(status_code=400, detail="Enter the LAPI URL and a bouncer key first")
+    try:
+        raw = await asyncio.to_thread(crowdsec.fetch_decisions, settings["url"], settings["key"])
+    except crowdsec.LapiError as e:
+        raise HTTPException(status_code=502, detail=f"CrowdSec: {e}")
+    return {"ok": True, "active": len(crowdsec.normalise(raw, time.time()))}
 
 # --- Users ----------------------------------------------------------------------
 # Managed by admins. Each change asks for the admin's own password again, and

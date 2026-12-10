@@ -7,6 +7,7 @@ import { connectStream } from './stream.js';
 import { api, getJson } from './api.js';
 import { logout } from './auth.js';
 import { toast } from './toast.js';
+import { startCrowdsec } from './crowdsec-panel.js';
 import { esc, ago } from './format.js';
 import { isAdmin } from './role.js';
 
@@ -292,6 +293,7 @@ async function start() {
     });
     $('audit-more').addEventListener('click', () => loadLog({ append: true }));
 
+    startCrowdsec();
     await Promise.all([loadSessions(), loadLog(), loadSummary()]);
 }
 

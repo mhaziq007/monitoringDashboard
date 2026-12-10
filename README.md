@@ -32,6 +32,7 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - First-run setup overlay creates the first admin account (from the local network only) and locks registration; admins add more accounts under **Account → Users**, including **read-only** ones for scripts and agents.
   - Sign-ins, and every re-check of the password, are rate limited; the database download asks for the password.
   - A **Security** page listing every signed-in browser and script (address, device, last active) with one-click sign-out, and an audit log of sign-ins, failed attempts, lockouts and changes to accounts and keys (90 days), plus a notification on a sign-in from a new public address or a lockout.
+  - A **CrowdSec** panel on the Security page: active bans, new bans per hour, top scenarios, banned addresses that also tried to sign in here, and alerts when CrowdSec stops answering or bans surge. Read-only, with a bouncer key.
   - A strict Content-Security-Policy: scripts only from the dashboard's own files.
   - Ingestion secured via a unique, cryptographically generated `X-Agent-Key` header.
 - **📊 30-Day SQLite History & Downsampling**: Lab-wide power consumption is logged every minute with automatic 30-day retention pruning. Features fast mathematical integer-bucketing downsampling (`6H`, `24H`, `7D`, `30D`).

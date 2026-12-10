@@ -38,6 +38,7 @@ EVENTS: Dict[str, Tuple[str, str]] = {
     "backup_key_rotated": ("Rotated the backup key", "info"),
     "backup_downloaded": ("Downloaded the database", "info"),
     "notifications_changed": ("Changed notification settings", "info"),
+    "crowdsec_changed": ("Changed CrowdSec settings", "info"),
 }
 
 
@@ -171,6 +172,17 @@ def summary(db_path: str, now: float) -> dict:
                 "SELECT ip, COUNT(*) AS n FROM audit_log WHERE event IN ('login_failed', 'login_locked') "
                 "AND timestamp > ? GROUP BY ip ORDER BY n DESC LIMIT 5", (day,)).fetchall()],
         }
+    finally:
+        conn.close()
+
+
+def failing_ips(db_path: str, since: float) -> set:
+    """Addresses with a failed sign-in, lockout or wrong password since `since`."""
+    conn = sqlite3.connect(db_path)
+    try:
+        return {ip for (ip,) in conn.execute(
+            "SELECT DISTINCT ip FROM audit_log WHERE event IN ('login_failed', 'login_locked', "
+            "'password_check_failed') AND timestamp > ? AND ip != ''", (since,))}
     finally:
         conn.close()
 

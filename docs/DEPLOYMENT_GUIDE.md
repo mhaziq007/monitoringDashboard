@@ -320,6 +320,24 @@ details, so before pointing a domain at it:
    Check-in pings (`/ping/...`) must stay reachable for jobs that call in
    from outside.
 
+### 5.2a CrowdSec
+If CrowdSec runs on the dashboard's server (or one it can reach), the Security
+page can show its bans:
+
+1. On the CrowdSec host, make a read-only bouncer key:
+   ```bash
+   sudo cscli bouncers add homelab-dashboard
+   ```
+2. On the Security page, open **CrowdSec → Settings**, enter the local API URL
+   (usually `http://127.0.0.1:8080`, the `listen_uri` in
+   `/etc/crowdsec/config.yaml`) and the key, **Test the connection**, tick
+   **Read bans from CrowdSec** and save.
+
+The key can only read decisions. If CrowdSec stops answering for 3 minutes you
+get a *CrowdSec is not answering* alert, because nothing new is blocked then.
+If the LAPI is on another machine, keep it on the LAN or a VPN: the key travels
+in a header, so use `https://` for anything that crosses an untrusted network.
+
 ### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash

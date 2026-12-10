@@ -612,6 +612,35 @@ Copies of this dashboard's own database. A node's agent (see the agent guide, 2.
 - **`POST /api/backup/download`** (admin): `{ "current_password": "..." }`, the same copy for a browser. The database holds every secret the dashboard has (password hashes, notification tokens, the agent and backup keys), so a session alone cannot take it: `400` without the password, `403` when it is wrong, `429` past the rate limit.
 - **`POST /api/backup/report`** (header `X-Backup-Key`): `{ "ok": true, "detail": "...", "host": "haziq-apu2" }`. Kept as `last`, and pinged into a built-in check-in, *Dashboard backup to <host>* (every day, 2 hours' grace), made on the first report: a failure alerts at once, and no successful report for 26 hours alerts as late.
 
+### 3.12 CrowdSec
+Admin only (`403` for viewers). The server reads CrowdSec's own bans (origins
+`crowdsec` and `cscli`, not the community blocklist) from its local API every
+minute with a **bouncer key**, which can only read decisions: the dashboard can
+neither ban nor unban. Each ban is recorded the first time it is seen, for 30
+days, so new bans can be charted after they expire. Two alerts: **CrowdSec is
+not answering** (crit) after 3 minutes of failed reads, and **Surge of CrowdSec
+bans** (warn) when `spike` or more new bans arrive within 10 minutes; it
+resolves under half that.
+
+Make the key on the CrowdSec host with `sudo cscli bouncers add homelab-dashboard`.
+
+- **`GET /api/crowdsec?limit=200`**: `limit` is 1–1000.
+  ```json
+  { "settings": { "enabled": true, "url": "http://127.0.0.1:8080", "spike": 20, "has_key": true },
+    "status": { "configured": true, "ok": true, "error": "", "checked": 1765300000.0, "failing_since": null },
+    "active": 63,
+    "bans": [{ "id": 4120, "value": "81.2.69.160", "scope": "Ip", "type": "ban", "origin": "crowdsec",
+               "scenario": "crowdsecurity/ssh-bf", "until": 1765450000.0, "tried_dashboard": true }],
+    "tried_dashboard": ["81.2.69.160"],
+    "history": { "hours": [0, 2, 1, "... 24 in all, oldest first"], "hour_start": 1765220400.0,
+                 "new_24h": 63, "new_7d": 63, "new_recent": 0,
+                 "scenarios": [{ "scenario": "crowdsecurity/ssh-bf", "count": 25 }] } }
+  ```
+  `bans` are latest-expiring first. `tried_dashboard` marks banned addresses that also failed a sign-in here (audit log, last 7 days). Simulated decisions are left out.
+- **`GET /api/settings/crowdsec`**: the `settings` object above. The key is never returned.
+- **`PUT /api/settings/crowdsec`**: `{ "enabled": true, "url": "http://127.0.0.1:8080", "key": "...", "spike": 20 }`; the fields present change. A `key` of `null` (or absent) keeps the saved one. `spike` is 5–1000. Polls at once, and records the change in the audit log (field names only).
+- **`POST /api/crowdsec/test`**: `{ "url": "...", "key": "..." }`, either left blank to use the saved one: `{ "ok": true, "active": 63 }`, or `502` with the reason (unreachable, key refused, not JSON, a redirect).
+
 ---
 
 ## 4. Real-Time Streaming (SSE)
