@@ -651,7 +651,13 @@ main {
 }
 
 .stat__check-note {
+    flex-basis: 100%;            /* below the button, one line each */
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     font-size: var(--t-11);
     color: var(--fg-subtle);
     font-variant-numeric: tabular-nums;
 }
+
+.stat__check-line[data-tone='warn'] { color: var(--warn); }
