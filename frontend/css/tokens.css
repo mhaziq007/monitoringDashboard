@@ -75,15 +75,16 @@
     --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas,
                  'Liberation Mono', monospace;
 
-    --t-10:  0.625rem;
-    --t-11:  0.6875rem;
-    --t-12:  0.75rem;
-    --t-13:  0.8125rem;
-    --t-14:  0.875rem;
-    --t-16:  1rem;
-    --t-20:  1.25rem;
-    --t-24:  1.5rem;
-    --t-30:  1.875rem;
+    /* Named for the original scale; each is now 1px larger (--t-12 is 13px). */
+    --t-10:  0.6875rem;
+    --t-11:  0.75rem;
+    --t-12:  0.8125rem;
+    --t-13:  0.875rem;
+    --t-14:  0.9375rem;
+    --t-16:  1.0625rem;
+    --t-20:  1.3125rem;
+    --t-24:  1.5625rem;
+    --t-30:  1.9375rem;
 
     /* --- Space (4px base) ----------------------------------------------- */
     --s-1:   4px;
@@ -116,7 +117,7 @@
 
     /* --- Layout --------------------------------------------------------- */
     --topbar-h:    56px;
-    --content-max: 1560px;
+    --content-max: none;   /* the pages use the window's full width */
     --gutter:      32px;
     --drawer-w:    460px;
 }

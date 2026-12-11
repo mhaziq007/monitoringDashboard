@@ -853,6 +853,31 @@ body.is-arranging * {
     padding-right: 4px;   /* keeps the scrollbar off the last column */
 }
 
+/* Three or more disks: across the card too, side by side, so they show
+   whole instead of scrolling in one narrow column. */
+.node__details > section:has(.disk ~ .disk ~ .disk) {
+    grid-column: 1 / -1;
+}
+
+.node__details > section:has(.disk ~ .disk ~ .disk) .section__body {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: var(--s-4);
+    align-items: start;
+    max-height: 340px;
+    padding-right: 4px;
+}
+
+/* One or two disks fit their column; the forecast line made them too tall
+   for the shared cap. */
+.node__details > section:has(.disk) .section__body {
+    max-height: none;
+}
+
+.node__details > section:has(.disk ~ .disk ~ .disk) .disk + .disk {
+    margin-top: 0;
+}
+
 .node[data-size='compact'] :is(.node__meta, .metric__spark, .node__tiles, .node__foot) {
     display: none;
 }
@@ -1144,7 +1169,7 @@ body.is-arranging * {
     font-variant-numeric: tabular-nums;
 }
 
-.disk__forecast i { font-size: 9px; color: var(--fg-faint); }
+.disk__forecast i { font-size: 10px; color: var(--fg-faint); }
 .disk__forecast[data-status='learning'] { color: var(--fg-faint); }
 .disk__forecast[data-tone='warn'],
 .disk__forecast[data-tone='warn'] i { color: var(--warn); font-weight: 600; }
@@ -1161,6 +1186,11 @@ body.is-arranging * {
 .drive:not([data-status='passed']) { border-color: var(--crit-line); }
 .drive:not([data-status='passed']) .ctr__state { color: var(--crit); }
 .drive .ctr__name b { font-weight: 600; }
+
+/* Rows of different heights side by side: everything starts at the top. */
+.ctr.drive { align-items: flex-start; }
+.ctr.drive .ctr__dot { margin-top: 6px; }
+.ctr.drive .ctr__state { margin-top: 2px; }
 .drive .ctr__image { white-space: normal; }
 
 .drive__why {
