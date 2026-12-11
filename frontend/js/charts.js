@@ -107,7 +107,8 @@ function fullLabel(unixSeconds, range) {
         d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 }
 
-const PAD = { top: 14, right: 10, bottom: 22, left: 38 };
+const BASE_PAD = { top: 14, right: 10, bottom: 22, left: 38 };
+const axisFont = () => `500 11px ${cssVar('--font-ui') || 'Inter, sans-serif'}`;
 
 // Seconds each range covers, and the server's spacing between its points
 // (the raw 1-minute samples for 6h, the SQL bucket size for the rest).
@@ -136,6 +137,8 @@ export function createTrendChart(canvas, tip, opts) {
     let range = '6h';
     let hoverIndex = -1;
     let peak = 1;
+    // Its own copy: the left gutter widens to fit this chart's widest label.
+    const PAD = { ...BASE_PAD };
 
     const valueOf = (p, s) => (typeof p[s.key] === 'number' ? p[s.key] : null);
 
@@ -181,12 +184,11 @@ export function createTrendChart(canvas, tip, opts) {
         const box = prepare(canvas);
         if (!box) return;
         const { ctx, width, height } = box;
-        const g = geometry();
 
         const values = points.flatMap((p) => series.map((s) => valueOf(p, s))).filter((v) => v !== null);
         if (points.length < 2 || !values.length) {
             ctx.fillStyle = cssVar('--fg-faint');
-            ctx.font = `500 12px ${cssVar('--font-ui') || 'Inter, sans-serif'}`;
+            ctx.font = `500 13px ${cssVar('--font-ui') || 'Inter, sans-serif'}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText('Accumulating telemetry…', width / 2, height / 2);
@@ -194,6 +196,11 @@ export function createTrendChart(canvas, tip, opts) {
         }
 
         peak = Math.min(max, Math.max(minPeak, ...values) * 1.12) || 1;
+        // Wide enough for the longest axis label ("131.3M" did not fit 38 px).
+        ctx.font = axisFont();
+        const widest = Math.max(...[0, 1, 2, 3].map((i) => ctx.measureText(axis((peak / 3) * i)).width));
+        PAD.left = Math.max(BASE_PAD.left, Math.ceil(widest) + 12);
+        const g = geometry();
         const { xAt } = g;
         const yAt = (v) => PAD.top + g.plotH - (v / peak) * g.plotH;
         const baseline = PAD.top + g.plotH;
@@ -201,7 +208,7 @@ export function createTrendChart(canvas, tip, opts) {
         // Horizontal grid with value labels on the left gutter.
         ctx.strokeStyle = cssVar('--border');
         ctx.fillStyle = cssVar('--fg-faint');
-        ctx.font = '500 10px Inter, sans-serif';
+        ctx.font = axisFont();
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 1;
@@ -258,7 +265,7 @@ export function createTrendChart(canvas, tip, opts) {
 
         // Time axis: four labels evenly spaced in time across the window.
         ctx.fillStyle = cssVar('--fg-faint');
-        ctx.font = '500 10px Inter, sans-serif';
+        ctx.font = axisFont();
         ctx.textBaseline = 'top';
         const ticks = [0, 1 / 3, 2 / 3, 1];
         ticks.forEach((f, n) => {

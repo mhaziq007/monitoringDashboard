@@ -1169,7 +1169,7 @@ body.is-arranging * {
     font-variant-numeric: tabular-nums;
 }
 
-.disk__forecast i { font-size: 9px; color: var(--fg-faint); }
+.disk__forecast i { font-size: 10px; color: var(--fg-faint); }
 .disk__forecast[data-status='learning'] { color: var(--fg-faint); }
 .disk__forecast[data-tone='warn'],
 .disk__forecast[data-tone='warn'] i { color: var(--warn); font-weight: 600; }
