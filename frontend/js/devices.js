@@ -807,27 +807,31 @@ function renderUpdateCheck(packages, images) {
     const note = document.getElementById('updates-check-note');
     if (!button || !note) return;
     const p = updateCheckProgress();
-    const names = (list) => list.map((d) => d.hostname).join(', ');
     button.disabled = Boolean(p?.running);
     button.classList.toggle('is-busy', Boolean(p?.running));
-    let text = '';
-    let title = '';
+    // The first line says where it stands; one line each names the machines
+    // that need something (all of them in the tooltip if the list is long).
+    const lines = [];
+    const named = (label, list, tone) => {
+        if (!list.length) return;
+        const hosts = list.map((d) => d.hostname);
+        const shown = hosts.length > 3 ? `${hosts.slice(0, 3).join(', ')} +${hosts.length - 3} more` : hosts.join(', ');
+        lines.push({ text: `${label}: ${shown}`, title: hosts.join(', '), tone });
+    };
     if (p?.running) {
         const counted = p.done.length + p.waiting.length;
-        text = `Checking… ${p.done.length} of ${plural(counted, 'machine')} done`;
-        title = `Waiting for ${names(p.waiting)}`;
+        lines.push({ text: `Checking… ${p.done.length} of ${plural(counted, 'machine')} done` });
+        named('Waiting for', p.waiting);
     } else if (p && p.age < CHECK_SHOWN_FOR) {
-        const parts = [p.done.length ? `Checked ${ago(p.age)}` : 'No machine could check'];
-        if (p.old.length) parts.push(`${plural(p.old.length, 'agent')} to update`);
-        if (p.waiting.length) parts.push(`${p.waiting.length} didn't answer`);
-        if (p.offline.length) parts.push(`${p.offline.length} offline`);
-        text = parts.join(' · ');
-        title = [p.old.length && `Older agents (run scripts/update.sh there): ${names(p.old)}`,
-            p.waiting.length && `No answer: ${names(p.waiting)}`,
-            p.offline.length && `Offline: ${names(p.offline)}`].filter(Boolean).join('\n');
+        lines.push({ text: p.done.length ? `Checked ${ago(p.age)}` : 'No machine could check' });
+        named(p.old.length === 1 ? 'Agent to update' : 'Agents to update', p.old, 'warn');
+        named("Didn't answer", p.waiting, 'warn');
+        named('Offline', p.offline);
     }
-    note.textContent = text;
-    note.title = title;
+    note.innerHTML = lines.map((line) => `<span class="stat__check-line"${line.tone ? ` data-tone="${line.tone}"` : ''}
+        ${line.title ? ` title="${esc(line.title)}"` : ''}>${esc(line.text)}</span>`).join('');
+    note.title = p?.old.length
+        ? 'Update an agent with sudo ./scripts/update.sh on Linux, or git pull and install-agent.ps1 on Windows' : '';
     // Tell the person who is watching once it is over.
     if (checkRunning && p && !p.running) {
         toast(packages + images
