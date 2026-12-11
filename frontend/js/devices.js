@@ -378,7 +378,9 @@ function updateCard(device) {
     }
 
     if (size === 'large') {
-        const html = [storageSection(device), drivesSection(device), networkSection(device), gpuSection(device),
+        // The narrow sections first, so they share a row; the full-width
+        // lists (drive health, containers) below them.
+        const html = [storageSection(device), networkSection(device), gpuSection(device), drivesSection(device),
             device.docker_containers?.length ? containersSection(device) : ''].join('');
         // Rebuilt only when something shown changed, so a hover tooltip on a
         // container is not wiped every few seconds.
