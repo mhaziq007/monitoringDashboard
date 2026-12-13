@@ -1032,6 +1032,8 @@ def check_requested(reply):
 
 def send_metrics(data):
     """POST JSON payload to server with verification key."""
+    # Last thing before sending: the dashboard compares it with its own clock.
+    data["sent_at"] = time.time()
     payload = json.dumps(data).encode("utf-8")
     req = urllib.request.Request(
         SERVER_URL,

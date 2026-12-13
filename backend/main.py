@@ -26,6 +26,7 @@ import crowdsec
 import dnscheck
 import forecast
 import geo
+import inventory
 import alerting
 import mutes
 import scrutiny
@@ -285,6 +286,7 @@ def init_db():
         audit.create_tables(cursor)
         crowdsec.create_tables(cursor)
         forecast.create_tables(cursor)
+        inventory.create_tables(cursor)
 
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(power_log)")}
         for column in FLEET_COLUMNS:
@@ -854,9 +856,39 @@ async def check_checkins_now():
     checks = await asyncio.to_thread(checkins.list_all, DB_PATH, time.time())
     await handle_alert_events(alert_engine.check_checkins(time.time(), checks))
 
+# --- Hardware a node had, its clock, and reboots (inventory.py) -------------------
+
+hardware = inventory.Inventory()
+
+async def check_hardware_now(save_due: bool = False):
+    now = time.time()
+    problems = {host: hardware.problems(host, device) for host, device in devices.items()}
+    await handle_alert_events(alert_engine.check_hardware(now, devices, problems))
+    await handle_alert_events(alert_engine.check_clock(now, devices))
+    if hardware.changed or save_due:
+        await asyncio.to_thread(hardware.save, DB_PATH)
+
+async def notify_reboot(host: str, info: dict):
+    """A note, not an alert: nothing stays open. Not for a muted node."""
+    if alert_engine.is_muted(f"reboot:{host}"):
+        return
+    now = time.time()
+    title = f"{host} restarted"
+    message = f"Up {alerting.duration(info['uptime'])}; before that it had been up {alerting.duration(info['was_up'])}."
+    if info["silent"] > 60:
+        message += f" No report for {alerting.duration(info['silent'])}."
+    try:
+        await asyncio.to_thread(alerting.log_note, DB_PATH, "reboot", host, title, message, now)
+        # Sent in the background: the agent waits for this report's answer.
+        _in_background(deliver(title, message, "info"))
+        await broadcast("alerts", alert_engine.snapshot())   # the Alerts page reloads its history
+    except Exception as e:
+        print(f"Reboot notice for {host} failed: {e}")
+
 async def alerts_loop():
     """Node rules every 30 s; services are checked after each probe round instead."""
     last_audit_prune = 0.0
+    last_inventory_save = time.time()
     while True:
         await asyncio.sleep(30.0)
         try:
@@ -867,6 +899,11 @@ async def alerts_loop():
             disk_settings = await asyncio.to_thread(read_disk_alerts)
             await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings))
             await handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))
+            # "Last seen" times move on every report; they are written now and then.
+            save_due = time.time() - last_inventory_save > inventory.SAVE_EVERY
+            await check_hardware_now(save_due)
+            if save_due:
+                last_inventory_save = time.time()
             await maybe_send_digest()
             await check_checkins_now()
         except Exception as e:
@@ -1043,6 +1080,7 @@ async def startup_event():
     node_mutes.update(mutes.read(DB_PATH))
     load_power_history_from_db()
     load_devices_from_db()
+    hardware.load(DB_PATH)
     load_services_config()
     # Start the non-blocking background ping sweep
     asyncio.create_task(ping_background_loop())
@@ -1060,6 +1098,7 @@ async def startup_event():
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
     await persist_devices_snapshot()
+    await asyncio.to_thread(hardware.save, DB_PATH)
 
 # Authentication & User Management Endpoints
 
@@ -2215,6 +2254,49 @@ async def rotate_agent_key(payload: dict, request: Request, current_user: str = 
 
 # Secured Dashboard Metrics Endpoints
 
+@app.get("/api/inventory")
+async def get_inventory(current_user: str = Depends(get_current_user)):
+    """Per node: the memory, threads, GPU and mounts it is watched for, which are
+    missing now, its clock against the server's, and when it last booted."""
+    now = time.time()
+    out = {}
+    for host, device in devices.items():
+        view = hardware.view(host, device)
+        up = device.get("uptime")
+        view["clock_offset"] = device.get("clock_offset")
+        view["booted"] = device.get("last_seen", now) - up if isinstance(up, (int, float)) else None
+        out[host] = view
+    return out
+
+@app.post("/api/inventory/{hostname}/accept")
+async def accept_inventory(hostname: str, payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"item": "mem" | "cores" | "gpu" | "mount:<path>"}: take the node as it is now
+    for that item (less memory, a disk retired). Its alert closes without a notice."""
+    item = payload.get("item")
+    if not isinstance(item, str) or not hardware.accept(hostname, item, devices.get(hostname), time.time()):
+        raise HTTPException(status_code=404, detail="Nothing like that is watched on this node")
+    await handle_alert_events(alert_engine.dismiss(time.time(), f"hw:{hostname}:{item}"))
+    await asyncio.to_thread(hardware.save, DB_PATH)
+    await audit_event(request, "hardware_changed", username=current_user, actor=current_user,
+                      detail=f"{hostname}: accepted {alerting.hardware_name(item)}")
+    return hardware.view(hostname, devices.get(hostname))
+
+@app.put("/api/inventory/{hostname}/memory")
+async def set_expected_memory(hostname: str, payload: dict, request: Request,
+                              current_user: str = Depends(require_admin)):
+    """{"expected_gb": 16} or {"expected_gb": null} to go back to learning it."""
+    gb = payload.get("expected_gb")
+    if gb is not None and (not isinstance(gb, (int, float)) or isinstance(gb, bool) or not 0.5 <= gb <= 16384):
+        raise HTTPException(status_code=400, detail="expected_gb must be a size in GB, or null")
+    if hostname not in devices:
+        raise HTTPException(status_code=404, detail="Unknown device")
+    hardware.set_expected_memory(hostname, gb, time.time())
+    await asyncio.to_thread(hardware.save, DB_PATH)
+    await audit_event(request, "hardware_changed", username=current_user, actor=current_user,
+                      detail=f"{hostname}: expected memory {f'{gb:g} GB' if gb else 'learned'}")
+    await check_hardware_now()
+    return hardware.view(hostname, devices.get(hostname))
+
 @app.get("/api/updates/check")
 async def get_update_check(current_user: str = Depends(get_current_user)):
     """The latest "check now" request: {"id", "by", "nodes"} (the nodes online
@@ -2264,8 +2346,17 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     if hostname in node_mutes and mutes.note_report(node_mutes[hostname], previous_report, current_time):
         await save_mutes()
 
+    # The agent's own clock against ours (agents send the time they sent it).
+    sent_at = data.pop("sent_at", None)
+    if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
+        data["clock_offset"] = round(sent_at - current_time, 1)
+    restart = alerting.rebooted(devices.get(hostname), data, current_time)
+    if restart:
+        await notify_reboot(hostname, restart)
+
     data["last_seen"] = current_time
     devices[hostname] = data
+    hardware.observe(hostname, data, current_time)
     
     enriched = get_device_status(data, current_time)
     await broadcast("metrics", enriched)
@@ -2288,6 +2379,8 @@ async def forget_device(hostname: str, current_user: str = Depends(require_admin
     if devices.pop(hostname, None) is None:
         raise HTTPException(status_code=404, detail="Unknown device")
     old_key_hosts.discard(hostname)
+    hardware.forget(hostname)
+    await asyncio.to_thread(hardware.save, DB_PATH)
     await persist_devices_snapshot()
 
     def drop_history():

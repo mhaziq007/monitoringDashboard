@@ -16,6 +16,7 @@ import {
     loadTone, tempTone, latencyTone, deviceIcon,
 } from './format.js';
 import { forecastLine, driveRow } from './drives.js';
+import { isAdmin } from './role.js';
 
 /* --- State -------------------------------------------------------------- */
 
@@ -33,6 +34,7 @@ let labPower = null;   // trailing fleet-draw averages, from /api/lab-power
 let range = '6h';
 let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
 let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
+let hardwareWatch = {};   // hostname -> what it is watched for, from /api/inventory
 let updateCheck = null;   // the latest "check now" request: { id, by, nodes }
 let checkRunning = false; // whether this tab last saw that request still running
 
@@ -882,6 +884,7 @@ function openDrawer(hostname) {
     document.body.style.overflow = 'hidden';
     cards.forEach((entry, host) => entry.el.classList.toggle('is-selected', host === hostname));
     renderDrawer();
+    loadHardware();   // fresh for the node just opened
     showNodeHistory(hostname);
     // A fresh node starts at the top; only the live refresh keeps its place.
     document.getElementById('drawer-body').scrollTop = 0;
@@ -992,7 +995,8 @@ function renderDrawer() {
         ${meterRow('Memory', ramPct,
             device.memory ? `${bytes(device.memory.used)} of ${bytes(device.memory.total)}` : '', 'ram')}`));
 
-    parts.push(gpuSection(device), storageSection(device), drivesSection(device), networkSection(device));
+    parts.push(gpuSection(device), storageSection(device), drivesSection(device), hardwareSection(device),
+        networkSection(device));
     if (device.docker_containers?.length) {
         parts.push(containersSection(device));
     }
@@ -1055,6 +1059,123 @@ function drivesSection(device) {
     const failing = mine.filter((d) => d.failing).length;
     return section('Drive health', 'fa-heart-pulse', `<div class="ctr-list">${mine.map((d) => driveRow(d)).join('')}</div>`,
         failing ? `<span class="drive__count">${failing} failing</span>` : 'SMART, from Scrutiny');
+}
+
+/**
+ * What the server watches this node for (backend/inventory.py): the memory,
+ * threads, GPU and mounts it has had, its clock and its last boot. Admins can
+ * accept a change or set the memory it should have.
+ */
+function hardwareSection(device) {
+    const hw = hardwareWatch[device.hostname];
+    if (!hw) return '';
+    const problems = new Set(hw.problems);
+    const admin = isAdmin();
+    const action = (item, label) => (admin
+        ? `<button type="button" class="link-btn link-btn--quiet" data-hw-accept="${esc(item)}">${label}</button>` : '');
+    const row = (label, value, note, item, actionLabel) => {
+        const wrong = item && problems.has(item);
+        return `
+            <div class="hw-row"${wrong ? ' data-tone="crit"' : ''}>
+                <span class="hw-row__label">${esc(label)}</span>
+                <span class="hw-row__value">${value}</span>
+                <span class="hw-row__note">${note}</span>
+                ${wrong ? action(item, actionLabel) : ''}
+            </div>`;
+    };
+    const rows = [];
+
+    const m = hw.memory;
+    let memNote = m.expected ? `should be ${bytes(m.expected)}`
+        : m.vm ? 'not watched on a VM' : m.learned ? `most seen ${bytes(m.learned)}` : '';
+    if (admin) {
+        memNote += ` <button type="button" class="link-btn link-btn--quiet" data-hw-memory="${esc(device.hostname)}">`
+            + `${m.expected ? 'Change' : 'Set size'}</button>`;
+    }
+    rows.push(row('Memory', m.current ? esc(bytes(m.current)) : '—', memNote, 'mem', 'Accept'));
+
+    if (hw.threads.learned) {
+        rows.push(row('CPU threads', esc(hw.threads.current ?? '—'),
+            hw.threads.current < hw.threads.learned ? `had ${hw.threads.learned}` : '', 'cores', 'Accept'));
+    }
+    if (hw.gpu) {
+        rows.push(row('GPU', esc(hw.gpu.name), hw.gpu.present ? (hw.gpu.watched ? 'watched' : 'watched after an hour')
+            : 'missing', 'gpu', 'Stop watching'));
+    }
+    hw.mounts.forEach((d) => {
+        const note = !d.present ? `missing${d.device ? ` (${esc(d.device)})` : ''}`
+            : d.watched ? 'watched' : 'watched after a day';
+        rows.push(row(d.mount, d.size ? esc(bytes(d.size)) : '', note, `mount:${d.mount}`, 'Stop watching'));
+    });
+
+    const offset = hw.clock_offset;
+    rows.push(`
+        <div class="hw-row"${typeof offset === 'number' && Math.abs(offset) > 30 ? ' data-tone="warn"' : ''}>
+            <span class="hw-row__label">Clock</span>
+            <span class="hw-row__value">${typeof offset !== 'number' ? '—'
+                : Math.abs(offset) < 1 ? 'in sync' : `${Math.abs(offset).toFixed(1)} s ${offset > 0 ? 'ahead' : 'behind'}`}</span>
+            <span class="hw-row__note">${typeof offset === 'number' ? 'against the dashboard server' : 'needs the latest agent'}</span>
+        </div>`);
+    if (hw.booted) {
+        rows.push(`
+            <div class="hw-row">
+                <span class="hw-row__label">Booted</span>
+                <span class="hw-row__value">${esc(ago(Date.now() / 1000 - hw.booted))}</span>
+                <span class="hw-row__note">${esc(new Date(hw.booted * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }))}</span>
+            </div>`);
+    }
+    return section('Watched hardware', 'fa-microchip', `<div class="hw-list">${rows.join('')}</div>`,
+        problems.size ? `<span class="drive__count">${plural(problems.size, 'problem')}</span>` : 'learned from its reports');
+}
+
+async function loadHardware() {
+    try {
+        hardwareWatch = await getJson('/api/inventory');
+        renderDrawer();
+    } catch (err) {
+        console.error('Hardware watch request failed:', err);
+    }
+}
+
+async function changeHardware(path, method, body, failure) {
+    try {
+        const response = await api(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `the server answered ${response.status}`);
+        await loadHardware();
+    } catch (err) {
+        toast(`${failure}: ${err.message}`, { tone: 'crit' });
+    }
+}
+
+function wireHardwareActions() {
+    document.getElementById('drawer-sections').addEventListener('click', (event) => {
+        const accept = event.target.closest('[data-hw-accept]');
+        // Let go of focus: the drawer does not redraw under a focused control.
+        event.target.closest('button')?.blur();
+        if (accept && openHost) {
+            const item = accept.dataset.hwAccept;
+            const what = item === 'mem' ? 'its memory as it is now' : item === 'cores' ? 'its CPU threads as they are now'
+                : item === 'gpu' ? 'no GPU' : `no ${item.slice('mount:'.length)}`;
+            if (window.confirm(`Accept ${openHost} with ${what}? It is then no longer alerted on.`)) {
+                changeHardware(`/api/inventory/${encodeURIComponent(openHost)}/accept`, 'POST', { item }, 'Could not accept the change');
+            }
+            return;
+        }
+        const memory = event.target.closest('[data-hw-memory]');
+        if (memory && openHost) {
+            const answer = window.prompt(`How much memory should ${openHost} have, in GB? Leave it empty to go back to `
+                + 'the most it has reported.', '');
+            if (answer === null) return;
+            const gb = answer.trim() === '' ? null : Number(answer.replace(',', '.'));
+            if (gb !== null && !(gb > 0)) {
+                toast('Enter a size in GB, such as 16', { tone: 'crit' });
+                return;
+            }
+            changeHardware(`/api/inventory/${encodeURIComponent(openHost)}/memory`, 'PUT', { expected_gb: gb },
+                'Could not set the memory size');
+        }
+    });
 }
 
 /* --- Disk forecasts and drive health -------------------------------------- */
@@ -1273,6 +1394,8 @@ async function start() {
     loadDiskForecasts();
     loadDrives();
     loadUpdateCheck();
+    loadHardware();
+    wireHardwareActions();
     document.getElementById('updates-check').addEventListener('click', requestUpdateCheck);
     // Before the first reports arrive, so a disk set to "off" never alerts.
     await loadDiskAlerts();
@@ -1300,6 +1423,7 @@ async function start() {
                 loadDiskForecasts();
                 loadDrives();
                 loadUpdateCheck();
+                loadHardware();
             } else {
                 historyHosts().forEach(loadNodeHistory);
             }
@@ -1335,6 +1459,7 @@ async function start() {
 
     // Forecasts are worked out hourly and Scrutiny is read every 10 minutes.
     setInterval(() => { loadDiskForecasts(); loadDrives(); }, 5 * 60000);
+    setInterval(loadHardware, 60000);
 
     // Nothing pushes an "went offline" event, so re-evaluate staleness locally.
     setInterval(() => {

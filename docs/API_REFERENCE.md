@@ -257,7 +257,7 @@ every 15 minutes), also send a notification to the channels in 3.7.
      "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
      "user_agent": "python-requests/2.31", "detail": "" }]
   ```
-  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`, `hardware_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
 - **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
 
 The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
@@ -346,6 +346,8 @@ Endpoint for client nodes to push system metrics every 5 seconds.
 }
 ```
 Each container's `status` is docker's own Status column; `health` (`healthy`, `unhealthy`, `starting` or `null` without a health check) and `uptime` (seconds up, roughly, or `null` when not running) are read from it, and drive the container alerts. `update` is `available`, `current`, or `null` when it cannot be checked (see the agent guide); `update_note` explains. Both are absent until the agent's first check finishes, a few seconds after it starts.
+
+`sent_at` is the agent's clock when it sent the report; the server keeps `clock_offset` (seconds the agent is ahead, negative when behind) in its place (3.3g).
 
 `update_check` answers *Check for updates now* (3.3f): `done` is the request's id once the agent has checked OS packages and (with containers) images since it, else `null`; `running` is whether a check is running. Agents check packages every 4 hours and images every 6 on their own.
 
@@ -492,6 +494,37 @@ Kept in memory: a server restart forgets it.
 - **`GET /api/updates/check`** (any account): the same; `id` is `null` when there has been none. Also sent as an `update_check` stream event.
 
 Progress is each node's `update_check.done` (3.1): a node is done once it equals the request's `id`. Nodes without `update_check` run an older agent; update them with `scripts/update.sh`.
+
+### 3.3g Watched Hardware, Clocks and Reboots
+The server learns what each node has from its reports (`backend/inventory.py`)
+and alerts when one of those goes missing for 2 minutes: less memory than the
+most it has reported (more than 5% less; virtual machines only against a size
+set for them, since a balloon driver changes theirs), fewer CPU threads, its
+GPU (once reported for an hour) or a mount (once reported for a day). A missing
+mount is `crit`, the others `warn`. Alert keys are `hw:<host>:<item>`, where
+`item` is `mem`, `cores`, `gpu` or `mount:<path>`.
+
+A node whose clock is more than 30 seconds off the server's for 5 minutes
+raises `clock:<host>` (`warn`); it resolves under 10 seconds. A report whose
+boot time (worked out on the server's clock) is 2 minutes or more later than
+the last one sends a *restarted* note, except for a muted node.
+
+- **`GET /api/inventory`** (any account):
+  ```json
+  { "griffin": {
+      "memory": { "current": 8267825152, "learned": 17179869184, "expected": null,
+                  "reference": 17179869184, "vm": false },
+      "threads": { "current": 16, "learned": 16 },
+      "gpu": { "name": "NVIDIA GeForce RTX 3060", "present": true, "watched": true },
+      "mounts": [{ "mount": "/mnt/media", "device": "/dev/sdb1", "size": 3972844748800,
+                   "watched": true, "present": false }],
+      "problems": ["mem", "mount:/mnt/media"],
+      "clock_offset": -95.0, "booted": 1797122483.5 } }
+  ```
+- **`POST /api/inventory/{hostname}/accept`** (admin): `{ "item": "mem" }`: takes the node as it is now (memory or threads become what it reports; a GPU or mount stops being watched until it is seen again). Its alert closes without a notification. `404` when nothing like that is watched.
+- **`PUT /api/inventory/{hostname}/memory`** (admin): `{ "expected_gb": 16 }`, or `null` to go back to the most it has reported. For a machine already short when first seen, and for virtual machines.
+
+Both changes are recorded in the audit log (`hardware_changed`).
 ---
 
 ### 3.4 Power Draw & Fleet Load History
@@ -600,7 +633,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `temp`, `gputemp`, `disk`, `service`, or `digest` (the daily update summary, logged with severity `info`).
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, or a note: `digest` (the daily update summary) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
 
 ### 3.7 Notification Settings
 - **Endpoints**: `GET /api/settings/notifications` and `PUT /api/settings/notifications`

@@ -32,6 +32,7 @@ const ICONS = {
     notifications_changed: 'fa-bell',
     crowdsec_changed: 'fa-shield-halved',
     scrutiny_changed: 'fa-heart-pulse',
+    hardware_changed: 'fa-microchip',
     dns_check_changed: 'fa-signs-post',
     cert_check_changed: 'fa-certificate',
     session_revoked: 'fa-plug-circle-xmark',
