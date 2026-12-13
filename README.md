@@ -106,6 +106,7 @@ sequenceDiagram
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
 │   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, nodes
+│   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
 │   ├── homelab-dashboard.service # Systemd service unit template for central server

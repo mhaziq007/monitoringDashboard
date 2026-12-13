@@ -30,6 +30,7 @@ import weekly
 import inventory
 import alerting
 import mutes
+import report_shape
 import scrutiny
 import sessions as session_store
 
@@ -474,6 +475,10 @@ def load_devices_from_db():
         conn.close()
         for hostname, data in rows:
             device = json.loads(data)
+            # Saved before reports were checked on arrival, a node could hold anything.
+            if not report_shape.valid_hostname(hostname) or not isinstance(device, dict):
+                continue
+            device = report_shape.clean(device)
             device["latency"] = None
             devices[hostname] = device
     except Exception as e:
@@ -972,32 +977,57 @@ async def send_heartbeat(now: float):
 
 async def alerts_loop():
     """Node rules every 30 s; services are checked after each probe round instead."""
-    last_audit_prune = 0.0
-    last_inventory_save = time.time()
+    state = {"audit_pruned": 0.0, "inventory_saved": time.time()}
     while True:
         await asyncio.sleep(30.0)
+        await alerts_round(state)
+
+async def alerts_round(state: dict) -> bool:
+    """One round of the loop's checks. Each step runs even when one before it
+    fails (a broken node rule must not stop reminders or check-ins); the
+    heartbeat goes out only after a round in which every step ran."""
+    async def prune_audit():
+        if time.time() - state["audit_pruned"] > 3600:
+            state["audit_pruned"] = time.time()
+            await asyncio.to_thread(audit.prune, DB_PATH, state["audit_pruned"])
+
+    async def node_rules():
+        await refresh_mutes()
+        disk_settings = await asyncio.to_thread(read_disk_alerts)
+        ignored = await asyncio.to_thread(read_ignored_units)
+        await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings, ignored))
+
+    async def hardware_now():
+        # "Last seen" times move on every report; they are written now and then.
+        save_due = time.time() - state["inventory_saved"] > inventory.SAVE_EVERY
+        await check_hardware_now(save_due)
+        if save_due:
+            state["inventory_saved"] = time.time()
+
+    steps = [
+        ("audit pruning", prune_audit),
+        ("node rules", node_rules),
+        ("VPN checks", lambda: handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))),
+        ("Tailscale checks", lambda: handle_alert_events(alert_engine.check_tailscale(time.time(), devices))),
+        ("hardware checks", hardware_now),
+        ("daily digest", maybe_send_digest),
+        ("weekly report", lambda: maybe_send_weekly(time.time())),
+        ("reminders", lambda: send_reminders(time.time())),
+        ("check-ins", check_checkins_now),
+    ]
+    clean = True
+    for name, step in steps:
         try:
-            if time.time() - last_audit_prune > 3600:
-                last_audit_prune = time.time()
-                await asyncio.to_thread(audit.prune, DB_PATH, last_audit_prune)
-            await refresh_mutes()
-            disk_settings = await asyncio.to_thread(read_disk_alerts)
-            ignored = await asyncio.to_thread(read_ignored_units)
-            await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings, ignored))
-            await handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))
-            await handle_alert_events(alert_engine.check_tailscale(time.time(), devices))
-            # "Last seen" times move on every report; they are written now and then.
-            save_due = time.time() - last_inventory_save > inventory.SAVE_EVERY
-            await check_hardware_now(save_due)
-            if save_due:
-                last_inventory_save = time.time()
-            await maybe_send_digest()
-            await maybe_send_weekly(time.time())
-            await send_reminders(time.time())
-            await check_checkins_now()
-            await send_heartbeat(time.time())   # last: everything above ran
+            await step()
         except Exception as e:
-            print(f"Error in alerts loop: {e}")
+            clean = False
+            print(f"Error in alerts loop ({name}): {e!r}")
+    if clean:
+        try:
+            await send_heartbeat(time.time())
+        except Exception as e:
+            print(f"Error in alerts loop (heartbeat): {e!r}")
+    return clean
 
 # --- CrowdSec (crowdsec.py) ---------------------------------------------------------
 

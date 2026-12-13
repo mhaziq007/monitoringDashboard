@@ -46,6 +46,13 @@ async def get_drives(current_user: str = Depends(main.get_current_user)):
     return {"status": main.scrutiny_status.public(), "url": settings["url"] if scrutiny.ready(settings) else "",
             "drives": [_drive_view(d) for d in main.scrutiny_status.drives]}
 
+def no_login_in_link(url: str):
+    """Scrutiny's and Dozzle's addresses are shown to every signed-in account,
+    viewers included, as links: a user:password@ in one would be shown too."""
+    if "@" in urllib.parse.urlsplit(url.strip()).netloc:
+        raise HTTPException(status_code=400, detail="Leave the user name and password out of the address: "
+                                                    "every account, read-only ones too, is shown it as a link")
+
 def _scrutiny_fields(payload: dict) -> dict:
     out = {}
     if "enabled" in payload:
@@ -54,8 +61,11 @@ def _scrutiny_fields(payload: dict) -> dict:
         out["enabled"] = payload["enabled"]
     if "url" in payload:
         url = payload["url"]
-        if not isinstance(url, str) or not (url.strip() == "" or url.strip().startswith(("http://", "https://"))):
+        if not isinstance(url, str) or len(url) > 300 or not (
+                url.strip() == "" or (url.strip().startswith(("http://", "https://"))
+                                      and urllib.parse.urlsplit(url.strip()).hostname)):
             raise HTTPException(status_code=400, detail="Scrutiny's URL must start with http:// or https://")
+        no_login_in_link(url)
         out["url"] = url.strip().rstrip("/")
     return out
 
@@ -419,6 +429,7 @@ async def set_dozzle(payload: dict, request: Request, current_user: str = Depend
     url = url.strip().rstrip("/")
     if url and not (url.startswith(("http://", "https://")) and urllib.parse.urlsplit(url).hostname):
         raise HTTPException(status_code=400, detail="The Dozzle address must start with http:// or https://")
+    no_login_in_link(url)
     match_host = payload.get("match_host", current["match_host"])
     if not isinstance(match_host, bool):
         raise HTTPException(status_code=400, detail="match_host must be true or false")

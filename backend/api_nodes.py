@@ -18,6 +18,7 @@ from fastapi.responses import StreamingResponse
 import auth
 import alerting
 import mutes
+import report_shape
 import sessions as session_store
 
 import main
@@ -89,6 +90,10 @@ async def request_update_check(current_user: str = Depends(main.require_admin)):
     await main.broadcast("update_check", view)
     return view
 
+# Nodes kept at most: past it a new hostname is turned away, so a leaked agent
+# key cannot fill the server's memory with made-up nodes.
+MAX_NODES = 200
+
 @router.post("/api/report")
 async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     stored_key = main.get_agent_auth_key()
@@ -101,6 +106,11 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     hostname = data.get("hostname")
     if not hostname:
         return {"status": "error", "message": "Missing hostname"}
+    if not report_shape.valid_hostname(hostname):
+        raise HTTPException(status_code=400, detail="Hostname must be 1-63 letters, digits, dots, dashes or underscores")
+    if hostname not in main.devices and len(main.devices) >= MAX_NODES:
+        raise HTTPException(status_code=429, detail=f"Already watching {MAX_NODES} nodes; remove one first")
+    data = report_shape.clean(data)
     if on_new_key:
         main.old_key_hosts.discard(hostname)
     else:

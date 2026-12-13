@@ -333,9 +333,29 @@ def test_the_loop_pings_at_most_once_a_minute_and_only_when_on(c, pinged):
     assert status["ok"] is False and "503" in status["error"] and status["last_ok"] == T0 + heartbeat.EVERY
 
 
-def test_a_failing_alert_round_sends_no_heartbeat(c, monkeypatch):
-    """The ping is the last step of the loop's try block: an error before it skips it."""
-    import inspect
-    source = inspect.getsource(main.alerts_loop)
-    body = source[source.index("try:"):source.index("except Exception")]
-    assert body.strip().splitlines()[-1].strip().startswith("await send_heartbeat(")
+def test_a_failing_alert_round_sends_no_heartbeat_but_runs_every_step(c, monkeypatch):
+    """One broken step no longer stops the others (reminders, check-ins), but the
+    heartbeat goes out only after a round in which every step ran."""
+    ran = []
+
+    def step(name, fail=False):
+        async def fn(*args, **kwargs):
+            ran.append(name)
+            if fail:
+                raise TypeError("a node sent rubbish")
+        return fn
+
+    for name in ("refresh_mutes", "maybe_send_digest", "maybe_send_weekly", "send_reminders",
+                 "check_checkins_now", "send_heartbeat", "handle_alert_events"):
+        monkeypatch.setattr(main, name, step(name))
+    monkeypatch.setattr(main, "check_hardware_now", step("check_hardware_now", fail=True))
+    state = {"audit_pruned": 0.0, "inventory_saved": 0.0}
+
+    assert asyncio.run(main.alerts_round(state)) is False
+    assert {"send_reminders", "check_checkins_now", "maybe_send_weekly"} <= set(ran)
+    assert "send_heartbeat" not in ran
+
+    ran.clear()
+    monkeypatch.setattr(main, "check_hardware_now", step("check_hardware_now"))
+    assert asyncio.run(main.alerts_round(state)) is True
+    assert ran[-1] == "send_heartbeat"
