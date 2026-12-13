@@ -27,6 +27,7 @@ import dnscheck
 import forecast
 import geo
 import heartbeat
+import weekly
 import inventory
 import alerting
 import mutes
@@ -841,6 +842,42 @@ async def maybe_send_digest():
         await asyncio.to_thread(alerting.log_digest, DB_PATH, message, time.time())
         await deliver("Updates available", message, "digest")
 
+# --- Reminders and the weekly report ------------------------------------------------
+
+GROUP_REMINDERS_OVER = 3   # more due at once than this go out as one message
+
+async def send_reminders(now: float):
+    """Critical alerts nobody has acknowledged go out again (AlertEngine.due_reminders)."""
+    settings = await asyncio.to_thread(alerting.read_settings, DB_PATH)
+    due = alert_engine.due_reminders(now, settings["remind_every"])
+    if not due:
+        return
+    await asyncio.to_thread(alerting.log_reminders, DB_PATH, due)
+    if len(due) > GROUP_REMINDERS_OVER:
+        await deliver(*alerting.grouped_reminder(due, now))
+    else:
+        for alert in due:
+            await deliver(*alerting.reminder(alert, now))
+    await broadcast("alerts", alert_engine.snapshot())
+
+def build_weekly_report(now: float):
+    return weekly.build(DB_PATH, now, dict(devices), len(alert_engine.active), known_forecasts(),
+                        [s["name"] for s in services_list])
+
+async def send_weekly_report(now: float):
+    title, message = await asyncio.to_thread(build_weekly_report, now)
+    await asyncio.to_thread(alerting.log_note, DB_PATH, "weekly", None, title, message, now)
+    await deliver(title, message, "digest")
+    await broadcast("alerts", alert_engine.snapshot())   # the Alerts page reloads its history
+
+async def maybe_send_weekly(now: float):
+    settings = await asyncio.to_thread(alerting.read_settings, DB_PATH)
+    today = weekly.due(settings, now)
+    if today:
+        # Marked first, so a failing channel does not mean a retry every 30 seconds.
+        await update_notification_settings(lambda s: s.update(last_weekly=today))
+        await send_weekly_report(now)
+
 # --- "Check for updates now" -----------------------------------------------------
 # Agents check OS packages every 4 hours and container images every 6. An admin
 # can ask every node to check at once: the request's id goes back in the reply
@@ -924,6 +961,8 @@ async def alerts_loop():
             if save_due:
                 last_inventory_save = time.time()
             await maybe_send_digest()
+            await maybe_send_weekly(time.time())
+            await send_reminders(time.time())
             await check_checkins_now()
             await send_heartbeat(time.time())   # last: everything above ran
         except Exception as e:
@@ -2065,6 +2104,35 @@ async def get_alerts(current_user: str = Depends(get_current_user)):
     history = await asyncio.to_thread(alerting.recent_alerts, DB_PATH)
     return {"active": alert_engine.snapshot(), "history": history}
 
+@app.post("/api/alerts/{alert_id}/ack")
+async def acknowledge_alert(alert_id: int, current_user: str = Depends(require_admin)):
+    """Mark an open alert as seen: no more reminders. It still resolves as usual."""
+    return await _set_ack(alert_id, current_user)
+
+@app.delete("/api/alerts/{alert_id}/ack")
+async def unacknowledge_alert(alert_id: int, current_user: str = Depends(require_admin)):
+    return await _set_ack(alert_id, None)
+
+async def _set_ack(alert_id: int, by: Optional[str]):
+    alert = alert_engine.acknowledge(alert_id, by, time.time())
+    if alert is None:
+        raise HTTPException(status_code=404, detail="No open alert with that id")
+    await asyncio.to_thread(alerting.log_ack, DB_PATH, alert)
+    await broadcast("alerts", alert_engine.snapshot())
+    return alert
+
+@app.get("/api/weekly-report")
+async def preview_weekly_report(current_user: str = Depends(require_admin)):
+    """The report as it would go out now: {"title", "message"}."""
+    title, message = await asyncio.to_thread(build_weekly_report, time.time())
+    return {"title": title, "message": message}
+
+@app.post("/api/weekly-report/send")
+async def send_weekly_report_now(current_user: str = Depends(require_admin)):
+    """Send it now, to every channel; the scheduled one still goes out on its day."""
+    await send_weekly_report(time.time())
+    return {"ok": True}
+
 @app.get("/api/settings/notifications")
 async def get_notification_settings(current_user: str = Depends(require_admin)):
     return alerting.public_settings(await asyncio.to_thread(alerting.read_settings, DB_PATH))
@@ -2098,15 +2166,27 @@ async def set_notification_settings(payload: dict, request: Request, current_use
     if hour != "unset" and hour is not None and not (isinstance(hour, int) and not isinstance(hour, bool) and 0 <= hour <= 23):
         raise HTTPException(status_code=400, detail="digest_hour must be 0-23 or null")
 
+    remind = payload.get("remind_every", "unset")
+    if remind != "unset" and remind not in alerting.REMIND_CHOICES:
+        raise HTTPException(status_code=400, detail="remind_every must be null, 1800, 3600, 7200 or 14400")
+    day = payload.get("weekly_day", "unset")
+    if day != "unset" and day is not None and not (isinstance(day, int) and not isinstance(day, bool) and 0 <= day <= 6):
+        raise HTTPException(status_code=400, detail="weekly_day must be 0 (Monday) to 6 (Sunday) or null")
+    weekly_hour = payload.get("weekly_hour", "unset")
+    if weekly_hour != "unset" and not (isinstance(weekly_hour, int) and not isinstance(weekly_hour, bool)
+                                       and 0 <= weekly_hour <= 23):
+        raise HTTPException(status_code=400, detail="weekly_hour must be 0-23")
+    SIMPLE = ("click_url", "digest_hour", "remind_every", "weekly_day", "weekly_hour")
+
     changed: List[str] = []
 
     def change(settings):
-        before = json.loads(json.dumps({k: settings[k] for k in ("ntfy", "telegram", "click_url", "digest_hour")}))
+        before = json.loads(json.dumps({k: settings[k] for k in ("ntfy", "telegram", *SIMPLE)}))
         _apply(settings)
         for channel in ("ntfy", "telegram"):
             changed.extend(f"{channel} {field}" for field in sorted(settings[channel])
                            if settings[channel][field] != before[channel].get(field))
-        changed.extend(f for f in ("click_url", "digest_hour") if settings[f] != before[f])
+        changed.extend(f for f in SIMPLE if settings[f] != before[f])
 
     def _apply(settings):
         for field in ("url", "enabled"):
@@ -2124,6 +2204,12 @@ async def set_notification_settings(payload: dict, request: Request, current_use
             settings["click_url"] = payload["click_url"].strip()
         if hour != "unset":
             settings["digest_hour"] = hour
+        if remind != "unset":
+            settings["remind_every"] = remind
+        if day != "unset":
+            settings["weekly_day"] = day
+        if weekly_hour != "unset":
+            settings["weekly_hour"] = weekly_hour
 
     saved = await update_notification_settings(change)
     if changed:
@@ -2434,6 +2520,21 @@ async def request_update_check(current_user: str = Depends(require_admin)):
     await broadcast("update_check", view)
     return view
 
+def clean_reboot_required(value, clock_offset):
+    """{"since", "packages"} with `since` on the server's clock; False; or None
+    when the agent cannot tell (or is too old to say)."""
+    if value is False:
+        return False
+    if not isinstance(value, dict):
+        return None
+    since = value.get("since")
+    if not (isinstance(since, (int, float)) and not isinstance(since, bool) and math.isfinite(since)):
+        since = None
+    elif isinstance(clock_offset, (int, float)):
+        since -= clock_offset
+    packages = [p[:100] for p in value.get("packages") or [] if isinstance(p, str)][:20]
+    return {"since": since, "packages": packages}
+
 @app.post("/api/report")
 async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     stored_key = get_agent_auth_key()
@@ -2467,6 +2568,7 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     sent_at = data.pop("sent_at", None)
     if isinstance(sent_at, (int, float)) and not isinstance(sent_at, bool) and math.isfinite(sent_at):
         data["clock_offset"] = round(sent_at - current_time, 1)
+    data["reboot_required"] = clean_reboot_required(data.get("reboot_required"), data.get("clock_offset"))
     restart = alerting.rebooted(devices.get(hostname), data, current_time)
     if restart:
         await notify_reboot(hostname, restart)

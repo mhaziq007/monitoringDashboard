@@ -138,6 +138,34 @@
     border-color: var(--border);
 }
 
+/* Waiting for a restart: worth knowing, not an alarm. */
+.badge--reboot {
+    background: var(--surface-3);
+    color: var(--fg-muted);
+    border-color: var(--warn-line);
+}
+
+.reboot__text {
+    margin: 0;
+    font-size: var(--t-12);
+    color: var(--fg-muted);
+}
+
+.reboot__packages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: var(--s-2);
+}
+
+.reboot__packages code {
+    font-size: var(--t-11);
+    padding: 1px 6px;
+    border-radius: var(--r-sm);
+    background: var(--surface-3);
+    color: var(--fg-muted);
+}
+
 /* --- Mute bar (top of the node drawer) ---------------------------------- */
 .mute-bar {
     display: flex;
@@ -1629,6 +1657,18 @@ body.is-arranging * {
     color: var(--fg-faint);
     font-variant-numeric: tabular-nums;
 }
+
+.alert-row__ack {
+    align-self: flex-start;
+    white-space: nowrap;
+    font-size: var(--t-12);
+}
+
+/* Seen: still open, but nobody needs reminding. */
+.alert-row[data-open='true'][data-acked='true'] { border-color: var(--border); }
+.alert-row[data-open='true'][data-acked='true'] .alert-row__icon { background: var(--surface-3); }
+
+.backup__command.weekly__preview { font-family: var(--font-mono); font-size: var(--t-11); user-select: text; }
 
 .alert-row__outcome {
     display: flex;

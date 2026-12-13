@@ -44,6 +44,7 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Power Draw (Watts)**: Real-time CPU and GPU wattage tracking (via Linux RAPL / hwmon, Windows Performance Counters, or TDP load interpolation) with estimated monthly running electricity costs.
   - **Storage & I/O**: Multi-disk partition scanning with individual utilization meters and live read/write throughput speeds ($\text{MB/s}$).
   - **Watched hardware**: each machine's memory, CPU threads, GPU and mounts are learned from its reports, with an alert when one goes missing (a dead memory stick, a disk that did not mount, a GPU gone after a driver update). Also an alert when a machine's clock drifts, and a note when one restarts.
+  - **Restart needed**: a machine waiting for a restart to finish an update (a new kernel, libc) shows it on its card, with the packages, and in the weekly report.
   - **Failed systemd services**: each Linux agent reports units in the failed state; one failed for a minute alerts ("griffin: restic-backup.service failed") and shows in the node's details, where a unit that is expected to fail can be ignored.
   - **Check for updates now**: one button on the Devices page asks every machine to check its OS packages and container images at once, and shows when each has answered.
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
@@ -55,6 +56,8 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
     - **VPN leak check**: agents compare the public address seen inside each gluetun container (or those named in `HOMELAB_VPN_CONTAINERS`) with the machine's own every 5 minutes and list the containers it carries. A match is a leak and alerts at once; no tunnel alerts after 10 minutes.
   - **NVIDIA GPU Monitoring**: Auto-detects NVIDIA cards with utilization, VRAM usage, temperature, and wattage.
   - **VPN & Docker**: Live state detection for Tailscale, OpenVPN, and running Docker containers.
+- **⏰ Acknowledge and remind**: acknowledge an open alert on the Alerts page; a critical one nobody has acknowledged is sent again after an hour, then 2 h, 4 h… so one you slept through is not lost.
+- **📅 Weekly report**: every Sunday evening (configurable), one message with each machine's downtime and restarts, services that missed checks, the week's alerts, disks filling up, power used and its cost, and the updates and restarts waiting.
 - **💓 Heartbeat**: the dashboard pings a healthchecks.io (or similar) URL every minute after its alert checks run, so you hear from outside your network if the dashboard itself, or its alerting, stops.
 - **🔄 Asynchronous OS Update Detection**: Runs in a non-blocking background thread once every 4 hours to check for pending packages on Linux (Ubuntu/Debian) and Windows without stalling telemetry.
 - **🔔 Alarm Chimes & Hysteresis**:

@@ -38,6 +38,7 @@ const ICONS = {
     clock: 'fa-clock',
     reboot: 'fa-rotate-right',
     unit: 'fa-gears',
+    weekly: 'fa-calendar-week',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -64,10 +65,19 @@ function row(alert) {
     } else {
         meta = `${when(alert.started)} – ${when(alert.resolved)} · lasted ${lasted(alert.resolved - alert.started)}`;
     }
+    if (!digest && alert.acked_at) {
+        meta += ` · acknowledged by ${esc(alert.acked_by || 'someone')} at ${when(alert.acked_at)}`;
+    } else if (alert.reminders) {
+        meta += ` · reminded ${alert.reminders === 1 ? 'once' : `${alert.reminders} times`}`;
+    }
     const outcome = !open && !digest && alert.resolved_title
         ? `<div class="alert-row__outcome"><i class="fa-solid fa-check"></i>${esc(alert.resolved_title)}</div>` : '';
+    const ack = open && !digest && isAdmin() && alert.id != null
+        ? `<button type="button" class="link-btn link-btn--quiet alert-row__ack" data-ack="${alert.id}"
+               data-acked="${alert.acked_at ? 'true' : 'false'}">${alert.acked_at ? 'Undo' : 'Acknowledge'}</button>` : '';
     return `
-        <div class="alert-row" data-severity="${esc(alert.severity)}" data-open="${open && !digest}">
+        <div class="alert-row" data-severity="${esc(alert.severity)}" data-open="${open && !digest}"
+             data-acked="${Boolean(alert.acked_at)}">
             <span class="alert-row__icon"><i class="fa-solid ${ICONS[alert.kind] || 'fa-bell'}"></i></span>
             <div class="alert-row__body">
                 <div class="alert-row__title">${esc(alert.title)}</div>
@@ -75,6 +85,7 @@ function row(alert) {
                 ${outcome}
                 <div class="alert-row__meta">${meta}</div>
             </div>
+            ${ack}
         </div>`;
 }
 
@@ -154,6 +165,10 @@ function fillForm() {
     $('click-url').value = settings.click_url;
     $('click-url').placeholder = `${window.location.origin}/alerts.html`;
     $('digest-hour').value = settings.digest_hour === null ? 'off' : String(settings.digest_hour);
+    $('remind-every').value = settings.remind_every === null ? 'off' : String(settings.remind_every);
+    $('weekly-day').value = settings.weekly_day === null ? 'off' : String(settings.weekly_day);
+    $('weekly-hour').value = String(settings.weekly_hour);
+    $('weekly-hour').disabled = settings.weekly_day === null;
     renderDelivery();
 }
 
@@ -183,6 +198,7 @@ const typed = (id) => $(id).value.trim();
 async function save(event) {
     event.preventDefault();
     const hour = $('digest-hour').value;
+    const choice = (id) => ($(id).value === 'off' ? null : Number($(id).value));
     try {
         settings = await send('/api/settings/notifications', 'PUT', {
             // A blank token field keeps the saved token.
@@ -194,11 +210,51 @@ async function save(event) {
             },
             click_url: typed('click-url'),
             digest_hour: hour === 'off' ? null : Number(hour),
+            remind_every: choice('remind-every'),
+            weekly_day: choice('weekly-day'),
+            weekly_hour: Number($('weekly-hour').value),
         });
         fillForm();
         toast('Notification settings saved', { tone: 'ok' });
     } catch (err) {
         toast(`Could not save: ${err.message}`, { tone: 'crit' });
+    }
+}
+
+async function toggleAck(event) {
+    const button = event.target.closest('[data-ack]');
+    if (!button) return;
+    button.disabled = true;
+    try {
+        await send(`/api/alerts/${button.dataset.ack}/ack`, button.dataset.acked === 'true' ? 'DELETE' : 'POST', {});
+        await loadAlerts();
+    } catch (err) {
+        button.disabled = false;
+        toast(`Could not change it: ${err.message}`, { tone: 'crit' });
+    }
+}
+
+async function previewWeekly() {
+    const box = $('weekly-preview-text');
+    if (!box.hidden) {
+        box.hidden = true;
+        return;
+    }
+    try {
+        const r = await getJson('/api/weekly-report');
+        box.textContent = `${r.title}\n\n${r.message}`;
+        box.hidden = false;
+    } catch (err) {
+        toast(`Could not build the report: ${err.message}`, { tone: 'crit' });
+    }
+}
+
+async function sendWeekly() {
+    try {
+        await send('/api/weekly-report/send', 'POST', {});
+        toast('Weekly report sent', { tone: 'ok' });
+    } catch (err) {
+        toast(`Could not send it: ${err.message}`, { tone: 'crit' });
     }
 }
 
@@ -265,6 +321,13 @@ async function start() {
     const hours = [...Array(24).keys()]
         .map((h) => `<option value="${h}">${String(h).padStart(2, '0')}:00</option>`);
     $('digest-hour').innerHTML = `<option value="off">Off</option>${hours.join('')}`;
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    $('weekly-day').innerHTML = `<option value="off">Off</option>${days.map((d, i) => `<option value="${i}">${d}s</option>`).join('')}`;
+    $('weekly-hour').innerHTML = hours.join('');
+    $('weekly-day').addEventListener('change', () => { $('weekly-hour').disabled = $('weekly-day').value === 'off'; });
+    $('weekly-preview').addEventListener('click', previewWeekly);
+    $('weekly-send').addEventListener('click', sendWeekly);
+    $('active-list').addEventListener('click', toggleAck);
     $('notify-form').addEventListener('submit', save);
     for (const name of Object.keys(CHANNEL_NAMES)) {
         $(`${name}-test`).addEventListener('click', () => sendTest(name));
