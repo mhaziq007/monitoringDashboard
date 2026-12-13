@@ -119,11 +119,17 @@ class AlertEngine:
         self.failures: Dict[str, int] = {}    # service name -> consecutive failed probes
         self.ran: set = set()                 # container keys seen running since startup
         self.direct_links: set = set()        # (host, host) Tailscale links seen direct since startup
+        self.quiet_keys: set = set()          # alerts kept to the Alerts page: no notification
+        self.calm_since: Dict[str, float] = {}  # key -> since when its condition has been clear
 
     def restore(self, open_alerts: List[dict]):
         """Alerts still open in the log at startup: no second notification for them."""
         for alert in open_alerts:
             self.active[alert["key"]] = alert
+
+    def is_quiet(self, alert: dict) -> bool:
+        """Logged and shown on the Alerts page, but not sent to the channels."""
+        return alert.get("key") in self.quiet_keys
 
     def is_muted(self, key: str) -> bool:
         """Keys are "service:<name>" or "<kind>:<host>[:...]"."""
@@ -630,11 +636,13 @@ class AlertEngine:
                                      "Settings, Jellyfin.")
         return events
 
-    def check_downloads(self, now: float, status, apps: List[dict], stalled_hours: float) -> List[Event]:
+    def check_downloads(self, now: float, status, apps: List[dict], stalled_hours: float,
+                        stalled_alert: str = "notify") -> List[Event]:
         """The Arr apps' health warnings (held 15 minutes), their queue items
         needing attention (held an hour), a key they refuse; qBittorrent
         downloads stalled `stalled_hours`, errored ones, and qBittorrent with no
-        connection. `status` is a downloads.Status; `apps` the configured apps."""
+        connection. `status` is a downloads.Status; `apps` the configured apps.
+        `stalled_alert` is "notify", "quiet" (the Alerts page only) or "off"."""
         import downloads as dl
         events: List[Event] = []
         live = set()
@@ -689,8 +697,22 @@ class AlertEngine:
         self._refused(events, now, "qbit:refused", "downloads", "qBittorrent", q, on, dl.REFUSED_AFTER,
                       "Check the user name and password (or API key) under Settings, Downloads.")
         stalled = status.stalled(stalled_hours) if data else []
+        # Ends only once nothing has been stalled for half an hour, so a torrent
+        # that comes and goes does not send "stalled" and "no stalled" in turn.
+        if stalled or q.ok is not True:
+            self.calm_since.pop("qbit:stalled", None)
+        else:
+            self.calm_since.setdefault("qbit:stalled", now)
+        calm = now - self.calm_since.get("qbit:stalled", now) >= dl.STALLED_CLEAR_AFTER
+        if stalled_alert == "quiet":
+            self.quiet_keys.add("qbit:stalled")
+        else:
+            self.quiet_keys.discard("qbit:stalled")
+        if stalled_alert == "off":
+            stalled = []
+            self._drop(events, now, lambda k: k != "qbit:stalled")
         self._hold(
-            events, now, "qbit:stalled", bool(stalled), not on or (q.ok is True and not stalled), 0,
+            events, now, "qbit:stalled", bool(stalled), not on or (q.ok is True and not stalled and calm), 0,
             fire=lambda: {
                 "kind": "downloads", "host": None, "severity": "warn",
                 "title": f"qBittorrent: {len(stalled)} download{'s' if len(stalled) != 1 else ''} stalled",

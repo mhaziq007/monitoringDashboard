@@ -133,6 +133,8 @@ def c(tmp_path, monkeypatch):
     main.downloads_status.reset()
     main.alert_engine.active.clear()
     main.alert_engine.pending.clear()
+    main.alert_engine.quiet_keys.clear()
+    main.alert_engine.calm_since.clear()
 
     async def no_delivery(title, message, tone):
         pass
@@ -318,3 +320,70 @@ def test_a_refused_key_alerts_and_switching_off_drops_alerts(c, fake):
     c.put("/api/settings/downloads", json={"apps": [], "qbit": {"enabled": False}})
     engine, events = run(status, [], time.time(), engine=engine)
     assert engine.active == {}
+
+
+def test_a_torrent_that_flaps_keeps_its_stall_time(c, fake):
+    configure(c, fake)
+    old = fake.torrents[1]
+    # For a moment it is "downloading" and uploads a piece, without getting anything.
+    old["state"] = "downloading"
+    asyncio.run(main.poll_downloads())
+    old["state"], old["last_activity"] = "stalledDL", int(time.time())
+    asyncio.run(main.poll_downloads())
+    [t] = [t for t in c.get("/api/downloads").json()["qbit"]["torrents"] if t["name"] == "Old.Movie.2001"]
+    assert t["stalled_for"] > 9 * 3600 - 60
+    # Real progress starts the clock again.
+    old["progress"] = 0.2
+    asyncio.run(main.poll_downloads())
+    [t] = [t for t in c.get("/api/downloads").json()["qbit"]["torrents"] if t["name"] == "Old.Movie.2001"]
+    assert t["stalled_for"] < 60
+
+
+def stalled_events(events):
+    return [(k, a) for k, a in events if a["key"] == "qbit:stalled"]
+
+
+def test_the_stalled_alert_ends_after_half_an_hour_without_stalls(c, fake):
+    configure(c, fake)
+    status, apps = main.downloads_status, downloads.read_settings(main.DB_PATH)["apps"]
+    now = time.time()
+    engine, events = run(status, apps, now)
+    assert [a["key"] for k, a in events if k == "fired" and a["key"] == "qbit:stalled"]
+    fake.torrents[1]["state"] = "downloading"
+    asyncio.run(main.poll_downloads())
+    engine, events = run(status, apps, now + 60, engine=engine)
+    assert not stalled_events(events) and "qbit:stalled" in engine.active  # a moment is not enough
+    fake.torrents[1]["state"] = "stalledDL"
+    asyncio.run(main.poll_downloads())
+    engine, events = run(status, apps, now + 120, engine=engine)
+    assert not stalled_events(events) and "qbit:stalled" in engine.active  # back: nothing sent either way
+    fake.torrents[1]["state"] = "downloading"
+    asyncio.run(main.poll_downloads())
+    run(status, apps, now + 180, engine=engine)
+    engine, events = run(status, apps, now + 180 + downloads.STALLED_CLEAR_AFTER, engine=engine)
+    assert [(k, a["resolved_title"]) for k, a in stalled_events(events)] == [
+        ("resolved", "qBittorrent: no stalled downloads")]
+
+
+def test_stalled_downloads_can_be_quiet_or_off(c, fake, monkeypatch):
+    sent = []
+
+    async def record(title, message, tone):
+        sent.append(title)
+    monkeypatch.setattr(main, "deliver", record)
+    assert c.put("/api/settings/downloads", json={"stalled_alert": "loud"}).status_code == 400
+
+    saved = configure(c, fake, stalled_alert="quiet")
+    assert saved["stalled_alert"] == "quiet"
+    assert "qbit:stalled" in main.alert_engine.active                     # on the Alerts page
+    assert not [t for t in sent if "stalled" in t]                          # but not sent
+    assert "qBittorrent: 1 download stalled" in [a["title"] for a in c.get("/api/alerts").json()["active"]]
+
+    c.put("/api/settings/downloads", json={"stalled_alert": "off"})
+    assert "qbit:stalled" not in main.alert_engine.active
+    assert not [t for t in sent if "stalled" in t]                          # dropped, not news
+
+    c.put("/api/settings/downloads", json={"stalled_alert": "notify"})
+    assert "qbit:stalled" in main.alert_engine.active
+    assert sent.count("qBittorrent: 1 download stalled") == 1
+

@@ -8,6 +8,8 @@ import { fillImages } from './blob-images.js';
 
 const $ = (id) => document.getElementById(id);
 const READ_EVERY = 30000;
+// What is playing as last read, and when: positions move on every second from there.
+const shown = { playing: [], at: 0 };
 const n = (value) => Number(value).toLocaleString();
 
 /** 2713 s -> "45:13", 4000 s -> "1:06:40". */
@@ -34,21 +36,37 @@ function method(p) {
     return parts.join(' · ');
 }
 
-function playingCard(p) {
+/** Where `p` is now: its reported position plus the time since, unless paused. */
+function positionNow(p) {
+    if (p.position == null) return null;
+    const moved = p.paused ? 0 : (performance.now() - shown.at) / 1000;
+    const at = p.position + moved;
+    return p.item.runtime ? Math.min(at, p.item.runtime) : at;
+}
+
+const timeText = (p, at) => {
     const runtime = p.item.runtime;
-    const pct = runtime ? Math.min(100, (p.position / runtime) * 100) : 0;
+    return `${at == null ? '–' : clock(at)}${runtime ? ` / ${clock(runtime)}` : ''}`;
+};
+
+function playingCard(p, i) {
+    const runtime = p.item.runtime;
+    const at = positionNow(p);
+    const pct = runtime && at != null ? Math.min(100, (at / runtime) * 100) : 0;
+    const where = [p.device, p.client].filter(Boolean).join(' · ');
+    const unknown = at == null ? ` title="${esc(p.client || 'The player')} has not reported where it is"` : '';
     const tone = !p.transcode ? 'direct' : p.transcode.hardware ? 'transcode' : 'software';
     const why = p.transcode?.reasons?.length ? `<p class="play__why">${esc(p.transcode.reasons.join(', '))}</p>` : '';
-    return `<article class="play" data-tone="${tone}"${p.paused ? ' data-paused' : ''}>
+    return `<article class="play" data-tone="${tone}" data-i="${i}"${p.paused ? ' data-paused' : ''}>
         ${poster(p.item.poster, p.item.title)}
         <div class="play__main">
             <h3 class="play__title">${esc(p.item.title)}</h3>
             ${p.item.subtitle ? `<p class="play__sub">${esc(p.item.subtitle)}</p>` : ''}
-            <p class="play__who"><i class="fa-solid fa-user"></i>${esc(p.user)}<span>${esc(p.device || p.client)}</span></p>
+            <p class="play__who"><i class="fa-solid fa-user"></i>${esc(p.user)}<span>${esc(where)}</span></p>
             <div class="meter"><span class="meter__fill" style="width:${pct.toFixed(1)}%"></span></div>
             <p class="play__foot">
-                <span class="play__method">${p.paused ? '<i class="fa-solid fa-pause"></i>' : ''}${method(p)}</span>
-                <span class="play__time">${clock(p.position)}${runtime ? ` / ${clock(runtime)}` : ''}</span>
+                <span class="play__method">${p.paused ? '<i class="fa-solid fa-pause"></i>Paused · ' : ''}${method(p)}</span>
+                <span class="play__time"${unknown}>${timeText(p, at)}</span>
             </p>
             ${why}
         </div>
@@ -89,6 +107,10 @@ function render(data) {
     open.hidden = !data.url;
     if (data.url) open.href = data.url;
 
+    // The server read Jellyfin `now - playing_at` seconds before answering.
+    const age = data.playing_at && data.now ? Math.max(0, data.now - data.playing_at) : 0;
+    shown.playing = playing;
+    shown.at = performance.now() - age * 1000;
     const list = $('jf-playing');
     list.hidden = !data.shown || !playing.length;
     list.innerHTML = playing.map(playingCard).join('');
@@ -105,6 +127,20 @@ function render(data) {
     grid.hidden = !recent.length;
     grid.innerHTML = recent.map(recentCard).join('');
     fillImages(grid);
+}
+
+/** Moves each playing card's time and bar on, between reads. */
+function tick() {
+    if (document.hidden) return;
+    for (const card of document.querySelectorAll('#jf-playing .play:not([data-paused])')) {
+        const p = shown.playing[Number(card.dataset.i)];
+        const at = p && positionNow(p);
+        if (at == null) continue;
+        card.querySelector('.play__time').textContent = timeText(p, at);
+        if (p.item.runtime) {
+            card.querySelector('.meter__fill').style.width = `${Math.min(100, (at / p.item.runtime) * 100).toFixed(1)}%`;
+        }
+    }
 }
 
 export function startJellyfinPanel(connected) {
@@ -127,4 +163,5 @@ export function startJellyfinPanel(connected) {
     };
     read();
     setInterval(() => { if (!document.hidden) read(); }, READ_EVERY);
+    setInterval(tick, 1000);
 }

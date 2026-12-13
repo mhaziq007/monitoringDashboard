@@ -460,8 +460,11 @@ key from **Options → Web UI** instead. Leave both blank if qBittorrent skips
 the login for the dashboard's address ("Bypass authentication for clients in
 whitelisted IP subnets").
 
-**Alert on a download stalled for** sets when a stalled download, or one stuck
-fetching metadata, alerts (6 hours by default). **Download names show to**
+**Stalled downloads** decides what a download with no progress does: alert and
+notify you (the default), show on the Alerts page only with no notification,
+or nothing. **Stalled means no progress for** sets when (6 hours by default);
+it counts downloads stuck fetching metadata too. All stalled downloads share
+one alert, which ends once nothing has been stalled for half an hour. **Download names show to**
 decides who sees torrent and queue item names: admins only (the default) or
 everyone signed in. Viewers always see the counts, speeds and each app's health.
 

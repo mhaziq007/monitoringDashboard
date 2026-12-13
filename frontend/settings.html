@@ -491,7 +491,15 @@
                     </div>
                     <div class="set__pair">
                         <div class="field">
-                            <label for="qbit-stalled">Alert on a download stalled for</label>
+                            <label for="qbit-stalled-alert">Stalled downloads</label>
+                            <select id="qbit-stalled-alert">
+                                <option value="notify">Alert and notify me</option>
+                                <option value="quiet">Alerts page only, no notification</option>
+                                <option value="off">Don't alert</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="qbit-stalled">Stalled means no progress for</label>
                             <select id="qbit-stalled">
                                 <option value="2">2 hours</option>
                                 <option value="6">6 hours</option>
@@ -500,13 +508,13 @@
                                 <option value="72">3 days</option>
                             </select>
                         </div>
-                        <div class="field">
-                            <label for="downloads-titles">Download names show to</label>
-                            <select id="downloads-titles">
-                                <option value="admins">Admins only</option>
-                                <option value="everyone">Everyone signed in</option>
-                            </select>
-                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="downloads-titles">Download names show to</label>
+                        <select id="downloads-titles">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
                     </div>
                     <p class="settings__status" id="downloads-form-status" hidden></p>
                     <div class="set__actions">

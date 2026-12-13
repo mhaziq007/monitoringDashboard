@@ -1,5 +1,5 @@
 /* Settings → Downloads: the Arr apps (a row each), qBittorrent, who sees
-   download names, and when a stalled download alerts. Keys and passwords are
+   download names, and whether and when a stalled download alerts. Keys and passwords are
    never sent back; a blank one keeps what is saved. Server:
    backend/api_downloads.py. */
 
@@ -66,6 +66,8 @@ function fill(s) {
     }
     stalled.value = String(s.stalled_hours);
     $('downloads-titles').value = s.titles;
+    $('qbit-stalled-alert').value = s.stalled_alert || 'notify';
+    stalled.disabled = $('qbit-stalled-alert').value === 'off';
 }
 
 function qbitTyped() {
@@ -78,6 +80,9 @@ function qbitTyped() {
 }
 
 export function startDownloadsSettings() {
+    $('qbit-stalled-alert').addEventListener('change', (event) => {
+        $('qbit-stalled').disabled = event.target.value === 'off';
+    });
     $('arr-add').addEventListener('click', () => {
         const div = row({ kind: $('arr-add-kind').value });
         $('arr-apps').append(div);
@@ -124,6 +129,7 @@ export function startDownloadsSettings() {
                 qbit: { ...qbitTyped(), enabled: $('qbit-enabled').checked },
                 titles: $('downloads-titles').value,
                 stalled_hours: Number($('qbit-stalled').value),
+                stalled_alert: $('qbit-stalled-alert').value,
             }));
         } catch (err) {
             status(err.message);

@@ -1884,6 +1884,8 @@ body.is-arranging * {
     font-size: var(--t-13);
 }
 
+.field select:disabled { opacity: 0.5; }
+
 .field__hint {
     font-size: var(--t-11);
     color: var(--fg-subtle);
@@ -3011,7 +3013,7 @@ body.is-arranging * {
 }
 .play__method { color: var(--path); font-weight: 500; }
 .play__method i { margin-right: 6px; }
-.play__time { color: var(--fg-subtle); }
+.play__time { color: var(--fg-subtle); white-space: nowrap; flex: none; }
 .play__why { white-space: normal; color: var(--fg-subtle); }
 
 /* Recently added: a shelf of posters. */
