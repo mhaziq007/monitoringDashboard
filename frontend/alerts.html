@@ -304,6 +304,42 @@
             </div>
         </section>
 
+        <section class="panel settings" aria-labelledby="heartbeat-title" data-admin>
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="heartbeat-title">Heartbeat</div>
+                    <div class="panel__sub">Pings an outside check every minute, after the alert checks have run. If this machine or its alerting stops, the pings stop and that service tells you.</div>
+                </div>
+            </div>
+            <div class="settings__body">
+                <p class="backup__status" id="heartbeat-status">Loading…</p>
+                <details class="backup__setup" id="heartbeat-setup">
+                    <summary>Set up the heartbeat</summary>
+                    <form class="drive-form" id="heartbeat-form" autocomplete="off">
+                        <ol class="channel__steps">
+                            <li>On healthchecks.io, add a check with a period of <b>1 minute</b> and a grace time of <b>5 minutes</b>, and give it an email or phone integration that does not go through this dashboard.</li>
+                            <li>Paste its ping URL below. Any URL that counts a plain GET as a ping works, such as an Uptime Kuma push monitor.</li>
+                        </ol>
+                        <label class="check">
+                            <input type="checkbox" id="heartbeat-enabled">
+                            <span>Send the heartbeat</span>
+                        </label>
+                        <div class="field">
+                            <label for="heartbeat-url">Ping URL</label>
+                            <input type="password" id="heartbeat-url" placeholder="https://hc-ping.com/…" autocomplete="off" spellcheck="false">
+                            <p class="field__hint" id="heartbeat-url-hint">Anyone with the URL can send pings, so it is never shown again once saved. Leave it empty to keep the saved one.</p>
+                        </div>
+                        <p class="settings__status" id="heartbeat-form-status" hidden></p>
+                        <div class="cs-form-actions">
+                            <button type="button" class="btn btn--quiet" id="heartbeat-test">Send a test ping</button>
+                            <button type="submit" class="btn">Save</button>
+                        </div>
+                        <button type="button" class="link-btn link-btn--quiet" id="heartbeat-remove" hidden>Remove the saved URL</button>
+                    </form>
+                </details>
+            </div>
+        </section>
+
         <section class="panel settings" aria-labelledby="backup-title" data-admin>
             <div class="panel__head">
                 <div>

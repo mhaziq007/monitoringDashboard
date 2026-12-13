@@ -390,6 +390,21 @@ In Docker, set `COLLECTOR_HOST_ID=<hostname>` on the collector (or the omnibus
 image). Drives without a host ID are still listed on the Alerts page and still
 alert, just not under a node.
 
+### 5.2d Heartbeat (who watches the dashboard)
+The dashboard cannot tell you it is down, so let an outside service do it.
+On [healthchecks.io](https://healthchecks.io) (the free plan is enough), add a
+check with a **period of 1 minute** and a **grace time of 5 minutes**, and give
+it an email or phone integration that does not go through this dashboard. On
+the **Alerts** page, open **Heartbeat → Set up the heartbeat**, paste the
+check's ping URL, send a test ping, tick **Send the heartbeat** and save.
+
+The ping only goes out after a full round of alert checks, so the check also
+alerts when the dashboard is up but its alerting has stopped. It is separate
+from any check you already run from another machine (for example a cron job on
+the NAS pinging every 5 minutes): that one watches the NAS, this one the
+dashboard. The server needs to reach `hc-ping.com` (or your service) over
+HTTPS; nothing but the GET is sent.
+
 ### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash

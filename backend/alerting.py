@@ -47,6 +47,7 @@ HARDWARE_HELD = 120      # seconds memory, a GPU or a mount must stay missing (i
 CLOCK_TRIP = 30          # seconds a node's clock may be off the server's before it alerts
 CLOCK_CLEAR = 10
 CLOCK_HELD = 300
+UNIT_HELD = 60           # seconds a systemd unit must stay failed before it alerts
 REBOOT_GAP = 120         # a boot time this much later than the last one is a reboot, not clock noise
 
 # ntfy priorities run 1 (min) to 5 (max).
@@ -157,7 +158,8 @@ class AlertEngine:
         for key in [k for k in self.pending if not keep(k)]:
             del self.pending[key]
 
-    def check_nodes(self, now: float, devices: Dict[str, dict], disk_alerts: dict) -> List[Event]:
+    def check_nodes(self, now: float, devices: Dict[str, dict], disk_alerts: dict,
+                    ignored_units: Optional[dict] = None) -> List[Event]:
         events: List[Event] = []
         for host, device in list(devices.items()):
             last_seen = device.get("last_seen", 0)
@@ -227,11 +229,38 @@ class AlertEngine:
             self._drop(events, now, lambda k, host=host, seen=seen: not k.startswith(f"disk:{host}:") or k in seen)
 
             self._check_containers(events, now, host, device.get("docker_containers") or [])
+            self._check_units(events, now, host, device.get("failed_units"),
+                              set((ignored_units or {}).get(host) or []))
 
         hosts = set(devices)
         # Only node alerts go with their node here; the others have checks of their own.
         self._drop(events, now, lambda k: k.startswith(OWN_CHECKS) or k.split(":")[1] in hosts)
         return events
+
+    def _check_units(self, events: List[Event], now: float, host: str, units, ignored: set):
+        """systemd units in the failed state (a crashed service, a timer's run that
+        failed, a mount that did not), except the ones ignored for this node.
+        Agents that cannot tell (Windows, older agents) send null: nothing changes."""
+        if not isinstance(units, list):
+            return
+        failed = {u["unit"]: u for u in units if isinstance(u, dict) and isinstance(u.get("unit"), str)}
+        prefix = f"unit:{host}:"
+        keys = {prefix + name for name in failed}
+        keys |= {k for k in (*self.active, *self.pending) if k.startswith(prefix)}
+        for key in sorted(keys):
+            name = key[len(prefix):]
+            unit = failed.get(name)
+            bad = unit is not None and name not in ignored
+            self._hold(
+                events, now, key, bad, not bad, UNIT_HELD,
+                fire=lambda name=name, unit=unit: {
+                    "kind": "unit", "host": host, "severity": "warn",
+                    "title": f"{host}: {name} failed",
+                    "message": (f"{unit.get('description')}. " if unit.get("description") else "")
+                               + f"See why with: journalctl -u {name} -n 50",
+                },
+                resolve=lambda alert, name=name: (f"{host}: {name} is no longer failed", ""),
+            )
 
     def _check_containers(self, events: List[Event], now: float, host: str, containers: List[dict]):
         """A container that was seen running and then stops, keeps restarting
@@ -382,12 +411,12 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("clock:") or k.split(":")[1] in devices)
         return events
 
-    def dismiss(self, now: float, key: str) -> List[Event]:
+    def dismiss(self, now: float, key: str, why: str = "accepted as it is now") -> List[Event]:
         """Close one alert without a "resolved" notification (the change was accepted)."""
         events: List[Event] = []
         self._drop(events, now, lambda k: k != key)
         for _, alert in events:
-            alert["resolved_title"] = f"{alert['title']}: accepted as it is now"
+            alert["resolved_title"] = f"{alert['title']}: {why}"
         return events
 
     def check_crowdsec(self, now: float, status, spike: int, down_after: float, window: float) -> List[Event]:

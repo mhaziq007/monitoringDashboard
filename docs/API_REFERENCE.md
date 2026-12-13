@@ -257,7 +257,7 @@ every 15 minutes), also send a notification to the channels in 3.7.
      "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
      "user_agent": "python-requests/2.31", "detail": "" }]
   ```
-  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`, `hardware_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`, `hardware_changed`, `units_changed`, `heartbeat_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
 - **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
 
 The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
@@ -346,6 +346,8 @@ Endpoint for client nodes to push system metrics every 5 seconds.
 }
 ```
 Each container's `status` is docker's own Status column; `health` (`healthy`, `unhealthy`, `starting` or `null` without a health check) and `uptime` (seconds up, roughly, or `null` when not running) are read from it, and drive the container alerts. `update` is `available`, `current`, or `null` when it cannot be checked (see the agent guide); `update_note` explains. Both are absent until the agent's first check finishes, a few seconds after it starts.
+
+`failed_units` lists systemd units in the failed state, `[{ "unit": "restic-backup.service", "description": "Restic backup" }]` (empty when none), asked for once a minute; `null` from Windows and from Linux without systemd (3.3h).
 
 `sent_at` is the agent's clock when it sent the report; the server keeps `clock_offset` (seconds the agent is ahead, negative when behind) in its place (3.3g).
 
@@ -525,6 +527,17 @@ the last one sends a *restarted* note, except for a muted node.
 - **`PUT /api/inventory/{hostname}/memory`** (admin): `{ "expected_gb": 16 }`, or `null` to go back to the most it has reported. For a machine already short when first seen, and for virtual machines.
 
 Both changes are recorded in the audit log (`hardware_changed`).
+
+### 3.3h Failed systemd Services
+A unit the agent reports as failed (`failed_units`, 3.1) for a minute raises
+`unit:<host>:<unit>` (`warn`), titled *griffin: restic-backup.service failed*,
+with the unit's description and the `journalctl` command to see why. It
+resolves when the unit is no longer failed (restarted, or `systemctl
+reset-failed`). A report with `failed_units: null` changes nothing.
+
+- **`GET /api/settings/ignored-units`** (any account): `{ "griffin": ["foo.service"] }`, the units that do not alert, per node.
+- **`PUT /api/settings/ignored-units`** (admin): `{ "hostname": "griffin", "unit": "foo.service", "ignored": true }`, or `false` to alert on it again. Answers with the whole list as above. Ignoring closes the unit's open alert without a notification. `400` for a unit name with characters systemd does not use. Recorded in the audit log (`units_changed`).
+
 ---
 
 ### 3.4 Power Draw & Fleet Load History
@@ -633,7 +646,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, or a note: `digest` (the daily update summary) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, or a note: `digest` (the daily update summary) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
 
 ### 3.7 Notification Settings
 - **Endpoints**: `GET /api/settings/notifications` and `PUT /api/settings/notifications`
@@ -698,6 +711,23 @@ Backups and scheduled jobs that report in. Each has a secret ping URL; the serve
 - **Auth Required**: No; the token is the key.
 - **Body** (`/fail` only, optional): plain text, up to 500 characters kept, shown in the alert.
 - **Response**: `OK`, or `404` for an unknown token.
+
+### 3.10a Heartbeat
+The other way round from a check-in: the dashboard pings an outside check
+(healthchecks.io, an Uptime Kuma push monitor, any URL that takes a GET) once a
+minute, as the last step of a round of alert checks. If the machine goes down,
+or the alert loop fails or hangs, the pings stop and that service alerts.
+Admin only. The URL works as a password for that check, so it is never sent
+back: responses carry its host only.
+
+- **`GET /api/settings/heartbeat`**:
+  ```json
+  { "enabled": true, "has_url": true, "host": "hc-ping.com",
+    "status": { "at": 1797122483.5, "ok": true, "error": "", "last_ok": 1797122483.5 } }
+  ```
+  `status.ok` is `null` until the first ping since the server started, or since the settings changed.
+- **`PUT /api/settings/heartbeat`**: `{ "enabled": true, "url": "https://hc-ping.com/<uuid>" }`. Only the fields given change; a `url` of `null` keeps the saved one and `""` removes it. `400` for a URL that is not http(s), or to turn it on with no URL. Answers as GET. Recorded in the audit log (`heartbeat_changed`, naming the fields that changed, never the URL).
+- **`POST /api/heartbeat/test`**: `{ "url": "..." }` pings that URL once, or the saved one when it is empty: `{ "ok": true, "host": "hc-ping.com" }`, or `502` with the reason (`it answered 404: the check does not exist`, `could not reach it (...)`).
 
 ### 3.11 Dashboard Backups
 Copies of this dashboard's own database. A node's agent (see the agent guide, 2.10) downloads one each night with the **backup key**, which can do nothing else; the shared agent key cannot read the database.

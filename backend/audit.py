@@ -41,6 +41,8 @@ EVENTS: Dict[str, Tuple[str, str]] = {
     "crowdsec_changed": ("Changed CrowdSec settings", "info"),
     "scrutiny_changed": ("Changed Scrutiny settings", "info"),
     "hardware_changed": ("Changed what a machine is watched for", "info"),
+    "units_changed": ("Changed which failed services alert", "info"),
+    "heartbeat_changed": ("Changed the heartbeat", "info"),
     "dns_check_changed": ("Changed DNS check settings", "info"),
     "cert_check_changed": ("Changed certificate check settings", "info"),
 }

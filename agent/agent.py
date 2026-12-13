@@ -723,6 +723,40 @@ def schedule_vpn_check(now, has_docker):
             state.vpn_checking = False
     threading.Thread(target=worker, daemon=True).start()
 
+# --- Failed systemd units ---------------------------------------------------------
+
+UNITS_CHECK_INTERVAL = 60
+_units_cache = {"at": 0.0, "units": None}
+
+def parse_failed_units(text):
+    """`systemctl list-units --state=failed --plain --no-legend` lines: the unit,
+    then LOAD ACTIVE SUB, then the description."""
+    units = []
+    for line in text.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) >= 4 and "." in parts[0]:
+            units.append({"unit": parts[0][:200], "description": (parts[4] if len(parts) > 4 else "")[:200]})
+    return units
+
+def get_failed_units(now=None):
+    """Failed systemd units, at most once a minute: a list (empty when none
+    failed), or None where there is no systemd to ask (Windows, containers)."""
+    now = time.time() if now is None else now
+    if now - _units_cache["at"] < UNITS_CHECK_INTERVAL:
+        return _units_cache["units"]
+    _units_cache["at"] = now
+    units = None
+    if platform.system() == "Linux" and os.path.isdir("/run/systemd/system"):
+        try:
+            res = subprocess.run(["systemctl", "list-units", "--state=failed", "--plain", "--no-legend", "--no-pager"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+            if res.returncode == 0:
+                units = parse_failed_units(res.stdout)
+        except Exception:
+            pass
+    _units_cache["units"] = units
+    return units
+
 # How often to ask the registries whether each container's image has moved
 # on. Manifest HEAD requests do not count against Docker Hub's pull limit.
 OS_UPDATE_INTERVAL = 4 * 3600
@@ -959,6 +993,7 @@ def gather_metrics():
         "vpns": vpns,
         "docker_containers": docker_containers,
         "vpn_checks": state.vpn_checks,
+        "failed_units": get_failed_units(),
         "pending_updates": state.pending_updates,
         "update_check": update_check_status(bool(docker_containers)),
         "is_vm": state.is_vm

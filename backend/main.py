@@ -26,6 +26,7 @@ import crowdsec
 import dnscheck
 import forecast
 import geo
+import heartbeat
 import inventory
 import alerting
 import mutes
@@ -885,6 +886,23 @@ async def notify_reboot(host: str, info: dict):
     except Exception as e:
         print(f"Reboot notice for {host} failed: {e}")
 
+# --- Heartbeat to an outside service (heartbeat.py) --------------------------------
+
+heartbeat_status = heartbeat.Status()
+
+async def send_heartbeat(now: float):
+    """Called only after a full round of alert checks: a hung or failing loop sends none."""
+    settings = await asyncio.to_thread(heartbeat.read_settings, DB_PATH)
+    if not settings["enabled"] or not settings["url"] or not heartbeat_status.due(now):
+        return
+    try:
+        await asyncio.to_thread(heartbeat.ping, settings["url"])
+        heartbeat_status.record(True, now=now)
+    except heartbeat.HeartbeatError as e:
+        heartbeat_status.record(False, str(e), now=now)
+    except Exception as e:
+        heartbeat_status.record(False, str(e)[:200] or type(e).__name__, now=now)
+
 async def alerts_loop():
     """Node rules every 30 s; services are checked after each probe round instead."""
     last_audit_prune = 0.0
@@ -897,7 +915,8 @@ async def alerts_loop():
                 await asyncio.to_thread(audit.prune, DB_PATH, last_audit_prune)
             await refresh_mutes()
             disk_settings = await asyncio.to_thread(read_disk_alerts)
-            await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings))
+            ignored = await asyncio.to_thread(read_ignored_units)
+            await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings, ignored))
             await handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))
             # "Last seen" times move on every report; they are written now and then.
             save_due = time.time() - last_inventory_save > inventory.SAVE_EVERY
@@ -906,6 +925,7 @@ async def alerts_loop():
                 last_inventory_save = time.time()
             await maybe_send_digest()
             await check_checkins_now()
+            await send_heartbeat(time.time())   # last: everything above ran
         except Exception as e:
             print(f"Error in alerts loop: {e}")
 
@@ -1876,6 +1896,103 @@ def read_disk_alerts() -> dict:
     row = conn.execute("SELECT value FROM settings WHERE key = 'disk_alerts'").fetchone()
     conn.close()
     return json.loads(row[0]) if row else {}
+
+def read_ignored_units() -> dict:
+    """{hostname: [unit, ...]}: failed systemd units that do not alert."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'ignored_units'").fetchone()
+    finally:
+        conn.close()
+    return json.loads(row[0]) if row else {}
+
+_ignored_units_lock = asyncio.Lock()
+
+@app.get("/api/settings/heartbeat")
+async def get_heartbeat(current_user: str = Depends(require_admin)):
+    """{"enabled", "has_url", "host", "status"}: the URL itself is never shown."""
+    return heartbeat.public_settings(await asyncio.to_thread(heartbeat.read_settings, DB_PATH), heartbeat_status)
+
+@app.put("/api/settings/heartbeat")
+async def set_heartbeat(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"enabled": true, "url": "https://hc-ping.com/<uuid>"}: the fields present
+    change; a url of null keeps the saved one and "" removes it."""
+    change = {}
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        change["enabled"] = payload["enabled"]
+    url = payload.get("url")
+    if url is not None:
+        url = url.strip() if isinstance(url, str) else url
+        if url != "" and not heartbeat.valid_url(url):
+            raise HTTPException(status_code=400, detail="The ping URL must start with http:// or https://")
+        change["url"] = url
+    def apply():
+        settings = heartbeat.read_settings(DB_PATH)
+        changed = [k for k, v in change.items() if settings.get(k) != v]
+        settings.update(change)
+        if settings["enabled"] and not settings["url"]:
+            raise HTTPException(status_code=400, detail="Enter the ping URL first")
+        heartbeat.write_settings(DB_PATH, settings)
+        return settings, changed
+    settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        heartbeat_status.__init__()   # a new URL starts with a clean slate, and is pinged on the next round
+        await audit_event(request, "heartbeat_changed", username=current_user, actor=current_user,
+                          detail=", ".join(changed))
+    return heartbeat.public_settings(settings, heartbeat_status)
+
+@app.post("/api/heartbeat/test")
+async def test_heartbeat(payload: dict, current_user: str = Depends(require_admin)):
+    """Ping the typed URL (or the saved one) once: {"ok": true}, or 502 with why."""
+    url = (payload.get("url") or "").strip() if isinstance(payload.get("url"), str) else ""
+    if url and not heartbeat.valid_url(url):
+        raise HTTPException(status_code=400, detail="The ping URL must start with http:// or https://")
+    url = url or (await asyncio.to_thread(heartbeat.read_settings, DB_PATH))["url"]
+    if not url:
+        raise HTTPException(status_code=400, detail="Enter the ping URL first")
+    try:
+        await asyncio.to_thread(heartbeat.ping, url)
+    except heartbeat.HeartbeatError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"ok": True, "host": heartbeat.host_of(url)}
+
+@app.get("/api/settings/ignored-units")
+async def get_ignored_units(current_user: str = Depends(get_current_user)):
+    return await asyncio.to_thread(read_ignored_units)
+
+@app.put("/api/settings/ignored-units")
+async def set_ignored_unit(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"hostname": "griffin", "unit": "foo.service", "ignored": true}: a failed unit
+    that should not alert (or should again). Ignoring closes its alert quietly."""
+    hostname, unit, ignored = payload.get("hostname"), payload.get("unit"), payload.get("ignored")
+    if not isinstance(hostname, str) or not 0 < len(hostname) <= 200 or not isinstance(unit, str) \
+            or not re.fullmatch(r"[\w@:.\\-]{1,200}", unit) or not isinstance(ignored, bool):
+        raise HTTPException(status_code=400, detail="Give hostname, a unit name and ignored: true or false")
+    async with _ignored_units_lock:
+        def apply():
+            current = read_ignored_units()
+            units = set(current.get(hostname) or [])
+            (units.add if ignored else units.discard)(unit)
+            if units:
+                current[hostname] = sorted(units)
+            else:
+                current.pop(hostname, None)
+            conn = sqlite3.connect(DB_PATH)
+            try:
+                with conn:
+                    conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('ignored_units', ?)",
+                                 (json.dumps(current),))
+            finally:
+                conn.close()
+            return current
+        current = await asyncio.to_thread(apply)
+    if ignored:
+        await handle_alert_events(alert_engine.dismiss(time.time(), f"unit:{hostname}:{unit}", "ignored"))
+    await audit_event(request, "units_changed", username=current_user, actor=current_user,
+                      detail=f"{hostname}: {'ignored' if ignored else 'watching'} {unit}")
+    return current
 
 @app.get("/api/settings/disk-alerts")
 async def get_disk_alerts(current_user: str = Depends(get_current_user)):
