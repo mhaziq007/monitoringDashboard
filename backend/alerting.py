@@ -43,10 +43,16 @@ FRESH_WITHIN = 60        # a node's figures are only checked if it reported this
 SERVICE_FAILURES = 2     # consecutive failed probes (30 s apart) before a service counts as down
 CONTAINER_HELD = 120     # seconds a container must stay stopped, restarting or unhealthy before it alerts
 CONTAINER_STABLE = 60    # seconds a restarted container must stay up before it counts as fixed
+HARDWARE_HELD = 120      # seconds memory, a GPU or a mount must stay missing (inventory.py) before it alerts
+CLOCK_TRIP = 30          # seconds a node's clock may be off the server's before it alerts
+CLOCK_CLEAR = 10
+CLOCK_HELD = 300
+REBOOT_GAP = 120         # a boot time this much later than the last one is a reboot, not clock noise
 
 # ntfy priorities run 1 (min) to 5 (max).
-PRIORITY = {"crit": 4, "warn": 3, "resolved": 2, "digest": 2}
-TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_check_mark"], "digest": ["package"]}
+PRIORITY = {"crit": 4, "warn": 3, "resolved": 2, "digest": 2, "info": 3}
+TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_check_mark"], "digest": ["package"],
+        "info": ["arrows_counterclockwise"]}
 
 # Alert keys that check_nodes leaves alone: each kind is resolved or dropped
 # by its own check (services, check-ins, CrowdSec, disk forecasts, drives).
@@ -54,6 +60,13 @@ OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrut
               "dns:", "cert:", "vpn:")
 
 Event = Tuple[str, dict]   # ("fired" | "resolved" | "dropped", alert)
+
+
+def hardware_name(item: str) -> str:
+    """What an inventory item is called in a message."""
+    if item.startswith("mount:"):
+        return item[len("mount:"):]
+    return {"mem": "memory", "cores": "CPU threads", "gpu": "the GPU"}.get(item, item)
 
 
 def duration(seconds: float) -> str:
@@ -320,6 +333,62 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("checkin:") or k in ids)
         return events
 
+
+    def check_hardware(self, now: float, devices: Dict[str, dict], problems: Dict[str, List[dict]]) -> List[Event]:
+        """Memory, CPU threads, a GPU or a mount a node had and no longer reports
+        (inventory.problems), once missing for HARDWARE_HELD."""
+        events: List[Event] = []
+        for host, device in devices.items():
+            if now - device.get("last_seen", 0) > FRESH_WITHIN:
+                continue   # stale figures: leave its alerts as they are
+            found = {p["item"]: p for p in problems.get(host, [])}
+            prefix = f"hw:{host}:"
+            keys = {prefix + item for item in found}
+            keys |= {k for k in (*self.active, *self.pending) if k.startswith(prefix)}
+            for key in sorted(keys):
+                p = found.get(key[len(prefix):])
+                self._hold(
+                    events, now, key, p is not None, p is None, HARDWARE_HELD,
+                    fire=lambda p=p, host=host: {
+                        "kind": "hardware", "host": host,
+                        "severity": "crit" if p["item"].startswith("mount:") else "warn",
+                        "title": p["title"], "message": p["message"],
+                    },
+                    resolve=lambda alert, host=host, key=key: (
+                        f"{host}: {hardware_name(key[len(prefix):])} is back", ""),
+                )
+        self._drop(events, now, lambda k: not k.startswith("hw:") or k.split(":")[1] in devices)
+        return events
+
+    def check_clock(self, now: float, devices: Dict[str, dict]) -> List[Event]:
+        """A node whose clock is more than CLOCK_TRIP seconds off the server's.
+        Agents from before this send no time and are skipped."""
+        events: List[Event] = []
+        for host, device in devices.items():
+            offset = device.get("clock_offset")
+            if now - device.get("last_seen", 0) > FRESH_WITHIN or not isinstance(offset, (int, float)):
+                continue
+            self._hold(
+                events, now, f"clock:{host}", abs(offset) > CLOCK_TRIP, abs(offset) < CLOCK_CLEAR, CLOCK_HELD,
+                fire=lambda host=host, offset=offset: {
+                    "kind": "clock", "host": host, "severity": "warn",
+                    "title": f"{host}'s clock is {duration(abs(offset))} {'ahead' if offset > 0 else 'behind'}",
+                    "message": "Time sync (NTP) has probably stopped. Two-factor codes, TLS and log times "
+                               "go wrong with it. If every machine says this, the dashboard server's own "
+                               "clock is the one that is off.",
+                },
+                resolve=lambda alert, host=host: (f"{host}'s clock is right again", ""),
+            )
+        self._drop(events, now, lambda k: not k.startswith("clock:") or k.split(":")[1] in devices)
+        return events
+
+    def dismiss(self, now: float, key: str) -> List[Event]:
+        """Close one alert without a "resolved" notification (the change was accepted)."""
+        events: List[Event] = []
+        self._drop(events, now, lambda k: k != key)
+        for _, alert in events:
+            alert["resolved_title"] = f"{alert['title']}: accepted as it is now"
+        return events
 
     def check_crowdsec(self, now: float, status, spike: int, down_after: float, window: float) -> List[Event]:
         """CrowdSec's LAPI not answering for `down_after` seconds (nothing is
@@ -645,13 +714,33 @@ def log_events(db_path: str, events: List[Event], now: float):
     conn.close()
 
 
-def log_digest(db_path: str, message: str, now: float):
+def log_note(db_path: str, kind: str, host: Optional[str], title: str, message: str, now: float):
+    """A notice that does not stay open (the daily summary, a reboot): logged as
+    severity "info", resolved when it was sent."""
     conn = sqlite3.connect(db_path)
     with conn:
         conn.execute(
             "INSERT INTO alert_log (key, kind, host, severity, title, message, started, resolved) "
-            "VALUES ('digest', 'digest', NULL, 'info', 'Updates available', ?, ?, ?)", (message, now, now))
+            "VALUES (?, ?, ?, 'info', ?, ?, ?, ?)", (kind, kind, host, title, message, now, now))
     conn.close()
+
+
+def log_digest(db_path: str, message: str, now: float):
+    log_note(db_path, "digest", None, "Updates available", message, now)
+
+
+def rebooted(previous: Optional[dict], report: dict, now: float) -> Optional[dict]:
+    """{"uptime", "was_up", "silent"} when this report comes from a machine that
+    started again since its last one, else None. Boot times are worked out on
+    the server's clock (report time minus uptime), so clock drift cannot fake one."""
+    if not previous:
+        return None
+    up, was_up, last = report.get("uptime"), previous.get("uptime"), previous.get("last_seen")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (up, was_up, last)):
+        return None
+    if (now - up) - (last - was_up) < REBOOT_GAP:
+        return None
+    return {"uptime": up, "was_up": was_up, "silent": now - last}
 
 
 # --- Notification settings and delivery: ntfy and Telegram --------------------
@@ -739,7 +828,7 @@ def ntfy_publish(url: str, token: str, title: str, message: str, tone: str, clic
         raise RuntimeError(f"ntfy is unreachable ({e.reason})") from e
 
 
-EMOJI = {"crit": "🚨", "warn": "⚠️", "resolved": "✅", "digest": "📦"}
+EMOJI = {"crit": "🚨", "warn": "⚠️", "resolved": "✅", "digest": "📦", "info": "🔄"}
 
 
 def _telegram_reason(code: int, description: str) -> str:

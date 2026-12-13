@@ -33,6 +33,9 @@ const ICONS = {
     dns: 'fa-signs-post',
     cert: 'fa-certificate',
     vpn: 'fa-user-secret',
+    hardware: 'fa-microchip',
+    clock: 'fa-clock',
+    reboot: 'fa-rotate-right',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -46,10 +49,10 @@ function when(seconds) {
         : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
 }
 
-/** One alert, open or closed. A digest is a note, not something that resolves. */
+/** One alert, open or closed. A note (the daily summary, a reboot) does not resolve. */
 function row(alert) {
     const now = Date.now() / 1000;
-    const digest = alert.kind === 'digest';
+    const digest = alert.severity === 'info';
     const open = !alert.resolved;
     let meta;
     if (digest) {
@@ -89,7 +92,7 @@ function render() {
     $('stat-active-card').dataset.tone = active.length ? (crit ? 'crit' : 'warn') : 'ok';
 
     const dayAgo = Date.now() / 1000 - 86400;
-    $('stat-day').textContent = String(history.filter((a) => a.kind !== 'digest' && a.started >= dayAgo).length);
+    $('stat-day').textContent = String(history.filter((a) => a.severity !== 'info' && a.started >= dayAgo).length);
 
     renderDelivery();
 }

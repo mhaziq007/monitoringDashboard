@@ -2149,3 +2149,46 @@ body.is-arranging * {
     background: var(--surface-3);
     border-color: var(--accent);
 }
+
+/* Watched hardware in the node drawer (devices.js hardwareSection). */
+.hw-list {
+    display: flex;
+    flex-direction: column;
+}
+
+.hw-row {
+    display: grid;
+    grid-template-columns: minmax(80px, 28%) auto minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: var(--s-2);
+    padding: 6px 0;
+    font-size: var(--t-12);
+    border-top: 1px solid var(--border-subtle);
+}
+
+.hw-row:first-child { border-top: 0; }
+
+.hw-row__label {
+    color: var(--fg-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.hw-row__value {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.hw-row__note {
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+    min-width: 0;
+}
+
+.hw-row .link-btn { align-self: baseline; white-space: nowrap; }
+.hw-row__note .link-btn { margin-left: 4px; }
+
+.hw-row[data-tone='crit'] :is(.hw-row__label, .hw-row__value, .hw-row__note) { color: var(--crit); }
+.hw-row[data-tone='warn'] :is(.hw-row__value, .hw-row__note) { color: var(--warn); }
