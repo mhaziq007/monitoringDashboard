@@ -1,4 +1,4 @@
-"""The Media page: Immich (immich.py). Jellyfin and the *arr apps can join here.
+"""The Media page: Immich (immich.py) and Jellyfin (jellyfin.py). Downloads: api_downloads.py.
 
 Endpoints only: shared state and helpers live in main.py and are read from it
 at call time.
@@ -12,6 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 import immich
+import jellyfin
+from apiclient import clean_secret, clean_url
 
 import main
 
@@ -153,3 +155,123 @@ async def test_immich(payload: dict, current_user: str = Depends(main.require_ad
     except immich.ImmichError as e:
         raise HTTPException(status_code=502, detail=f"Immich: {e}")
     return {"ok": True, "version": overview["version"], "notes": overview["notes"], "photos": bool(photos)}
+
+
+# --- Jellyfin (jellyfin.py) ------------------------------------------------------------
+
+def jellyfin_allowed(username: str, settings: dict) -> bool:
+    """Whether this account sees what is playing and what was added."""
+    if not jellyfin.ready(settings) or settings["show"] == "off":
+        return False
+    return settings["show"] == "everyone" or main.user_role(username) == "admin"
+
+
+@router.get("/api/jellyfin")
+async def get_jellyfin(current_user: str = Depends(main.get_current_user)):
+    """The library's counts to any account; what is playing and what was
+    added only to accounts the setting allows."""
+    settings = await asyncio.to_thread(jellyfin.read_settings, main.DB_PATH)
+    status = main.jellyfin_status
+    library = status.library.data or {}
+    shown = jellyfin_allowed(current_user, settings)
+    playing = recent = None
+    if shown:
+        playing = status.sessions.data or []
+        recent = library.get("recent") or []
+        status.hand_out([p["item"]["poster"] for p in playing] + [r["poster"] for r in recent])
+    admin = main.user_role(current_user) == "admin"
+    return {"status": status.public(), "version": library.get("version"), "server": library.get("server"),
+            "counts": library.get("counts"), "shown": shown, "playing": playing, "recent": recent,
+            "url": settings["url"] if admin and jellyfin.ready(settings) else ""}
+
+
+@router.get("/api/jellyfin/posters/{item_id}")
+async def jellyfin_poster(item_id: str, current_user: str = Depends(main.get_current_user)):
+    """The poster of an item /api/jellyfin has just listed; nothing else."""
+    settings = await asyncio.to_thread(jellyfin.read_settings, main.DB_PATH)
+    status = main.jellyfin_status
+    if not jellyfin_allowed(current_user, settings) or not jellyfin.ITEM_ID.match(item_id) \
+            or not status.may_serve(item_id):
+        raise HTTPException(status_code=404, detail="No such poster")
+    image = status.cached_image(item_id)
+    if image is None:
+        try:
+            image = await asyncio.to_thread(jellyfin.fetch_poster, settings["url"], settings["key"], item_id)
+        except jellyfin.ApiError as e:
+            raise HTTPException(status_code=404 if e.status == 404 else 502, detail=f"Jellyfin: {e}")
+        status.keep_image(item_id, image)
+    return Response(content=image[0], media_type=image[1], headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _jellyfin_fields(payload: dict) -> dict:
+    out = {}
+    try:
+        if "url" in payload:
+            out["url"] = clean_url(payload["url"], "Jellyfin")
+        if payload.get("key") is not None:
+            out["key"] = clean_secret(payload["key"], "Jellyfin API key")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)[:1].upper() + str(e)[1:])
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    if "show" in payload:
+        if payload["show"] not in jellyfin.VISIBILITY:
+            raise HTTPException(status_code=400, detail="show must be admins, everyone or off")
+        out["show"] = payload["show"]
+    if "hidden_libraries" in payload:
+        hidden = payload["hidden_libraries"]
+        if not isinstance(hidden, list) or len(hidden) > 100 or not all(
+                isinstance(h, str) and jellyfin.ITEM_ID.match(h) for h in hidden):
+            raise HTTPException(status_code=400, detail="hidden_libraries must be a list of library ids")
+        out["hidden_libraries"] = list(dict.fromkeys(hidden))
+    return out
+
+
+@router.get("/api/settings/jellyfin")
+async def get_jellyfin_settings(current_user: str = Depends(main.require_admin)):
+    settings = jellyfin.public_settings(await asyncio.to_thread(jellyfin.read_settings, main.DB_PATH))
+    # The libraries as last read, for the "leave out of Recently added" list.
+    settings["libraries"] = (main.jellyfin_status.library.data or {}).get("libraries", [])
+    return settings
+
+
+@router.put("/api/settings/jellyfin")
+async def set_jellyfin_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
+    """{"enabled", "url", "key", "show", "hidden_libraries"}: the fields present
+    change. A key left out or null keeps the stored one."""
+    change = _jellyfin_fields(payload)
+    async with main._jellyfin_settings_lock:
+        def apply():
+            settings = jellyfin.read_settings(main.DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            jellyfin.write_settings(main.DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        names = {"key": "API key", "show": "who sees it", "hidden_libraries": "libraries left out"}
+        await main.audit_event(request, "jellyfin_changed", username=current_user, actor=current_user,
+                               detail=", ".join(names.get(k, k) for k in changed))
+        if any(k in changed for k in ("enabled", "url", "key", "hidden_libraries")):
+            await main.poll_jellyfin(library=True)
+    return await get_jellyfin_settings(current_user)
+
+
+@router.post("/api/jellyfin/test")
+async def test_jellyfin(payload: dict, current_user: str = Depends(main.require_admin)):
+    """Try Jellyfin with the typed address and key, or the saved ones for any
+    left blank: {"ok", "version", "server", "playing", "libraries"}."""
+    typed = _jellyfin_fields({k: payload[k] for k in ("url", "key") if payload.get(k)})
+    settings = {**await asyncio.to_thread(jellyfin.read_settings, main.DB_PATH), **typed}
+    if not settings["url"] or not settings["key"]:
+        raise HTTPException(status_code=400, detail="Enter Jellyfin's address and an API key first")
+    try:
+        library = await asyncio.to_thread(jellyfin.fetch_library, settings["url"], settings["key"],
+                                          settings["hidden_libraries"])
+        playing = await asyncio.to_thread(jellyfin.fetch_sessions, settings["url"], settings["key"])
+    except jellyfin.ApiError as e:
+        raise HTTPException(status_code=502, detail=f"Jellyfin: {e}")
+    return {"ok": True, "version": library["version"], "server": library["server"], "playing": len(playing),
+            "libraries": library["libraries"]}

@@ -52,6 +52,9 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
   - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Health page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
   - **Immich** (Media page): a frame of random photos from your timeline, a new one every 30 seconds with where and when it was taken, beside the library's size, its storage and what its job queues are working on. Connect it under Settings with an API key; the address and key stay in the dashboard's database, never in a file. Alerts when Immich refuses the key, or a queue has jobs waiting and none running for half an hour.
+  - **Downloads** (Media page): each Arr app's health checks and the queue items that need attention (Sonarr, Radarr, Lidarr, Readarr, Whisparr, Prowlarr, Bazarr), and qBittorrent's speeds, connection and downloads. Alerts on a health warning that lasts, an import stuck for an hour, a download stalled for hours (6 by default), or qBittorrent losing its connection.
+  - **Jellyfin** (Media page): who is playing what, whether it plays directly or transcodes (with or without hardware, and why), and what was added recently.
+  - **Backups from [Backrest](https://github.com/garethgeorge/backrest)** (Health page): each plan's last backup, last good one, next run and the last 30 days, alerting on a failed backup or a plan with no good backup for 36 hours.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **Network checks** (Health page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
@@ -106,8 +109,12 @@ sequenceDiagram
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
-│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, media, nodes
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, downloads, media, nodes
 │   ├── immich.py                 # Reads Immich: library, storage, queues, the photo frame's picks
+│   ├── apiclient.py              # Shared HTTP calls to the apps the dashboard reads (no redirects, no proxy)
+│   ├── downloads.py              # Reads the Arr apps and qBittorrent: health, queues, stalled downloads
+│   ├── jellyfin.py               # Reads Jellyfin: now playing, transcodes, recently added
+│   ├── backrest.py               # Reads Backrest: each plan's backups
 │   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
@@ -117,8 +124,8 @@ sequenceDiagram
 │   ├── index.html                # Devices and hardware monitoring view
 │   ├── services.html             # Self-hosted services health view
 │   ├── alerts.html               # Open alerts and their history
-│   ├── health.html               # Tailscale map, drive health, DNS, certificates, VPN
-│   ├── media.html                # Immich: photo frame, library, storage, job queues
+│   ├── health.html               # Tailscale map, drive health, backups, DNS, certificates, VPN
+│   ├── media.html                # Immich, Jellyfin, the Arr apps and qBittorrent
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
 │   ├── manifest.webmanifest      # Add to home screen on a phone (icons: icon-*.png)
@@ -141,8 +148,16 @@ sequenceDiagram
 │       ├── alerts-page.js        # Alerts page: active and history lists
 │       ├── health-page.js        # Health page: the tailnet map, drives, DNS, certificates, VPN
 │       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
-│       ├── media-page.js         # Media page: the photo frame and Immich's library and queues
+│       ├── media-page.js         # Media page: the photo frame, Immich's library and queues, and the panels below
 │       ├── immich-settings.js    # Settings → Immich: address, API key, who sees the photos
+│       ├── jellyfin-panel.js     # Media page: what is playing and recently added
+│       ├── downloads-panel.js    # Media page: qBittorrent and the Arr apps
+│       ├── backrest-panel.js     # Health page: Backrest's plans
+│       ├── blob-images.js        # Images fetched with the sign-in token and shown as blob: URLs
+│       ├── settings-form.js      # Shared helpers for the Settings forms
+│       ├── jellyfin-settings.js  # Settings → Jellyfin
+│       ├── downloads-settings.js # Settings → Downloads: the Arr apps and qBittorrent
+│       ├── backrest-settings.js  # Settings → Backrest
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

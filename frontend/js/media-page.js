@@ -1,11 +1,15 @@
-/* Media page: Immich's library, storage and job queues, and a frame of random
-   photos from its timeline. Server: backend/api_media.py; settings: settings.html. */
+/* Media page: Immich's photo frame, library, storage and job queues; what
+   Jellyfin is playing and what was added (jellyfin-panel.js); the Arr apps and
+   qBittorrent (downloads-panel.js). Server: backend/api_media.py and
+   api_downloads.py; settings: settings.html. */
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
 import { api, getJson } from './api.js';
 import { esc, ago, bytes } from './format.js';
+import { startJellyfinPanel } from './jellyfin-panel.js';
+import { startDownloadsPanel } from './downloads-panel.js';
 
 const $ = (id) => document.getElementById(id);
 const PHOTO_EVERY = 30000;
@@ -101,12 +105,13 @@ async function read() {
         console.error('Immich request failed:', err);
         return;
     }
+    connected('immich', data.status.configured);
+    $('im-block').hidden = !data.status.configured;
     statusLine(data);
     renderLibrary(data.library);
     renderStorage(data.storage);
     renderQueues(data.queues, data.stuck || []);
     $('im-notes').innerHTML = data.notes.map((t) => `<li>${esc(t[0].toUpperCase() + t.slice(1))}.</li>`).join('');
-    $('media').dataset.empty = String(!data.status.configured);
     immichUrl = data.url;
     if (data.photos !== photosWanted) {
         photosWanted = data.photos;
@@ -226,11 +231,20 @@ const frame = {
     },
 };
 
+/** The "nothing is connected" line shows once every part has answered no. */
+const parts = { immich: null, jellyfin: null, downloads: null };
+function connected(part, on) {
+    parts[part] = on;
+    $('media-empty').hidden = !Object.values(parts).every((v) => v === false);
+}
+
 async function start() {
     if (!await ensureAuthenticated()) return;
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
     frame.mount();
+    startJellyfinPanel((on) => connected('jellyfin', on));
+    startDownloadsPanel((on) => connected('downloads', on));
     await read();
     setInterval(read, READ_EVERY);
 }

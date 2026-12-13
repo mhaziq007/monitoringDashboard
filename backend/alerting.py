@@ -563,6 +563,174 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("immich:"))
         return events
 
+    def _refused(self, events: List[Event], now: float, key: str, kind: str, app: str, reading,
+                 on: bool, after: float, fix: str):
+        """An app answering but refusing the dashboard's key or login for `after` seconds."""
+        failing = reading.failing_since
+        self._hold(
+            events, now, key,
+            bool(on and reading.refused and failing is not None and now - failing >= after),
+            not on or reading.ok is True, 0,
+            fire=lambda: {
+                "kind": kind, "host": None, "severity": "warn",
+                "title": f"{app} refuses the dashboard",
+                "message": f"For {duration(now - failing)}: {reading.error}. {fix}",
+            },
+            resolve=lambda alert: (f"{app} accepts the dashboard again", ""),
+        )
+
+    def check_backrest(self, now: float, status, stale_hours: float, refused_after: float) -> List[Event]:
+        """A plan whose latest backup failed (until one succeeds), a scheduled
+        plan with no good backup for `stale_hours`, Backrest refusing the
+        login. `status` is a backrest.Status."""
+        import backrest
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "backrest:refused", "backup", "Backrest", status.reading, on, refused_after,
+                      "Check the user name and password under Settings, Backrest.")
+        read = on and status.reading.ok is True
+        plans = {p["id"]: p for p in status.plans} if read else {}
+        for kind in ("failed", "stale"):
+            open_now = [k.split(":", 2)[2] for k in self.active if k.startswith(f"backrest:{kind}:")]
+            for plan_id in dict.fromkeys(list(plans) + open_now):
+                p = plans.get(plan_id)
+                tripped = bool(p) and (backrest.failed(p) if kind == "failed" else backrest.stale(p, now, stale_hours))
+                cleared = not on or (read and p is not None and not tripped)   # gone: dropped below
+                if kind == "failed":
+                    fire = lambda p=p: {
+                        "kind": "backup", "host": None, "severity": "crit",
+                        "title": f"Backrest: backup {p['id']} failed",
+                        "message": f"The run {duration(now - p['last_finished']['time'])} ago failed"
+                                   + (f"; the last good backup was {duration(now - p['last_good'])} ago"
+                                      if p["last_good"] else "; it has no good backup yet")
+                                   + ". See the plan's log in Backrest.",
+                    }
+                    resolve = lambda alert, plan_id=plan_id: (f"Backrest: backup {plan_id} succeeded again", "")
+                else:
+                    fire = lambda p=p: {
+                        "kind": "backup", "host": None, "severity": "warn",
+                        "title": f"Backrest: no backup of {p['id']} for {duration(now - p['last_good'])}",
+                        "message": f"Its last good backup was {duration(now - p['last_good'])} ago, longer than "
+                                   f"{stale_hours} h. Is the plan's schedule running?",
+                    }
+                    resolve = lambda alert, plan_id=plan_id: (f"Backrest: {plan_id} is backed up again", "")
+                self._hold(events, now, f"backrest:{kind}:{plan_id}", tripped, cleared, 0, fire=fire, resolve=resolve)
+        if read:
+            self._drop(events, now, lambda k: not k.startswith(("backrest:failed:", "backrest:stale:"))
+                       or k.split(":", 2)[2] in plans)
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("backrest:"))
+        return events
+
+    def check_jellyfin(self, now: float, status, refused_after: float) -> List[Event]:
+        """Jellyfin answering but refusing the key. Down is its service probe's job."""
+        events: List[Event] = []
+        self._refused(events, now, "jellyfin:refused", "jellyfin", "Jellyfin", status.refusing, status.configured,
+                      refused_after, "Make a new key in Jellyfin (Dashboard, API Keys) and save it under "
+                                     "Settings, Jellyfin.")
+        return events
+
+    def check_downloads(self, now: float, status, apps: List[dict], stalled_hours: float) -> List[Event]:
+        """The Arr apps' health warnings (held 15 minutes), their queue items
+        needing attention (held an hour), a key they refuse; qBittorrent
+        downloads stalled `stalled_hours`, errored ones, and qBittorrent with no
+        connection. `status` is a downloads.Status; `apps` the configured apps."""
+        import downloads as dl
+        events: List[Event] = []
+        live = set()
+        for app in apps:
+            on = dl.app_ready(app)
+            name = app["name"] or dl.KINDS[app["kind"]][0]
+            reading = status.apps.get(app["id"]) or dl.Reading()
+            prefix = f"arr:{app['id']}:"
+            if on:
+                live.add(prefix)
+            self._refused(events, now, prefix + "refused", "downloads", name, reading, on, dl.REFUSED_AFTER,
+                          f"Make a new API key in {name} (Settings, General) and save it under Settings, Downloads.")
+            data = reading.data if on and reading.ok else None
+            health = {h["source"]: h for h in (data or {}).get("health", [])
+                      if h["type"] != "notice" and h["source"] not in dl.QUIET_SOURCES}
+            open_now = [k[len(prefix + "health:"):] for k in self.active if k.startswith(prefix + "health:")]
+            for source in dict.fromkeys(list(health) + open_now):
+                h = health.get(source)
+                since = status.health_since.get(f"{app['id']}:{source}")
+                self._hold(
+                    events, now, f"{prefix}health:{source}",
+                    bool(h and since is not None and now - since >= dl.HEALTH_AFTER),
+                    h is None and reading.ok is True or not on, 0,
+                    fire=lambda h=h, since=since: {
+                        "kind": "downloads", "host": None,
+                        "severity": "crit" if h["type"] == "error" else "warn",
+                        "title": f"{name}: {h['message'][:120] or h['source']}",
+                        "message": f"{name}'s own health check ({h['source']}) has said so for "
+                                   f"{duration(now - since)}." + (f" {h['wiki']}" if h["wiki"] else ""),
+                    },
+                    resolve=lambda alert, source=source: (f"{name}: {source} is healthy again", ""),
+                )
+            problems = [p for p in ((data or {}).get("queue") or {}).get("problems", [])
+                        if now - status.problem_since.get(f"{app['id']}:{p['id']}", now) >= dl.PROBLEM_AFTER]
+            self._hold(
+                events, now, prefix + "queue", bool(problems), not on or (reading.ok is True and not problems), 0,
+                fire=lambda problems=problems: {
+                    "kind": "downloads", "host": None, "severity": "warn",
+                    "title": f"{name}: {len(problems)} download{'s' if len(problems) != 1 else ''} "
+                             f"need{'s' if len(problems) == 1 else ''} attention",
+                    "message": "; ".join(f"{p['title']}: {p['message'] or p['state']}" for p in problems[:3])
+                               + (f"; and {len(problems) - 3} more" if len(problems) > 3 else "")
+                               + f". Waiting over {duration(dl.PROBLEM_AFTER)}; see {name}'s Activity, Queue.",
+                },
+                resolve=lambda alert: (f"{name}'s queue is clear again", ""),
+            )
+        self._drop(events, now, lambda k: not k.startswith("arr:") or any(k.startswith(p) for p in live))
+
+        on = status.qbit_on
+        q = status.qbit
+        data = q.data if on and q.ok else None
+        self._refused(events, now, "qbit:refused", "downloads", "qBittorrent", q, on, dl.REFUSED_AFTER,
+                      "Check the user name and password (or API key) under Settings, Downloads.")
+        stalled = status.stalled(stalled_hours) if data else []
+        self._hold(
+            events, now, "qbit:stalled", bool(stalled), not on or (q.ok is True and not stalled), 0,
+            fire=lambda: {
+                "kind": "downloads", "host": None, "severity": "warn",
+                "title": f"qBittorrent: {len(stalled)} download{'s' if len(stalled) != 1 else ''} stalled",
+                "message": "; ".join(f"{t['name']} ({round(t['progress'] * 100)}%, "
+                                     f"{duration(t['stalled_for'])})" for t in stalled[:3])
+                           + (f"; and {len(stalled) - 3} more" if len(stalled) > 3 else "")
+                           + ". No seeds or peers: delete and search again in the Arr app.",
+            },
+            resolve=lambda alert: ("qBittorrent: no stalled downloads", ""),
+        )
+        errored = data is not None and status.errored_since is not None \
+            and now - status.errored_since >= dl.ERRORED_AFTER
+        self._hold(
+            events, now, "qbit:errored", errored, not on or (q.ok is True and status.errored_since is None), 0,
+            fire=lambda: {
+                "kind": "downloads", "host": None, "severity": "warn",
+                "title": f"qBittorrent: {data['counts']['errored']} torrent"
+                         f"{'s' if data['counts']['errored'] != 1 else ''} in error",
+                "message": "; ".join(f"{t['name']} ({t['state']})" for t in data["torrents"]
+                                     if t["group"] == "errored")[:400]
+                           + ". Often missing files or a full disk.",
+            },
+            resolve=lambda alert: ("qBittorrent: no torrents in error", ""),
+        )
+        offline = data is not None and status.offline_since is not None \
+            and now - status.offline_since >= dl.OFFLINE_AFTER
+        self._hold(
+            events, now, "qbit:offline", offline, not on or (q.ok is True and status.offline_since is None), 0,
+            fire=lambda: {
+                "kind": "downloads", "host": None, "severity": "warn",
+                "title": "qBittorrent has no connection",
+                "message": f"Disconnected for {duration(now - status.offline_since)}. If it runs behind "
+                           "a VPN (gluetun), check the VPN container.",
+            },
+            resolve=lambda alert: ("qBittorrent is connected again", ""),
+        )
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("qbit:"))
+        return events
+
     def check_forecasts(self, now: float, forecasts: Dict[str, Dict[str, dict]], disk_alerts: dict,
                         warn_days: float, clear_days: float) -> List[Event]:
         """A disk forecast (forecast.py) to be full within `warn_days`. Clears

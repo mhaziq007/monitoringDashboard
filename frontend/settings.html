@@ -85,6 +85,9 @@
             <a href="#crowdsec">CrowdSec</a>
             <a href="#scrutiny">Scrutiny</a>
             <a href="#immich">Immich</a>
+            <a href="#jellyfin">Jellyfin</a>
+            <a href="#downloads">Downloads</a>
+            <a href="#backrest">Backrest</a>
             <a href="#dns">DNS</a>
             <a href="#certs">Certificates</a>
             <a href="#dozzle">Dozzle</a>
@@ -383,6 +386,182 @@
                     <p class="settings__status" id="immich-form-status" hidden></p>
                     <div class="set__actions">
                         <button type="button" class="btn btn--quiet" id="immich-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="jellyfin">
+                <header class="set__head">
+                    <h2 class="set__title" id="jellyfin">Jellyfin</h2>
+                    <p class="set__sub">What is playing (and whether it is transcoded) every 30 seconds, and what was added, on the Media page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="jellyfin-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Jellyfin, open Dashboard, then API Keys, and add a key named after this dashboard.</li>
+                        <li>Enter the address you open Jellyfin at. It and the key stay in the dashboard's database.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="jellyfin-enabled">
+                        <span>Read Jellyfin</span>
+                    </label>
+                    <div class="field">
+                        <label for="jellyfin-url">Jellyfin URL</label>
+                        <input type="url" id="jellyfin-url" placeholder="http://192.168.0.10:8096">
+                    </div>
+                    <div class="field">
+                        <label for="jellyfin-key">API key</label>
+                        <input type="password" id="jellyfin-key" placeholder="Paste the key from Jellyfin">
+                        <p class="field__hint" id="jellyfin-key-hint" hidden>A key is saved. Leave this blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="jellyfin-show">What is playing and what was added shows to</label>
+                        <select id="jellyfin-show">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                            <option value="off">No one (counts only)</option>
+                        </select>
+                    </div>
+                    <fieldset class="field set__libraries" id="jellyfin-libraries-field" hidden>
+                        <legend>Leave out of Recently added</legend>
+                        <div class="set__checks" id="jellyfin-libraries"></div>
+                    </fieldset>
+                    <p class="settings__status" id="jellyfin-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="jellyfin-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="downloads">
+                <header class="set__head">
+                    <h2 class="set__title" id="downloads">Downloads</h2>
+                    <p class="set__sub">The Arr apps' own health checks and queues, and qBittorrent, read every minute and shown on the Media page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="downloads-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Each Arr app's API key is under its Settings, General. Bazarr's is under Settings, General, Security.</li>
+                        <li>Alerts: a health warning for 15 minutes, a queue item needing attention for an hour, a key refused for 10 minutes.
+                            "An update is available" is shown, never alerted.</li>
+                    </ol>
+                    <div class="arr-apps" id="arr-apps"></div>
+                    <div class="arr-add">
+                        <select id="arr-add-kind" aria-label="App to add">
+                            <option value="sonarr">Sonarr</option>
+                            <option value="radarr">Radarr</option>
+                            <option value="lidarr">Lidarr</option>
+                            <option value="readarr">Readarr</option>
+                            <option value="whisparr">Whisparr</option>
+                            <option value="prowlarr">Prowlarr</option>
+                            <option value="bazarr">Bazarr</option>
+                        </select>
+                        <button type="button" class="btn btn--quiet" id="arr-add"><i class="fa-solid fa-plus"></i> Add</button>
+                    </div>
+
+                    <h3 class="set__subtitle">qBittorrent</h3>
+                    <label class="check">
+                        <input type="checkbox" id="qbit-enabled">
+                        <span>Read qBittorrent</span>
+                    </label>
+                    <div class="field">
+                        <label for="qbit-url">Web UI URL</label>
+                        <input type="url" id="qbit-url" placeholder="http://192.168.0.10:8080">
+                    </div>
+                    <div class="set__pair">
+                        <div class="field">
+                            <label for="qbit-username">User name</label>
+                            <input type="text" id="qbit-username" autocomplete="off" placeholder="admin">
+                        </div>
+                        <div class="field">
+                            <label for="qbit-password">Password</label>
+                            <input type="password" id="qbit-password" autocomplete="new-password">
+                            <p class="field__hint" id="qbit-password-hint" hidden>Saved. Leave blank to keep it.</p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="qbit-key">Or an API key (qBittorrent 5.2 and later)</label>
+                        <input type="password" id="qbit-key" autocomplete="off" placeholder="Options, Web UI, API key">
+                        <p class="field__hint" id="qbit-key-hint" hidden>A key is saved. Leave blank to keep it.</p>
+                        <p class="field__hint">Leave both blank if qBittorrent skips the login for this address.</p>
+                    </div>
+                    <div class="set__pair">
+                        <div class="field">
+                            <label for="qbit-stalled">Alert on a download stalled for</label>
+                            <select id="qbit-stalled">
+                                <option value="2">2 hours</option>
+                                <option value="6">6 hours</option>
+                                <option value="12">12 hours</option>
+                                <option value="24">a day</option>
+                                <option value="72">3 days</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="downloads-titles">Download names show to</label>
+                            <select id="downloads-titles">
+                                <option value="admins">Admins only</option>
+                                <option value="everyone">Everyone signed in</option>
+                            </select>
+                        </div>
+                    </div>
+                    <p class="settings__status" id="downloads-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="qbit-test">Test qBittorrent</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="backrest">
+                <header class="set__head">
+                    <h2 class="set__title" id="backrest">Backrest</h2>
+                    <p class="set__sub">Each backup plan's last run and its 30 days, read every 5 minutes and shown on the Health page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="backrest-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Enter the address you open Backrest at. If Backrest asks for a login, give its user name and password;
+                            they stay in the dashboard's database.</li>
+                        <li>Alerts: a plan's latest backup failing (until one succeeds), and a scheduled plan with no good backup for too long.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="backrest-enabled">
+                        <span>Read Backrest</span>
+                    </label>
+                    <div class="field">
+                        <label for="backrest-url">Backrest URL</label>
+                        <input type="url" id="backrest-url" placeholder="http://192.168.0.10:9898">
+                    </div>
+                    <div class="set__pair">
+                        <div class="field">
+                            <label for="backrest-username">User name</label>
+                            <input type="text" id="backrest-username" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="backrest-password">Password</label>
+                            <input type="password" id="backrest-password" autocomplete="new-password">
+                            <p class="field__hint" id="backrest-password-hint" hidden>Saved. Leave blank to keep it.</p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="backrest-stale">Alert when a scheduled plan has no good backup for</label>
+                        <select id="backrest-stale">
+                            <option value="12">12 hours</option>
+                            <option value="26">26 hours</option>
+                            <option value="36">36 hours</option>
+                            <option value="72">3 days</option>
+                            <option value="192">8 days</option>
+                        </select>
+                        <p class="field__hint">Leave room for the plan's schedule: 36 hours suits a daily plan, 8 days a weekly one.</p>
+                    </div>
+                    <p class="settings__status" id="backrest-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="backrest-test">Test the connection</button>
                         <button type="submit" class="btn">Save</button>
                     </div>
                 </form>

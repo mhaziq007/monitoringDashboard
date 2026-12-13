@@ -64,7 +64,7 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Health</h1>
-            <p class="page-head__sub">How the machines reach each other, and what the drive, DNS, certificate and VPN checks find.</p>
+            <p class="page-head__sub">How the machines reach each other, and what the drive, backup, DNS, certificate and VPN checks find.</p>
         </div>
     </div>
 
@@ -100,6 +100,20 @@
             <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
         </div>
         <div class="ctr-list health-tiles" id="drives-list"></div>
+    </section>
+
+    <section class="health-block" aria-labelledby="backups-title" id="backups-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="backups-title">Backups</h2>
+                <p class="section-head__sub backup__status" id="backups-status">Loading…</p>
+            </div>
+            <a class="check-block__link" href="settings.html#backrest" data-admin>Settings</a>
+        </div>
+        <div class="plans" id="backups-list"></div>
+        <p class="field__hint health-hint">From Backrest, every 5 minutes. Each square is a day: green a good
+            backup, red a failed one, amber one with warnings, underlined a day the plan was overdue. Alerts: a plan's
+            latest backup failing, and a scheduled plan with no good backup for <span id="backups-hours">36</span> hours.</p>
     </section>
 
     <div class="health-grid">

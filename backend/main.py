@@ -33,6 +33,9 @@ import mutes
 import report_shape
 import scrutiny
 import immich
+import downloads
+import jellyfin
+import backrest
 import sessions as session_store
 
 # HOMELAB_DB_PATH points the code at another copy: scripts/restore.sh opens
@@ -1101,6 +1104,126 @@ async def immich_loop():
             print(f"Error in Immich loop: {e}")
         await asyncio.sleep(immich.POLL_EVERY)
 
+# --- Backrest (backrest.py) -------------------------------------------------------------
+
+backrest_status = backrest.Status()
+_backrest_settings_lock = asyncio.Lock()
+_backrest_poll_lock = asyncio.Lock()
+
+async def poll_backrest():
+    """Read each backup plan's runs from Backrest, and run their alert rules."""
+    async with _backrest_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(backrest.read_settings, DB_PATH)
+        if not backrest.ready(settings):
+            backrest_status.reset()
+        else:
+            backrest_status.configured = True
+            try:
+                plans = await asyncio.to_thread(backrest.fetch_plans, settings["url"], settings["username"],
+                                                settings["password"])
+                backrest_status.reading.succeeded(plans, now)
+            except backrest.ApiError as e:
+                backrest_status.reading.failed(e, now)
+            except Exception as e:
+                backrest_status.reading.failed(backrest.ApiError(f"unexpected error: {e}"), now)
+        await handle_alert_events(alert_engine.check_backrest(now, backrest_status, settings["stale_hours"],
+                                                              backrest.REFUSED_AFTER))
+
+async def backrest_loop():
+    while True:
+        try:
+            await poll_backrest()
+        except Exception as e:
+            print(f"Error in Backrest loop: {e}")
+        await asyncio.sleep(backrest.POLL_EVERY)
+
+# --- Jellyfin (jellyfin.py) -------------------------------------------------------------
+
+jellyfin_status = jellyfin.Status()
+_jellyfin_settings_lock = asyncio.Lock()
+_jellyfin_poll_lock = asyncio.Lock()
+
+async def poll_jellyfin(library: bool = False):
+    """What is playing; every 10 minutes (or when asked) the counts and what was added."""
+    async with _jellyfin_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(jellyfin.read_settings, DB_PATH)
+        if not jellyfin.ready(settings):
+            jellyfin_status.reset()
+        else:
+            jellyfin_status.configured = True
+            url, key = settings["url"], settings["key"]
+            readings = [(jellyfin_status.sessions, lambda: jellyfin.fetch_sessions(url, key))]
+            if library or jellyfin_status.library_due(now):
+                readings.append((jellyfin_status.library,
+                                 lambda: jellyfin.fetch_library(url, key, settings["hidden_libraries"])))
+            for reading, fetch in readings:
+                try:
+                    reading.succeeded(await asyncio.to_thread(fetch), now)
+                except jellyfin.ApiError as e:
+                    reading.failed(e, now)
+                except Exception as e:
+                    reading.failed(jellyfin.ApiError(f"unexpected error: {e}"), now)
+        await handle_alert_events(alert_engine.check_jellyfin(now, jellyfin_status, jellyfin.REFUSED_AFTER))
+
+async def jellyfin_loop():
+    while True:
+        try:
+            await poll_jellyfin()
+        except Exception as e:
+            print(f"Error in Jellyfin loop: {e}")
+        await asyncio.sleep(jellyfin.POLL_EVERY)
+
+# --- Downloads: the Arr apps and qBittorrent (downloads.py) ----------------------------
+
+downloads_status = downloads.Status()
+_downloads_settings_lock = asyncio.Lock()
+_downloads_poll_lock = asyncio.Lock()
+
+async def _read_app(app: dict, now: float):
+    try:
+        data = await asyncio.to_thread(downloads.fetch_app, app)
+        downloads_status.app_read(app["id"], data, None, now)
+    except Exception as e:
+        error = e if isinstance(e, downloads.ApiError) else downloads.ApiError(f"unexpected error: {e}")
+        downloads_status.app_read(app["id"], None, error, now)
+
+async def _read_qbit(q: dict, now: float):
+    try:
+        data = await asyncio.to_thread(downloads.fetch_qbit, q, downloads_status.session, now,
+                                       downloads_status.stalled_since)
+        downloads_status.qbit_read(data, None, now)
+    except Exception as e:
+        error = e if isinstance(e, downloads.ApiError) else downloads.ApiError(f"unexpected error: {e}")
+        downloads_status.qbit_read(None, error, now)
+
+async def poll_downloads():
+    """Read every Arr app and qBittorrent at once, and run their alert rules."""
+    async with _downloads_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(downloads.read_settings, DB_PATH)
+        apps = [a for a in settings["apps"] if downloads.app_ready(a)]
+        downloads_status.keep_apps({a["id"] for a in apps})
+        downloads_status.qbit_on = downloads.qbit_ready(settings)
+        if not downloads_status.qbit_on:
+            downloads_status.qbit = downloads.Reading()
+            downloads_status.stalled_since.clear()
+        jobs = [_read_app(a, now) for a in apps]
+        if downloads_status.qbit_on:
+            jobs.append(_read_qbit(settings["qbit"], now))
+        await asyncio.gather(*jobs)
+        await handle_alert_events(alert_engine.check_downloads(now, downloads_status, settings["apps"],
+                                                               settings["stalled_hours"]))
+
+async def downloads_loop():
+    while True:
+        try:
+            await poll_downloads()
+        except Exception as e:
+            print(f"Error in downloads loop: {e}")
+        await asyncio.sleep(downloads.POLL_EVERY)
+
 # --- Disk forecasts (forecast.py) -------------------------------------------------
 
 disk_forecasts: Dict[str, Dict[str, dict]] = {}   # {hostname: {mount: forecast}}, refreshed hourly
@@ -1247,6 +1370,9 @@ async def startup_event():
     asyncio.create_task(alerts_loop())
     asyncio.create_task(crowdsec_loop())
     asyncio.create_task(immich_loop())
+    asyncio.create_task(downloads_loop())
+    asyncio.create_task(jellyfin_loop())
+    asyncio.create_task(backrest_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
@@ -1343,8 +1469,9 @@ import api_alerts  # noqa: E402
 import api_backups  # noqa: E402
 import api_nodes  # noqa: E402
 import api_media  # noqa: E402
+import api_downloads  # noqa: E402
 
-for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media):
+for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media, api_downloads):
     app.include_router(_area.router)
 
 # Mount frontend static files
