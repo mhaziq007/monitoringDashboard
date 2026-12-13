@@ -67,6 +67,7 @@ function fill(s) {
     stalled.value = String(s.stalled_hours);
     $('downloads-titles').value = s.titles;
     $('qbit-stalled-alert').value = s.stalled_alert || 'notify';
+    $('arr-alert').value = s.arr_alert || 'notify';
     stalled.disabled = $('qbit-stalled-alert').value === 'off';
 }
 
@@ -130,6 +131,7 @@ export function startDownloadsSettings() {
                 titles: $('downloads-titles').value,
                 stalled_hours: Number($('qbit-stalled').value),
                 stalled_alert: $('qbit-stalled-alert').value,
+                arr_alert: $('arr-alert').value,
             }));
         } catch (err) {
             status(err.message);

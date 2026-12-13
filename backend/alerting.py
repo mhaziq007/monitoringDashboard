@@ -636,13 +636,30 @@ class AlertEngine:
                                      "Settings, Jellyfin.")
         return events
 
+    def _calm(self, key: str, quiet: bool, now: float, after: float) -> bool:
+        """Whether `key`'s cause has been gone for `after` seconds: alerts that
+        end only then do not fire and resolve in turn when the cause flaps."""
+        if not quiet:
+            self.calm_since.pop(key, None)
+            return False
+        return now - self.calm_since.setdefault(key, now) >= after
+
+    def _mode(self, key: str, mode: str):
+        """"quiet" keeps `key` to the Alerts page; "notify" (and "off") do not."""
+        if mode == "quiet":
+            self.quiet_keys.add(key)
+        else:
+            self.quiet_keys.discard(key)
+
     def check_downloads(self, now: float, status, apps: List[dict], stalled_hours: float,
-                        stalled_alert: str = "notify") -> List[Event]:
-        """The Arr apps' health warnings (held 15 minutes), their queue items
-        needing attention (held an hour), a key they refuse; qBittorrent
-        downloads stalled `stalled_hours`, errored ones, and qBittorrent with no
-        connection. `status` is a downloads.Status; `apps` the configured apps.
-        `stalled_alert` is "notify", "quiet" (the Alerts page only) or "off"."""
+                        stalled_alert: str = "notify", arr_alert: str = "notify") -> List[Event]:
+        """For each Arr app: its health warnings (one alert per app, once a
+        warning has held 15 minutes), its queue items needing attention (held
+        an hour), a key it refuses. For qBittorrent: downloads stalled
+        `stalled_hours`, errored ones, no connection. Health, queue and stalled
+        alerts end only once their cause has been gone half an hour.
+        `stalled_alert` and `arr_alert` are "notify", "quiet" (the Alerts page
+        only) or "off". `status` is a downloads.Status; `apps` the configured apps."""
         import downloads as dl
         events: List[Event] = []
         live = set()
@@ -655,30 +672,38 @@ class AlertEngine:
                 live.add(prefix)
             self._refused(events, now, prefix + "refused", "downloads", name, reading, on, dl.REFUSED_AFTER,
                           f"Make a new API key in {name} (Settings, General) and save it under Settings, Downloads.")
-            data = reading.data if on and reading.ok else None
-            health = {h["source"]: h for h in (data or {}).get("health", [])
-                      if h["type"] != "notice" and h["source"] not in dl.QUIET_SOURCES}
-            open_now = [k[len(prefix + "health:"):] for k in self.active if k.startswith(prefix + "health:")]
-            for source in dict.fromkeys(list(health) + open_now):
-                h = health.get(source)
-                since = status.health_since.get(f"{app['id']}:{source}")
-                self._hold(
-                    events, now, f"{prefix}health:{source}",
-                    bool(h and since is not None and now - since >= dl.HEALTH_AFTER),
-                    h is None and reading.ok is True or not on, 0,
-                    fire=lambda h=h, since=since: {
-                        "kind": "downloads", "host": None,
-                        "severity": "crit" if h["type"] == "error" else "warn",
-                        "title": f"{name}: {h['message'][:120] or h['source']}",
-                        "message": f"{name}'s own health check ({h['source']}) has said so for "
-                                   f"{duration(now - since)}." + (f" {h['wiki']}" if h["wiki"] else ""),
-                    },
-                    resolve=lambda alert, source=source: (f"{name}: {source} is healthy again", ""),
-                )
-            problems = [p for p in ((data or {}).get("queue") or {}).get("problems", [])
-                        if now - status.problem_since.get(f"{app['id']}:{p['id']}", now) >= dl.PROBLEM_AFTER]
+            data = reading.data if on and reading.ok and arr_alert != "off" else None
+
+            health = [h for h in (data or {}).get("health", [])
+                      if h["type"] != "notice" and h["source"] not in dl.QUIET_SOURCES]
+            held = [h for h in health
+                    if now - status.health_since.get(f"{app['id']}:{h['source']}", now) >= dl.HEALTH_AFTER]
+            key = prefix + "health"
+            self._mode(key, arr_alert)
+            calm = self._calm(key, reading.ok is True and not health, now, dl.CLEAR_AFTER)
             self._hold(
-                events, now, prefix + "queue", bool(problems), not on or (reading.ok is True and not problems), 0,
+                events, now, key, bool(held), calm, 0,
+                fire=lambda held=held: {
+                    "kind": "downloads", "host": None,
+                    "severity": "crit" if any(h["type"] == "error" for h in held) else "warn",
+                    "title": f"{name}: {held[0]['message'][:120] or held[0]['source']}" if len(held) == 1
+                             else f"{name}: {len(held)} health warnings",
+                    "message": "; ".join(f"{h['message'][:160] or h['source']}" for h in held[:4])
+                               + (f"; and {len(held) - 4} more" if len(held) > 4 else "")
+                               + f". From {name}'s own health checks, for over {duration(dl.HEALTH_AFTER)}"
+                               + (f". {held[0]['wiki']}" if len(held) == 1 and held[0]["wiki"] else "."),
+                },
+                resolve=lambda alert: (f"{name} is healthy again", ""),
+            )
+
+            current = ((data or {}).get("queue") or {}).get("problems", [])
+            problems = [p for p in current
+                        if now - status.problem_since.get(f"{app['id']}:{p['id']}", now) >= dl.PROBLEM_AFTER]
+            key = prefix + "queue"
+            self._mode(key, arr_alert)
+            calm = self._calm(key, reading.ok is True and not current, now, dl.CLEAR_AFTER)
+            self._hold(
+                events, now, key, bool(problems), calm, 0,
                 fire=lambda problems=problems: {
                     "kind": "downloads", "host": None, "severity": "warn",
                     "title": f"{name}: {len(problems)} download{'s' if len(problems) != 1 else ''} "
@@ -689,7 +714,16 @@ class AlertEngine:
                 },
                 resolve=lambda alert: (f"{name}'s queue is clear again", ""),
             )
-        self._drop(events, now, lambda k: not k.startswith("arr:") or any(k.startswith(p) for p in live))
+        # Apps removed or switched off, health and queue alerts switched off, and
+        # health alerts from before they were one per app ("arr:<id>:health:<source>")
+        # close without a notification.
+        def keep(k: str) -> bool:
+            if not k.startswith("arr:"):
+                return True
+            if not any(k.startswith(p) for p in live) or k.count(":") != 2:
+                return False
+            return not (arr_alert == "off" and k.endswith((":health", ":queue")))
+        self._drop(events, now, keep)
 
         on = status.qbit_on
         q = status.qbit
@@ -697,17 +731,8 @@ class AlertEngine:
         self._refused(events, now, "qbit:refused", "downloads", "qBittorrent", q, on, dl.REFUSED_AFTER,
                       "Check the user name and password (or API key) under Settings, Downloads.")
         stalled = status.stalled(stalled_hours) if data else []
-        # Ends only once nothing has been stalled for half an hour, so a torrent
-        # that comes and goes does not send "stalled" and "no stalled" in turn.
-        if stalled or q.ok is not True:
-            self.calm_since.pop("qbit:stalled", None)
-        else:
-            self.calm_since.setdefault("qbit:stalled", now)
-        calm = now - self.calm_since.get("qbit:stalled", now) >= dl.STALLED_CLEAR_AFTER
-        if stalled_alert == "quiet":
-            self.quiet_keys.add("qbit:stalled")
-        else:
-            self.quiet_keys.discard("qbit:stalled")
+        calm = self._calm("qbit:stalled", q.ok is True and not stalled, now, dl.CLEAR_AFTER)
+        self._mode("qbit:stalled", stalled_alert)
         if stalled_alert == "off":
             stalled = []
             self._drop(events, now, lambda k: k != "qbit:stalled")

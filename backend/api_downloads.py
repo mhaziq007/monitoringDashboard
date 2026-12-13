@@ -118,10 +118,11 @@ def _changes(payload: dict, settings: dict) -> dict:
         if not isinstance(hours, int) or isinstance(hours, bool) or not 1 <= hours <= 168:
             raise HTTPException(status_code=400, detail="stalled_hours must be 1 to 168")
         change["stalled_hours"] = hours
-    if "stalled_alert" in payload:
-        if payload["stalled_alert"] not in downloads.STALLED_ALERTS:
-            raise HTTPException(status_code=400, detail="stalled_alert must be notify, quiet or off")
-        change["stalled_alert"] = payload["stalled_alert"]
+    for field in ("stalled_alert", "arr_alert"):
+        if field in payload:
+            if payload[field] not in downloads.ALERT_MODES:
+                raise HTTPException(status_code=400, detail=f"{field} must be notify, quiet or off")
+            change[field] = payload[field]
     return change
 
 
@@ -132,7 +133,7 @@ async def get_downloads_settings(current_user: str = Depends(main.require_admin)
 
 @router.put("/api/settings/downloads")
 async def set_downloads_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
-    """{"apps": [...], "qbit": {...}, "titles", "stalled_hours", "stalled_alert"}: the fields
+    """{"apps": [...], "qbit": {...}, "titles", "stalled_hours", "stalled_alert", "arr_alert"}: the fields
     present change. "apps" is the whole list; an app's key (and qBittorrent's
     password and key) left out or null keeps the stored one."""
     async with main._downloads_settings_lock:
@@ -146,10 +147,11 @@ async def set_downloads_settings(payload: dict, request: Request, current_user: 
         settings, changed = await asyncio.to_thread(apply)
     if changed:
         names = {"apps": "Arr apps", "qbit": "qBittorrent", "titles": "who sees titles",
-                 "stalled_hours": "stalled after", "stalled_alert": "stalled-download alerts"}
+                 "stalled_hours": "stalled after", "stalled_alert": "stalled-download alerts",
+                 "arr_alert": "Arr app alerts"}
         await main.audit_event(request, "downloads_changed", username=current_user, actor=current_user,
                                detail=", ".join(names[k] for k in changed))
-        if {"apps", "qbit", "stalled_hours", "stalled_alert"} & set(changed):
+        if {"apps", "qbit", "stalled_hours", "stalled_alert", "arr_alert"} & set(changed):
             if "qbit" in changed:
                 main.downloads_status.session = downloads.QbitSession()
             await main.poll_downloads()

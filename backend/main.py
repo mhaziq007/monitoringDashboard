@@ -1216,7 +1216,7 @@ async def poll_downloads():
         await asyncio.gather(*jobs)
         await handle_alert_events(alert_engine.check_downloads(now, downloads_status, settings["apps"],
                                                                settings["stalled_hours"],
-                                                               settings["stalled_alert"]))
+                                                               settings["stalled_alert"], settings["arr_alert"]))
 
 async def downloads_loop():
     while True:
