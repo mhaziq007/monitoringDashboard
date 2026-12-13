@@ -10,6 +10,7 @@ import { startBackupPanel, loadBackup } from './backup-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
 import { startDrivesPanel } from './drives-panel.js';
 import { startHeartbeatPanel } from './heartbeat-panel.js';
+import { startDozzlePanel } from './dozzle-panel.js';
 import { startNetChecksPanel } from './netchecks-panel.js';
 import { isAdmin } from './role.js';
 
@@ -39,6 +40,9 @@ const ICONS = {
     reboot: 'fa-rotate-right',
     unit: 'fa-gears',
     weekly: 'fa-calendar-week',
+    tailscale: 'fa-network-wired',
+    ctrmem: 'fa-memory',
+    oom: 'fa-memory',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -340,6 +344,7 @@ async function start() {
     startNetChecksPanel();
     if (isAdmin()) {
         startHeartbeatPanel();
+        startDozzlePanel();
         startBackupPanel();
         startAgentKeyPanel();
     }

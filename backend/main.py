@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from typing import Dict, List, Optional
 from fastapi import FastAPI, Request, Header, Query, HTTPException, Depends, status
@@ -923,6 +924,38 @@ async def notify_reboot(host: str, info: dict):
     except Exception as e:
         print(f"Reboot notice for {host} failed: {e}")
 
+# --- Containers killed for running out of memory ---------------------------------
+# Agents report each OOM kill for 15 minutes (so a missed report does not lose
+# one); each is noted once. Kept in memory: a restart may repeat one at most.
+
+oom_seen: Dict[tuple, float] = {}
+
+async def note_oom_kills(host: str, kills, containers: list, now: float):
+    if not isinstance(kills, list):
+        return
+    for t in [t for t, at in oom_seen.items() if now - at > 3600]:
+        del oom_seen[t]
+    limits = {c.get("name"): c.get("mem_limit") for c in containers if isinstance(c, dict)}
+    for kill in kills[:20]:
+        name, at = (kill.get("name"), kill.get("at")) if isinstance(kill, dict) else (None, None)
+        if not isinstance(name, str) or not name or not isinstance(at, (int, float)) or (host, name, at) in oom_seen:
+            continue
+        oom_seen[(host, name, at)] = now
+        if alert_engine.is_muted(f"oom:{host}"):
+            continue
+        limit = limits.get(name)
+        title = f"{host}: {name} ran out of memory"
+        message = (f"The kernel killed a process in it at its {alerting.size(limit)} memory limit."
+                   if isinstance(limit, (int, float)) else
+                   "The kernel killed a process in it for memory. With no limit set, the whole machine was short.")
+        message += f" See what happened with: docker logs --tail 50 {name}"
+        try:
+            await asyncio.to_thread(alerting.log_note, DB_PATH, "oom", host, title, message, now)
+            _in_background(deliver(title, message, "warn"))
+        except Exception as e:
+            print(f"OOM notice for {host} failed: {e}")
+    await broadcast("alerts", alert_engine.snapshot())
+
 # --- Heartbeat to an outside service (heartbeat.py) --------------------------------
 
 heartbeat_status = heartbeat.Status()
@@ -955,6 +988,7 @@ async def alerts_loop():
             ignored = await asyncio.to_thread(read_ignored_units)
             await handle_alert_events(alert_engine.check_nodes(time.time(), devices, disk_settings, ignored))
             await handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))
+            await handle_alert_events(alert_engine.check_tailscale(time.time(), devices))
             # "Last seen" times move on every report; they are written now and then.
             save_due = time.time() - last_inventory_save > inventory.SAVE_EVERY
             await check_hardware_now(save_due)
@@ -1947,6 +1981,77 @@ def read_ignored_units() -> dict:
 
 _ignored_units_lock = asyncio.Lock()
 
+# --- Tailscale and Dozzle ------------------------------------------------------------
+
+@app.get("/api/tailscale")
+async def get_tailscale(current_user: str = Depends(get_current_user)):
+    """Every machine on the tailnet as the agents see it, and the links between
+    dashboard nodes: direct, relayed or idle."""
+    now = time.time()
+    reports = {h: d["tailscale"] for h, d in devices.items()
+               if isinstance(d.get("tailscale"), dict) and now - d.get("last_seen", 0) <= alerting.FRESH_WITHIN}
+    machines = sorted(alerting.tailnet_machines(reports).values(), key=lambda m: (m.get("name") or m["dns"]).lower())
+    for m in machines:
+        m.pop("own", None)
+    by_name = {h.lower(): h for h in devices}
+    links = {}
+    for host, ts in reports.items():
+        for peer in ts.get("peers") or []:
+            other = alerting.match_node(peer, by_name)
+            if not other or other == host:
+                continue
+            pair = tuple(sorted((host, other)))
+            state = ("offline" if not peer.get("online") else "idle" if not peer.get("active")
+                     else "direct" if peer.get("direct") else "relayed")
+            rank = ["offline", "idle", "direct", "relayed"]   # the worse of what the two ends see
+            link = links.get(pair)
+            if link is None or rank.index(state) > rank.index(link["state"]):
+                links[pair] = {"a": pair[0], "b": pair[1], "state": state, "relay": peer.get("relay") or ""}
+    return {"reporting": sorted(reports), "machines": machines,
+            "links": sorted(links.values(), key=lambda l: (l["a"], l["b"]))}
+
+def read_dozzle() -> dict:
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'dozzle'").fetchone()
+    finally:
+        conn.close()
+    return {"url": "", "match_host": True, **(json.loads(row[0]) if row else {})}
+
+@app.get("/api/settings/dozzle")
+async def get_dozzle(current_user: str = Depends(get_current_user)):
+    """Where Dozzle is, for the "Logs" links beside each container (any account:
+    the links are for everyone, and the address is no secret)."""
+    return await asyncio.to_thread(read_dozzle)
+
+@app.put("/api/settings/dozzle")
+async def set_dozzle(payload: dict, request: Request, current_user: str = Depends(require_admin)):
+    """{"url": "http://192.168.0.108:8888", "match_host": true}: "" turns the links off."""
+    current = await asyncio.to_thread(read_dozzle)
+    url = payload.get("url", current["url"])
+    if not isinstance(url, str) or len(url) > 300:
+        raise HTTPException(status_code=400, detail="The Dozzle address must start with http:// or https://")
+    url = url.strip().rstrip("/")
+    if url and not (url.startswith(("http://", "https://")) and urllib.parse.urlsplit(url).hostname):
+        raise HTTPException(status_code=400, detail="The Dozzle address must start with http:// or https://")
+    match_host = payload.get("match_host", current["match_host"])
+    if not isinstance(match_host, bool):
+        raise HTTPException(status_code=400, detail="match_host must be true or false")
+    settings = {"url": url, "match_host": match_host}
+    def save():
+        conn = sqlite3.connect(DB_PATH)
+        try:
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('dozzle', ?)", (json.dumps(settings),))
+        finally:
+            conn.close()
+    await asyncio.to_thread(save)
+    changed = [k for k in settings if settings[k] != current[k]]
+    if changed:
+        await audit_event(request, "dozzle_changed", username=current_user, actor=current_user,
+                          detail=", ".join(c.replace("_", " ") for c in changed))
+    return settings
+
 @app.get("/api/settings/heartbeat")
 async def get_heartbeat(current_user: str = Depends(require_admin)):
     """{"enabled", "has_url", "host", "status"}: the URL itself is never shown."""
@@ -2572,6 +2677,8 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     restart = alerting.rebooted(devices.get(hostname), data, current_time)
     if restart:
         await notify_reboot(hostname, restart)
+    if data.get("oom_kills"):
+        await note_oom_kills(hostname, data["oom_kills"], data.get("docker_containers") or [], current_time)
 
     data["last_seen"] = current_time
     devices[hostname] = data

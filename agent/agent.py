@@ -3,6 +3,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -57,6 +58,13 @@ class AgentState:
         self.vpn_checks = []       # results of the last VPN leak check (check_vpns)
         self.last_vpn_check = 0.0
         self.vpn_checking = False
+        self.container_stats = {}  # container name -> {"cpu", "mem", "mem_limit"} (collect_docker_usage)
+        self.oom_kills = []        # [{"name", "at"}] from the last OOM_KEEP seconds
+        self.docker_disk = None    # docker system df, every DOCKER_DF_INTERVAL
+        self.last_stats = 0.0
+        self.last_docker_df = 0.0
+        self.docker_root = None
+        self.usage_running = False
 
 state = AgentState()
 
@@ -618,10 +626,204 @@ def get_docker_containers():
                     # Adds update, update_note and the configured image name,
                     # which docker ps swaps for an ID once the tag has moved.
                     container.update(state.docker_updates.get(name, {}))
+                    container.update(state.container_stats.get(name, {}))
                     containers.append(container)
     except Exception:
         pass
     return containers
+
+# --- Docker: each container's CPU and memory, OOM kills, disk use -----------------
+# docker stats takes a second or two with many containers, so it runs in the
+# background once a minute; docker system df (slower) every half hour.
+
+STATS_INTERVAL = 60
+DOCKER_DF_INTERVAL = 1800
+OOM_KEEP = 900   # an OOM kill is reported for 15 minutes, so a missed report does not lose it
+
+_SIZE = re.compile(r"^\s*([\d.]+)\s*([kKMGTP]?i?B)\s*$")
+_UNITS = {"B": 1, "kB": 1e3, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "PB": 1e15,
+          "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3, "TiB": 1024 ** 4, "PiB": 1024 ** 5}
+
+def parse_size(text):
+    """Docker's sizes, "123.4MiB" (stats, binary) or "1.2GB" (df, decimal), in bytes."""
+    m = _SIZE.match(text or "")
+    if not m or m.group(2) not in _UNITS:
+        return None
+    return round(float(m.group(1)) * _UNITS[m.group(2)])
+
+def parse_stats(text, host_memory):
+    """`docker stats --no-stream` lines (name, CPU %, "used / limit"): CPU is
+    in percent of one core. A limit is only kept when one is set, i.e. below
+    the machine's own memory, which docker shows otherwise."""
+    stats = {}
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) != 3:
+            continue
+        name, cpu, mem = parts
+        used, _, limit = mem.partition("/")
+        entry = {}
+        try:
+            entry["cpu"] = round(float(cpu.strip().rstrip("%")), 1)
+        except ValueError:
+            pass
+        used, limit = parse_size(used), parse_size(limit)
+        if used is not None:
+            entry["mem"] = used
+        if limit and host_memory and limit < host_memory * 0.98:
+            entry["mem_limit"] = limit
+        if entry:
+            stats[name.strip()] = entry
+    return stats
+
+def parse_df(text):
+    """`docker system df --format '{{json .}}'`: count, size and reclaimable per kind."""
+    kinds = {"Images": "images", "Containers": "containers", "Local Volumes": "volumes", "Build Cache": "build_cache"}
+    out = {}
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        kind = kinds.get(row.get("Type"))
+        if not kind:
+            continue
+        def count(field):
+            try:
+                return int(str(row.get(field, "")).strip())
+            except ValueError:
+                return None
+        out[kind] = {"count": count("TotalCount"), "active": count("Active"),
+                     "size": parse_size(row.get("Size")),
+                     "reclaimable": parse_size(str(row.get("Reclaimable", "")).split("(")[0])}
+    return out
+
+def parse_oom_events(text):
+    """`docker events --filter event=oom` lines: container name, then the time."""
+    kills = []
+    for line in text.splitlines():
+        name, _, at = line.partition("\t")
+        try:
+            kills.append({"name": name.strip()[:200], "at": float(at)})
+        except ValueError:
+            continue
+    return kills
+
+def collect_docker_usage(now):
+    host_memory = psutil.virtual_memory().total
+    res = _docker("stats", "--no-stream", "--format", "{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}", timeout=30)
+    if res.returncode == 0:
+        state.container_stats = parse_stats(res.stdout, host_memory)
+    since = int(state.last_stats or now - STATS_INTERVAL)
+    res = _docker("events", "--since", str(since), "--until", str(int(now)), "--filter", "event=oom",
+                  "--format", "{{.Actor.Attributes.name}}\t{{.Time}}", timeout=15)
+    if res.returncode == 0:
+        seen = {(k["name"], k["at"]) for k in state.oom_kills}
+        fresh = [k for k in parse_oom_events(res.stdout) if (k["name"], k["at"]) not in seen]
+        state.oom_kills = [k for k in state.oom_kills + fresh if now - k["at"] < OOM_KEEP]
+    else:
+        state.oom_kills = [k for k in state.oom_kills if now - k["at"] < OOM_KEEP]
+    state.last_stats = now
+    if now - state.last_docker_df >= DOCKER_DF_INTERVAL:
+        state.last_docker_df = now
+        if state.docker_root is None:
+            info = _docker("info", "--format", "{{.DockerRootDir}}", timeout=15)
+            state.docker_root = info.stdout.strip()[:300] if info.returncode == 0 else ""
+        res = _docker("system", "df", "--format", "{{json .}}", timeout=120)
+        if res.returncode == 0:
+            disk = parse_df(res.stdout)
+            if disk:
+                state.docker_disk = {**disk, "root": state.docker_root or None, "at": now}
+
+def schedule_docker_usage(now, has_docker):
+    if not has_docker or state.usage_running or now - state.last_stats < STATS_INTERVAL:
+        return
+    state.usage_running = True
+    def worker():
+        try:
+            collect_docker_usage(now)
+        except Exception as e:
+            print(f"Docker usage check failed: {e}")
+            state.last_stats = now
+        finally:
+            state.usage_running = False
+    threading.Thread(target=worker, daemon=True).start()
+
+# --- Tailscale --------------------------------------------------------------------
+# `tailscale status --json` reads the local daemon: this machine's state and
+# key expiry, and every other machine on the tailnet as this one sees it.
+
+TAILSCALE_INTERVAL = 60
+TAILSCALE_PATHS = (r"C:\Program Files\Tailscale\tailscale.exe",
+                   "/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+_tailscale_cache = {"at": 0.0, "value": None}
+
+def tailscale_binary():
+    return shutil.which("tailscale") or next((p for p in TAILSCALE_PATHS if os.path.exists(p)), None)
+
+def parse_ts_time(text):
+    """RFC 3339 from Go ("2027-05-01T10:00:00Z", maybe with nanoseconds or an
+    offset) to epoch seconds; Go's zero time is None."""
+    if not isinstance(text, str) or text.startswith("0001-01-01"):
+        return None
+    m = re.match(r"^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$", text)
+    if not m:
+        return None
+    import calendar
+    y, mo, d, h, mi, s = (int(g) for g in m.groups()[:6])
+    t = calendar.timegm((y, mo, d, h, mi, s, 0, 0, 0))
+    if m.group(7) != "Z":
+        sign = 1 if m.group(7)[0] == "+" else -1
+        t -= sign * (int(m.group(7)[1:3]) * 3600 + int(m.group(7)[4:6]) * 60)
+    return float(t)
+
+def _ts_node(n):
+    return {
+        "name": str(n.get("HostName") or "")[:100],
+        "dns": str(n.get("DNSName") or "").rstrip(".")[:200],
+        "os": str(n.get("OS") or "")[:20],
+        "ips": [str(ip) for ip in (n.get("TailscaleIPs") or [])[:2]],
+        "online": bool(n.get("Online")),
+        "key_expiry": parse_ts_time(n.get("KeyExpiry")),
+        "expired": bool(n.get("Expired")),
+    }
+
+def parse_tailscale(data):
+    """The parts of `tailscale status --json` the dashboard uses. Mullvad exit
+    nodes (they carry a Location) are left out: there can be hundreds."""
+    peers = []
+    for p in (data.get("Peer") or {}).values():
+        if p.get("Location") or p.get("ShareeNode"):
+            continue
+        node = _ts_node(p)
+        node.update(active=bool(p.get("Active")), direct=bool(p.get("CurAddr")),
+                    relay=str(p.get("Relay") or "")[:20], last_seen=parse_ts_time(p.get("LastSeen")))
+        peers.append(node)
+    peers.sort(key=lambda n: n["name"].lower())
+    return {"state": str(data.get("BackendState") or "")[:40], "self": _ts_node(data.get("Self") or {}),
+            "peers": peers[:100]}
+
+def get_tailscale(now=None):
+    """Tailscale as this machine sees it, once a minute; None without Tailscale."""
+    now = time.time() if now is None else now
+    if now - _tailscale_cache["at"] < TAILSCALE_INTERVAL:
+        return _tailscale_cache["value"]
+    _tailscale_cache["at"] = now
+    value = None
+    binary = tailscale_binary()
+    if binary:
+        try:
+            res = subprocess.run([binary, "status", "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, timeout=8, creationflags=creationflags)
+            if res.stdout.strip().startswith("{"):
+                value = parse_tailscale(json.loads(res.stdout))
+            elif res.returncode != 0:
+                # Logged out or stopped: the daemon answers, without a status to read.
+                value = {"state": "NoState", "self": None, "peers": [], "error": res.stderr.strip()[:200]}
+        except Exception:
+            value = None
+    _tailscale_cache["value"] = value
+    return value
 
 # --- VPN leak check ---------------------------------------------------------------
 # Every VPN_CHECK_INTERVAL the public address seen from inside each VPN
@@ -1034,6 +1236,7 @@ def gather_metrics():
     
     schedule_update_checks(time.time(), bool(docker_containers))
     schedule_vpn_check(time.time(), bool(docker_containers) and platform.system() == "Linux")
+    schedule_docker_usage(time.time(), bool(docker_containers))
 
     return {
         "hostname": hostname,
@@ -1058,6 +1261,9 @@ def gather_metrics():
         "vpn_checks": state.vpn_checks,
         "failed_units": get_failed_units(),
         "reboot_required": get_reboot_required(),
+        "tailscale": get_tailscale(),
+        "oom_kills": list(state.oom_kills),
+        "docker_disk": state.docker_disk,
         "pending_updates": state.pending_updates,
         "update_check": update_check_status(bool(docker_containers)),
         "is_vm": state.is_vm

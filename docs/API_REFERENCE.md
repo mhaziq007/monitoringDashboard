@@ -257,7 +257,7 @@ every 15 minutes), also send a notification to the channels in 3.7.
      "severity": "warn", "username": "admin", "actor": null, "ip": "81.2.69.160",
      "user_agent": "python-requests/2.31", "detail": "" }]
   ```
-  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`, `hardware_changed`, `units_changed`, `heartbeat_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
+  `event` is one of `login_ok`, `login_failed`, `login_locked`, `register`, `logout`, `session_revoked`, `sessions_revoked`, `password_check_failed`, `account_changed`, `user_added`, `user_password_reset`, `user_removed`, `agent_key_rotated`, `backup_key_rotated`, `backup_downloaded`, `notifications_changed`, `crowdsec_changed`, `scrutiny_changed`, `hardware_changed`, `units_changed`, `heartbeat_changed`, `dozzle_changed`. `username` is whatever was typed for a failed sign-in. `detail` never holds a secret: for notification changes it names the fields only.
 - **`GET /api/audit/summary`**: the last 24 hours: `{ "logins": 3, "failures": 12, "lockouts": 1, "failing_ips": 2, "top_failing": [{ "ip": "...", "count": 9 }], "retention_days": 90 }`.
 
 The addresses are only real behind nginx when uvicorn runs with `--proxy-headers --forwarded-allow-ips` set to the proxy (see the deployment guide); otherwise every row shows the proxy's own address.
@@ -335,7 +335,8 @@ Endpoint for client nodes to push system metrics every 5 seconds.
       "status": "Up 3 days (healthy)", "health": "healthy", "uptime": 259200,
       "update": "available", "update_note": "Newer image on the registry" },
     { "name": "jellyfin", "state": "Running", "image": "jellyfin/jellyfin:latest",
-      "status": "Up 3 days", "health": null, "uptime": 259200, "update": "current", "update_note": "" },
+      "status": "Up 3 days", "health": null, "uptime": 259200, "update": "current", "update_note": "",
+      "cpu": 7.6, "mem": 848297164 },
     { "name": "gluetun", "state": "Running", "image": "qmcgaw/gluetun",
       "status": "Up 2 hours (unhealthy)", "health": "unhealthy", "uptime": 7200, "update": null,
       "update_note": "Could not check: registry unreachable (timed out)" }
@@ -346,6 +347,8 @@ Endpoint for client nodes to push system metrics every 5 seconds.
 }
 ```
 Each container's `status` is docker's own Status column; `health` (`healthy`, `unhealthy`, `starting` or `null` without a health check) and `uptime` (seconds up, roughly, or `null` when not running) are read from it, and drive the container alerts. `update` is `available`, `current`, or `null` when it cannot be checked (see the agent guide); `update_note` explains. Both are absent until the agent's first check finishes, a few seconds after it starts.
+
+Containers also carry `cpu` (percent of one core), `mem` (bytes) and, when a limit is set, `mem_limit`, from `docker stats` once a minute. `oom_kills` lists `{ "name", "at" }` for containers in which the kernel killed a process for memory in the last 15 minutes; each is logged once as an `oom` note and sent as a warning. `docker_disk` is `docker system df` every 30 minutes: `{ "images": { "count", "active", "size", "reclaimable" }, "containers": {...}, "volumes": {...}, "build_cache": {...}, "root": "/var/lib/docker", "at": 1797122483.5 }`, sizes in bytes. `tailscale` is described in 3.3i.
 
 `reboot_required` is `{ "since": 1797000000.0, "packages": ["linux-image-6.8.0-51-generic", "libc6"] }` while the machine waits for a restart to finish installing updates (Debian and Ubuntu's `/run/reboot-required` and its `.pkgs` list; on Windows, Windows Update's pending-restart registry keys, without a time or packages), `false` when it does not, and `null` where the agent cannot tell (other Linux distributions, older agents). The server moves `since` onto its own clock. It shows on the node's card and in the weekly report; it never alerts.
 
@@ -542,6 +545,39 @@ reset-failed`). A report with `failed_units: null` changes nothing.
 
 ---
 
+### 3.3i Tailscale
+Agents report `tailscale` (`null` without it):
+```json
+{ "state": "Running",
+  "self": { "name": "apu2", "dns": "apu2.tail1234.ts.net", "os": "linux", "ips": ["100.64.0.2"],
+            "online": true, "key_expiry": 1809165600.0, "expired": false },
+  "peers": [{ "name": "phoenix", "dns": "phoenix.tail1234.ts.net", "os": "linux", "ips": ["100.64.0.1"],
+              "online": true, "key_expiry": null, "expired": false,
+              "active": true, "direct": false, "relay": "syd", "last_seen": null }] }
+```
+`key_expiry` is `null` for a key that does not expire. `active` means traffic is flowing; `direct` whether it goes straight to the machine rather than through Tailscale's relay (`relay`, its region).
+
+Alerts, all `kind: "tailscale"`:
+- `tailscale:<host>` (`warn`): a node whose `state` is not `Running` (logged out, stopped, waiting for approval) for 2 minutes.
+- `tskey:<dns name>` (`warn`): a machine's key expires within 14 days, as its own agent or any other reports it. Phones (`os` android or iOS) are left out. Resolves when it is renewed or its expiry turned off.
+- `tsexpired:<dns name>` (`crit`): it has expired.
+- `tsrelay:<host>:<host>` (`warn`): two nodes that were seen connected directly since the server started, with traffic going through a relay for 15 minutes.
+
+- **`GET /api/tailscale`** (any account):
+  ```json
+  { "reporting": ["apu2", "phoenix"],
+    "machines": [{ "dns": "phoenix.tail1234.ts.net", "name": "phoenix", "os": "linux", "ips": ["100.64.0.1"],
+                   "online": true, "key_expiry": null, "expired": false, "node": "phoenix", "seen_by": ["apu2"] }],
+    "links": [{ "a": "apu2", "b": "phoenix", "state": "relayed", "relay": "syd" }] }
+  ```
+  Every machine on the tailnet, merged from the reports (a machine's own report wins; `node` is the dashboard node it is). `links` are between dashboard nodes: `direct`, `relayed`, `idle` (no traffic) or `offline`, the worse of what the two ends see.
+
+### 3.3j Container Logs (Dozzle)
+- **`GET /api/settings/dozzle`** (any account): `{ "url": "http://192.168.0.108:8888", "match_host": true }`.
+- **`PUT /api/settings/dozzle`** (admin): the same fields; `""` turns the links off. Recorded in the audit log (`dozzle_changed`).
+
+Each container in a node's details links to `<url>/show?name=<container>&hostname=<node>` (without `hostname` when `match_host` is false), Dozzle's own page that finds a container by name.
+
 ### 3.4 Power Draw & Fleet Load History
 Returns time-series lab power and fleet load, downsampled based on the requested window. Each point carries:
 - `power`: watts drawn by online physical nodes (VMs excluded).
@@ -648,7 +684,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 

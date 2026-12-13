@@ -325,6 +325,12 @@
                 <p class="backup__status" id="vpn-status">Loading…</p>
                 <div class="ctr-list" id="vpn-list"></div>
                 <p class="field__hint">Agents find running gluetun containers by themselves and compare the public address seen from inside with the machine's own. Set <code>HOMELAB_VPN_CONTAINERS</code> in the agent's environment file to name others, or <code>off</code>.</p>
+
+                <h3 class="net__head"><i class="fa-solid fa-network-wired"></i>Tailscale</h3>
+                <p class="backup__status" id="ts-status">Loading…</p>
+                <div class="ctr-list" id="ts-list"></div>
+                <div class="ctr-list" id="ts-links"></div>
+                <p class="field__hint">Every machine on your tailnet as the agents see it, read from <code>tailscale status</code> once a minute. A key expiring within 14 days alerts (phones excepted: they ask by themselves), as does a node that is logged out, and two nodes that were connected directly going through a relay for 15 minutes.</p>
             </div>
         </section>
 
@@ -361,6 +367,33 @@
                         <button type="button" class="link-btn link-btn--quiet" id="heartbeat-remove" hidden>Remove the saved URL</button>
                     </form>
                 </details>
+            </div>
+        </section>
+
+        <section class="panel settings" aria-labelledby="dozzle-title" data-admin>
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="dozzle-title">Container logs</div>
+                    <div class="panel__sub">With <a href="https://dozzle.dev" target="_blank" rel="noopener noreferrer">Dozzle</a> running, each container in a node's details gets a Logs link that opens it there. Only the link: no logs pass through this dashboard.</div>
+                </div>
+            </div>
+            <div class="settings__body">
+                <form class="drive-form" id="dozzle-form" autocomplete="off">
+                    <div class="field">
+                        <label for="dozzle-url">Dozzle address</label>
+                        <input type="url" id="dozzle-url" placeholder="http://192.168.0.108:8888">
+                        <p class="field__hint">The address you open Dozzle at, with its base path if it has one. Empty turns the links off.</p>
+                    </div>
+                    <label class="check">
+                        <input type="checkbox" id="dozzle-match-host">
+                        <span>Find each container on its own machine</span>
+                    </label>
+                    <p class="field__hint">For one Dozzle that sees several machines (with Dozzle's agents), so a container name used on two of them opens the right one. Dozzle's host names must then be the machines' hostnames; untick it if they are not.</p>
+                    <p class="settings__status" id="dozzle-form-status" hidden></p>
+                    <div class="cs-form-actions">
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
             </div>
         </section>
 
