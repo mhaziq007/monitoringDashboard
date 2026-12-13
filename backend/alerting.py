@@ -10,6 +10,7 @@ phone.
 import html
 import json
 import re
+import socket
 import sqlite3
 import time
 import urllib.error
@@ -55,7 +56,8 @@ CTR_MEM_HELD = 600
 TS_DOWN_HELD = 120       # seconds a node's Tailscale must stay disconnected before it alerts
 TS_KEY_WARN_DAYS = 14    # a Tailscale key expiring sooner than this alerts
 TS_PHONES = ("android", "ios")   # tailnet machines whose keys do not alert
-TS_RELAY_HELD = 900      # a link between two nodes that was direct, relayed this long, alerts
+TS_RELAY_HELD = 900      # a path from the hub that was direct, relayed this long, alerts
+TS_PING_FRESH = 900      # a tailscale ping result older than this is not used
 REMIND_CHOICES = (None, 1800, 3600, 7200, 14400)   # first reminder of an unacknowledged critical alert
 
 # ntfy priorities run 1 (min) to 5 (max).
@@ -688,8 +690,8 @@ class AlertEngine:
 
     def check_tailscale(self, now: float, devices: Dict[str, dict]) -> List[Event]:
         """Tailscale as the agents see it: a node logged out or stopped, keys
-        about to expire (any machine on the tailnet, agent or not), and links
-        between two nodes that were direct and now go through a relay."""
+        about to expire (any machine on the tailnet, agent or not), and a path
+        from the hub to a machine that was direct and now goes through a relay."""
         events: List[Event] = []
         fresh = {h: d["tailscale"] for h, d in devices.items()
                  if isinstance(d.get("tailscale"), dict) and now - d.get("last_seen", 0) <= FRESH_WITHIN}
@@ -744,38 +746,29 @@ class AlertEngine:
                 resolve=lambda alert, name=name: (f"{name} is back on the tailnet", ""),
             )
 
-        # Links between two dashboard nodes, as either end sees them.
-        by_name = {h.lower(): h for h in devices}
-        links: Dict[Tuple[str, str], dict] = {}
-        for host, ts in fresh.items():
-            for peer in ts.get("peers") or []:
-                other = match_node(peer, by_name)
-                if not other or other == host or not peer.get("online"):
-                    continue
-                pair = tuple(sorted((host, other)))
-                link = links.setdefault(pair, {"active": False, "relayed": False, "relay": ""})
-                if peer.get("active"):
-                    link["active"] = True
-                    if peer.get("direct"):
-                        self.direct_links.add(pair)
-                    else:
-                        link["relayed"] = True
-                        link["relay"] = peer.get("relay") or link["relay"]
-        for pair, link in links.items():
-            key = f"tsrelay:{pair[0]}:{pair[1]}"
-            seen.add(key)
-            relayed = link["relayed"] and pair in self.direct_links
-            self._hold(
-                events, now, key, relayed, not link["relayed"], TS_RELAY_HELD,
-                fire=lambda pair=pair, link=link: {
-                    "kind": "tailscale", "host": pair[0], "severity": "warn",
-                    "title": f"{pair[0]} and {pair[1]} talk through a Tailscale relay",
-                    "message": f"They were connected directly; for {duration(TS_RELAY_HELD)} their traffic has gone "
-                               f"through Tailscale's relay{' in ' + link['relay'] if link['relay'] else ''}, which is "
-                               "slower. Usually a firewall, router or NAT change: run tailscale netcheck on both.",
-                },
-                resolve=lambda alert, pair=pair: (f"{pair[0]} and {pair[1]} are connected directly again", ""),
-            )
+        # Paths from the hub (the dashboard's own machine) to each machine.
+        hub = tailnet_hub(fresh)
+        if hub:
+            for dns, link in hub_links(fresh[hub], now).items():
+                if link["phone"] or link["state"] not in ("direct", "relayed"):
+                    continue   # a phone on mobile data is relayed as a matter of course
+                key = f"tsrelay:{dns}"
+                seen.add(key)
+                if link["state"] == "direct":
+                    self.direct_links.add(dns)
+                relayed = link["state"] == "relayed" and dns in self.direct_links
+                self._hold(
+                    events, now, key, relayed, link["state"] == "direct", TS_RELAY_HELD,
+                    fire=lambda hub=hub, link=link: {
+                        "kind": "tailscale", "host": hub, "severity": "warn",
+                        "title": f"{hub} reaches {link['name']} through a Tailscale relay",
+                        "message": f"It was reached directly; for {duration(TS_RELAY_HELD)} the traffic has gone "
+                                   f"through Tailscale's relay{' in ' + link['relay'] if link['relay'] else ''}, "
+                                   "which is slower. Usually a firewall, router or NAT change: run "
+                                   f"tailscale netcheck on {link['name']}.",
+                    },
+                    resolve=lambda alert, hub=hub, link=link: (f"{hub} reaches {link['name']} directly again", ""),
+                )
 
         # A machine no longer on the tailnet, or a link no node reports, takes
         # its alert with it. Nothing is dropped while no node reports Tailscale.
@@ -841,6 +834,48 @@ def match_node(peer: dict, by_name: Dict[str, str]) -> Optional[str]:
         if isinstance(name, str) and name.lower() in by_name:
             return by_name[name.lower()]
     return None
+
+
+def tailnet_hub(reports: Dict[str, dict]) -> Optional[str]:
+    """The node the tailnet is measured from: the one whose agent pings (it runs
+    on the dashboard's machine; agent.py, HOMELAB_TS_PING), or else the node
+    named like the machine this server runs on."""
+    pinging = sorted(h for h, ts in reports.items() if ts.get("hub"))
+    if pinging:
+        return pinging[0]
+    own = socket.gethostname().split(".")[0].lower()
+    return next((h for h in sorted(reports) if h.lower() == own), None)
+
+
+def hub_links(ts: dict, now: float) -> Dict[str, dict]:
+    """The path from the hub to each machine it sees, by MagicDNS name. A recent
+    ping says direct (on the LAN or not) or relayed, and how long a round trip
+    takes; without one, `tailscale status` knows a path only while traffic flows."""
+    pings = {p["dns"]: p for p in ts.get("pings") or []
+             if isinstance(p, dict) and now - (p.get("at") or 0) <= TS_PING_FRESH}
+    links = {}
+    for peer in ts.get("peers") or []:
+        dns = peer.get("dns")
+        if not isinstance(dns, str) or not dns:
+            continue
+        ping = pings.get(dns)
+        link = {"name": peer.get("name") or dns.split(".")[0], "relay": "", "lan": None, "ms": None,
+                "measured": bool(ping), "phone": str(peer.get("os") or "").lower() in TS_PHONES}
+        if not peer.get("online"):
+            link["state"] = "offline"
+        elif ping and ping.get("via") == "direct":
+            link.update(state="direct", lan=ping.get("lan"), ms=ping.get("ms"))
+        elif ping and ping.get("via") == "relay":
+            link.update(state="relayed", relay=ping.get("relay") or "", ms=ping.get("ms"))
+        elif ping:
+            link.update(state="unreachable", error=ping.get("error") or "no answer")
+        elif peer.get("active"):
+            link.update(state="direct" if peer.get("direct") else "relayed",
+                        relay="" if peer.get("direct") else peer.get("relay") or "")
+        else:
+            link["state"] = "idle"
+        links[dns] = link
+    return links
 
 
 def tailnet_machines(reports: Dict[str, dict]) -> Dict[str, dict]:

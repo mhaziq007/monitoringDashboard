@@ -425,7 +425,7 @@ scrutiny-collector-metrics run --api-endpoint http://192.168.0.105:8080 --host-i
 ```
 
 In Docker, set `COLLECTOR_HOST_ID=<hostname>` on the collector (or the omnibus
-image). Drives without a host ID are still listed on the Alerts page and still
+image). Drives without a host ID are still listed on the Health page and still
 alert, just not under a node.
 
 ### 5.2d Heartbeat (who watches the dashboard)

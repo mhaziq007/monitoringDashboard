@@ -118,6 +118,53 @@ def test_go_times():
     assert agent.parse_ts_time(None) is None and agent.parse_ts_time("soon") is None
 
 
+def test_tailscale_ping_answers():
+    first = "pong from phoenix (100.64.0.1) via DERP(syd) in 120ms"
+    assert agent.parse_ts_ping(first) == {"via": "relay", "relay": "syd", "ms": 120.0}
+    assert agent.parse_ts_ping(first + "\npong from phoenix (100.64.0.1) via 192.168.0.12:41641 in 2.5ms") \
+        == {"via": "direct", "lan": True, "ms": 2.5}                    # the last answer counts
+    assert agent.parse_ts_ping("pong from x (100.64.0.9) via 1.1.1.1:41641 in 30ms")["lan"] is False
+    assert agent.parse_ts_ping("ping \"100.64.0.9\" timed out") is None
+
+
+def test_the_agent_on_the_dashboards_machine_pings(monkeypatch):
+    assert agent.server_is_local("http://127.0.0.1:8000/api/report")
+    assert agent.server_is_local("http://localhost:8000/api/report")
+    assert not agent.server_is_local("http://192.0.2.9:8000/api/report")
+    assert not agent.server_is_local("not a url")
+    monkeypatch.setattr(agent, "TS_PING_SETTING", "off")
+    assert agent.is_ts_hub() is False
+
+
+def test_pings_go_out_in_the_background_and_ride_on_the_report(monkeypatch):
+    monkeypatch.setattr(agent, "tailscale_binary", lambda: "/usr/bin/tailscale")
+    monkeypatch.setattr(agent, "_tailscale_cache", {"at": 0.0, "value": None})
+    monkeypatch.setattr(agent, "TS_PING_SETTING", "on")
+    monkeypatch.setattr(agent.state, "ts_pings", [])
+    monkeypatch.setattr(agent.state, "last_ts_ping", 0.0)
+    calls = []
+
+    class Done:
+        def __init__(self, out):
+            self.stdout, self.stderr, self.returncode = out, "", 0
+
+    def run(args, **kwargs):
+        calls.append(args[1:])
+        if args[1] == "status":
+            return Done(json.dumps(STATUS))
+        return Done("pong from phoenix (100.64.0.1) via 192.168.0.12:41641 in 2ms")
+    monkeypatch.setattr(agent.subprocess, "run", run)
+    ts = agent.get_tailscale(T0)
+    assert ts["hub"] is True and ts["pings"] == []                       # the first round is still running
+    for _ in range(200):
+        if not agent.state.ts_pinging:
+            break
+        time.sleep(0.01)
+    assert calls[1] == ["ping", "-c", "5", "--timeout", "3s", "100.64.0.1"]   # only phoenix: the phone is offline
+    assert [(p["dns"], p["via"], p["lan"]) for p in agent.state.ts_pings] == [("phoenix.tail1234.ts.net", "direct", True)]
+    assert agent.get_tailscale(T0 + 1)["pings"][0]["ms"] == 2.0               # cached status, fresh pings
+
+
 def test_no_tailscale_command_means_nothing_to_say(monkeypatch):
     monkeypatch.setattr(agent, "tailscale_binary", lambda: None)
     monkeypatch.setattr(agent, "_tailscale_cache", {"at": 0.0, "value": None})
@@ -175,10 +222,17 @@ def test_containers_without_a_limit_never_alert_and_gone_ones_close():
 
 # --- Alert rules: Tailscale ----------------------------------------------------------
 
-def ts_report(state="Running", expiry=None, peers=(), name="apu2", expired=False):
-    return {"state": state, "self": {"name": name, "dns": f"{name}.tail.ts.net", "online": state == "Running",
-                                     "key_expiry": expiry, "expired": expired, "ips": ["100.64.0.2"]},
-            "peers": list(peers)}
+def ts_report(state="Running", expiry=None, peers=(), name="apu2", expired=False, pings=None):
+    report = {"state": state, "self": {"name": name, "dns": f"{name}.tail.ts.net", "online": state == "Running",
+                                       "key_expiry": expiry, "expired": expired, "ips": ["100.64.0.2"]},
+              "peers": list(peers)}
+    if pings is not None:
+        report.update(hub=True, pings=pings)
+    return report
+
+
+def pong(name, via="direct", at=T0, **extra):
+    return {"dns": f"{name}.tail.ts.net", "via": via, "at": at, **extra}
 
 
 def peer(name, online=True, active=True, direct=True, expiry=None, relay="syd"):
@@ -219,25 +273,51 @@ def test_a_machine_gone_from_the_tailnet_takes_its_alert_with_it():
     assert [k for k, _ in check(engine, T0 + 60, devices)] == ["dropped"]
 
 
-def test_a_direct_link_turned_relayed_alerts_after_fifteen_minutes():
+def test_a_path_from_the_hub_turned_relayed_alerts_after_fifteen_minutes():
     engine = AlertEngine(started_at=T0 - DAY)
-    devices = {"apu2": node(ts=ts_report(peers=[peer("phoenix")])),
-               "phoenix": node(ts=ts_report(name="phoenix", peers=[peer("apu2")]))}
-    check(engine, T0, devices)                                           # seen direct
-    devices["apu2"]["tailscale"]["peers"] = [peer("phoenix", direct=False)]
-    assert check(engine, T0 + 60, devices) == []
-    assert titles(check(engine, T0 + 60 + TS_RELAY_HELD, devices)) == ["apu2 and phoenix talk through a Tailscale relay"]
-    devices["apu2"]["tailscale"]["peers"] = [peer("phoenix")]
-    assert titles(check(engine, T0 + 120 + TS_RELAY_HELD, devices), "resolved") \
-        == ["apu2 and phoenix are connected directly again"]
-
-
-def test_a_link_that_was_never_direct_does_not_alert():
-    engine = AlertEngine(started_at=T0 - DAY)
-    devices = {"apu2": node(ts=ts_report(peers=[peer("phoenix", direct=False)])),
+    devices = {"apu2": node(ts=ts_report(peers=[peer("phoenix", active=False)], pings=[pong("phoenix", lan=True, ms=2)])),
                "phoenix": node(ts=ts_report(name="phoenix", peers=[peer("apu2", direct=False)]))}
+    assert check(engine, T0, devices) == []                              # seen direct; phoenix's own view is not used
+    devices["apu2"]["tailscale"]["pings"] = [pong("phoenix", "relay", T0 + 60, relay="syd", ms=48)]
+    assert check(engine, T0 + 60, devices) == []
+    assert titles(check(engine, T0 + 60 + TS_RELAY_HELD, devices)) == ["apu2 reaches phoenix through a Tailscale relay"]
+    devices["apu2"]["tailscale"]["pings"] = [pong("phoenix", at=T0 + 120 + TS_RELAY_HELD)]
+    assert titles(check(engine, T0 + 120 + TS_RELAY_HELD, devices), "resolved") == ["apu2 reaches phoenix directly again"]
+
+
+def test_a_path_that_was_never_direct_or_goes_to_a_phone_does_not_alert():
+    engine = AlertEngine(started_at=T0 - DAY)
+    pixel = {**peer("pixel"), "os": "android"}
+    devices = {"apu2": node(ts=ts_report(peers=[peer("phoenix"), pixel],
+                                         pings=[pong("phoenix", "relay"), pong("pixel")]))}
     check(engine, T0, devices)
+    devices["apu2"]["tailscale"]["pings"] = [pong("phoenix", "relay", T0 + 2 * TS_RELAY_HELD),
+                                             pong("pixel", "relay", T0 + 2 * TS_RELAY_HELD)]
+    check(engine, T0 + 60, devices)
     assert check(engine, T0 + 2 * TS_RELAY_HELD, devices) == []
+
+
+def test_without_a_hub_no_paths_are_judged(monkeypatch):
+    monkeypatch.setattr(alerting.socket, "gethostname", lambda: "elsewhere")
+    reports = {"apu2": ts_report(peers=[peer("phoenix")]), "phoenix": ts_report(name="phoenix")}
+    assert alerting.tailnet_hub(reports) is None
+    monkeypatch.setattr(alerting.socket, "gethostname", lambda: "APU2.lan")
+    assert alerting.tailnet_hub(reports) == "apu2"                       # the server's own machine
+    reports["phoenix"]["hub"] = True
+    assert alerting.tailnet_hub(reports) == "phoenix"                    # the agent that pings wins
+
+
+def test_hub_links_prefer_a_fresh_ping_to_the_status():
+    ts = ts_report(peers=[peer("a", active=False), peer("b", direct=False), peer("c", online=False),
+                          peer("d", active=False), peer("e")],
+                   pings=[pong("a", lan=True, ms=1.5), pong("b", "relay", relay="syd", ms=40),
+                          {"dns": "d.tail.ts.net", "error": "no answer", "at": T0},
+                          pong("e", "relay", at=T0 - alerting.TS_PING_FRESH - 1)])
+    links = alerting.hub_links(ts, T0)
+    state = {dns.split(".")[0]: (l["state"], l["lan"], l["ms"], l["relay"]) for dns, l in links.items()}
+    assert state == {"a": ("direct", True, 1.5, ""), "b": ("relayed", None, 40, "syd"),
+                     "c": ("offline", None, None, ""), "d": ("unreachable", None, None, ""),
+                     "e": ("direct", None, None, "")}                    # an old ping: back to the status
 
 
 def test_a_machines_own_report_wins_and_anyone_seeing_it_online_counts():
@@ -316,7 +396,17 @@ def test_the_tailnet_as_the_agents_see_it(c):
     data = c.get("/api/tailscale").json()
     assert data["reporting"] == ["apu2", "phoenix"]
     assert [m["name"] for m in data["machines"]] == ["apu2", "phoenix", "pixel"]
-    assert data["links"] == [{"a": "apu2", "b": "phoenix", "state": "relayed", "relay": "syd"}]   # the worse end wins
+    assert data["hub"] is None                                           # no agent on the server's machine
+    assert all("link" not in m for m in data["machines"])
+    now = time.time()
+    report(c, "apu2", tailscale=ts_report(expiry=now + 100 * DAY, peers=[peer("phoenix"), peer("pixel", online=False)],
+                                          pings=[pong("phoenix", at=now, lan=True, ms=2.5)]))
+    data = c.get("/api/tailscale").json()
+    assert data["hub"] == "apu2" and data["measured_at"] == now
+    by_name = {m["name"]: m for m in data["machines"]}
+    assert by_name["apu2"]["hub"] is True and "link" not in by_name["apu2"]
+    assert by_name["phoenix"]["link"] == {"state": "direct", "relay": "", "lan": True, "ms": 2.5, "measured": True}
+    assert by_name["pixel"]["link"]["state"] == "offline"
     assert c.get("/api/tailscale", headers=viewer(c)).status_code == 200
 
 

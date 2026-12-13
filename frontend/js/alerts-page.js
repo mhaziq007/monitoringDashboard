@@ -1,5 +1,5 @@
-/* Alerts page: what the server has raised, its history, and what its checks
-   (drives, DNS, certificates, VPN, Tailscale) find. Settings: settings.html. */
+/* Alerts page: what the server has raised and its history. What the checks
+   find: health.html. Settings: settings.html. */
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
@@ -7,8 +7,6 @@ import { connectStream } from './stream.js';
 import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { esc, uptime } from './format.js';
-import { startDrivesPanel } from './drives-panel.js';
-import { startNetChecksPanel } from './netchecks-panel.js';
 import { CHANNEL_NAMES, when } from './notify-settings.js';
 import { isAdmin } from './role.js';
 
@@ -248,8 +246,6 @@ async function start() {
         render();
     });
 
-    startDrivesPanel();
-    startNetChecksPanel();
     await Promise.all([loadAlerts(), loadSettings()]);
 
     connectStream({
