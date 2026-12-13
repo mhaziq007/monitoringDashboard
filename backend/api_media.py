@@ -182,6 +182,8 @@ async def get_jellyfin(current_user: str = Depends(main.get_current_user)):
     admin = main.user_role(current_user) == "admin"
     return {"status": status.public(), "version": library.get("version"), "server": library.get("server"),
             "counts": library.get("counts"), "shown": shown, "playing": playing, "recent": recent,
+            # When `playing` was read, by the server's clock: the page moves positions on from there.
+            "playing_at": status.sessions.checked if shown else None, "now": time.time(),
             "url": settings["url"] if admin and jellyfin.ready(settings) else ""}
 
 

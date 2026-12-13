@@ -138,7 +138,8 @@ def parse_sessions(data) -> List[dict]:
             "session": _text(s.get("Id"), 64), "user": _text(s.get("UserName"), 60),
             "client": _text(s.get("Client"), 60), "device": _text(s.get("DeviceName"), 60),
             "item": describe(s["NowPlayingItem"]),
-            "position": (as_int(state.get("PositionTicks")) or 0) / TICKS,
+            # None when the player has not reported where it is (some apps never do).
+            "position": ticks / TICKS if (ticks := as_int(state.get("PositionTicks"))) is not None else None,
             "paused": bool(state.get("IsPaused")), "method": method, "transcode": transcode,
             "active": _text(s.get("LastActivityDate"), 40),
         })

@@ -834,7 +834,8 @@ async def handle_alert_events(events: List[tuple]):
         return
     await asyncio.to_thread(alerting.log_events, DB_PATH, events, time.time())
     for kind, alert in events:
-        if kind != "dropped":   # a removed node or service is not news
+        # A removed node or service is not news; a quiet alert stays on the Alerts page.
+        if kind != "dropped" and not alert_engine.is_quiet(alert):
             await deliver(*alerting.notification_for(kind, alert))
     await broadcast("alerts", alert_engine.snapshot())
 
@@ -1214,7 +1215,8 @@ async def poll_downloads():
             jobs.append(_read_qbit(settings["qbit"], now))
         await asyncio.gather(*jobs)
         await handle_alert_events(alert_engine.check_downloads(now, downloads_status, settings["apps"],
-                                                               settings["stalled_hours"]))
+                                                               settings["stalled_hours"],
+                                                               settings["stalled_alert"]))
 
 async def downloads_loop():
     while True:

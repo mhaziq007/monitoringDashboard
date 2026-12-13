@@ -20,7 +20,7 @@ everyone. An app being down is its service probe's job (services.json).
 import json
 import re
 import sqlite3
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from apiclient import ApiError, Reading, as_int, call  # noqa: F401 (main and the endpoints use these)
 
@@ -30,10 +30,14 @@ HEALTH_AFTER = 900         # a health warning this old alerts (indexers flap)
 PROBLEM_AFTER = 3600       # a queue item needing attention this long alerts
 ERRORED_AFTER = 600
 OFFLINE_AFTER = 600        # qBittorrent with no connection this long alerts
+STALLED_CLEAR_AFTER = 1800 # the stalled alert ends once nothing has been stalled this long
 SHOWN = 50                 # torrents listed on the page
 TORRENTS_LIMIT = 32 * 1024 * 1024
 
 VISIBILITY = ("admins", "everyone")
+# The stalled-download alert: sent to the notification channels, kept to the
+# Alerts page, or not raised at all.
+STALLED_ALERTS = ("notify", "quiet", "off")
 # kind: (label, API path prefix or None for Bazarr's own, has a download queue)
 KINDS = {
     "sonarr":   ("Sonarr", "/api/v3", True),
@@ -48,7 +52,8 @@ QUIET_SOURCES = {"UpdateCheck"}   # "an update is available": shown, never alert
 MAX_APPS = 20
 
 DEFAULT_QBIT = {"enabled": False, "url": "", "username": "", "password": "", "key": ""}
-DEFAULT_SETTINGS = {"apps": [], "qbit": DEFAULT_QBIT, "titles": "admins", "stalled_hours": 6}
+DEFAULT_SETTINGS = {"apps": [], "qbit": DEFAULT_QBIT, "titles": "admins", "stalled_hours": 6,
+                    "stalled_alert": "notify"}
 
 # qBittorrent's torrent states, grouped as the page shows them.
 GROUPS = {
@@ -64,6 +69,7 @@ GROUPS = {
     "error": "errored", "missingFiles": "errored", "unknown": "errored",
 }
 LISTED = ("errored", "stalled", "metadata", "downloading", "checking", "queued", "paused")
+WATCHED = ("stalled", "metadata", "downloading")   # groups whose progress is followed
 
 
 # --- Settings -------------------------------------------------------------------
@@ -97,6 +103,7 @@ def public_settings(settings: dict) -> dict:
         "qbit": {"enabled": q["enabled"], "url": q["url"], "username": q["username"],
                  "has_password": bool(q["password"]), "has_key": bool(q["key"])},
         "titles": settings["titles"], "stalled_hours": settings["stalled_hours"],
+        "stalled_alert": settings["stalled_alert"],
     }
 
 
@@ -241,18 +248,17 @@ class QbitSession:
             return call("qBittorrent", q["url"], path, self.headers(q), binary=binary, limit=limit)
 
 
-def stalled_for(t: dict, group: str, now: float, since: Optional[float]) -> Optional[float]:
-    """How long a download has made no progress, or None if it is moving."""
-    if group not in ("stalled", "metadata"):
-        return None
+def stall_start(t: dict, group: str) -> float:
+    """When qBittorrent says a download stopped moving: its last activity (for
+    a stalled one) or when it was added (still fetching metadata); 0 unknown."""
     start = as_int(t.get("added_on")) or 0
     if group == "stalled":
         start = max(start, as_int(t.get("last_activity")) or 0)
-    seen = now - start if start > 0 else 0
-    return max(seen, now - since if since else 0)
+    return start if start > 0 else 0
 
 
-def fetch_qbit(q: dict, session: QbitSession, now: float, stalled_since: Dict[str, float]) -> dict:
+def fetch_qbit(q: dict, session: QbitSession, now: float,
+               stalled_since: Dict[str, Tuple[float, float]]) -> dict:
     """{"version", "connection", "dl_speed", "up_speed", "counts", "torrents"}."""
     version = session.get(q, "/api/v2/app/version", binary=True)[0].decode("utf-8", "replace").strip()[:20]
     info = session.get(q, "/api/v2/transfer/info") or {}
@@ -268,15 +274,27 @@ def fetch_qbit(q: dict, session: QbitSession, now: float, stalled_since: Dict[st
         if group not in LISTED:
             continue
         key = str(t.get("hash") or t.get("name") or "")
-        if group in ("stalled", "metadata"):
-            still[key] = stalled_since.get(key, now)
         progress = t.get("progress")
+        stuck = None
+        if group in WATCHED:
+            # The clock runs while progress stays the same, so a torrent that
+            # flips to "downloading" for a moment, or uploads a piece (which
+            # moves qBittorrent's last activity), keeps its time and does not
+            # end the alert only to start it again.
+            done = round(float(progress), 4) if isinstance(progress, (int, float)) else 0
+            since, before = stalled_since.get(key, (now, done))
+            since = since if done == before else now
+            if group in ("stalled", "metadata"):
+                since = min(since, stall_start(t, group) or now)
+                stuck = now - since
+            still[key] = (since, done)
         listed.append({
             "hash": key[:64], "name": str(t.get("name") or "")[:200], "state": str(t.get("state") or ""),
             "group": group, "category": str(t.get("category") or "")[:60],
             "progress": round(float(progress), 4) if isinstance(progress, (int, float)) else 0,
             "size": as_int(t.get("size")) or 0, "dlspeed": as_int(t.get("dlspeed")) or 0,
-            "eta": as_int(t.get("eta")), "stalled_for": stalled_for(t, group, now, still.get(key)),
+            "eta": as_int(t.get("eta")),
+            "stalled_for": stuck,
         })
     stalled_since.clear()
     stalled_since.update(still)
@@ -304,7 +322,7 @@ class Status:
         self.qbit = Reading()
         self.qbit_on = False
         self.session = QbitSession()
-        self.stalled_since: Dict[str, float] = {}
+        self.stalled_since: Dict[str, Tuple[float, float]] = {}   # hash -> (progress unchanged since, progress)
         self.health_since: Dict[str, float] = {}     # "app:source" -> first seen
         self.problem_since: Dict[str, float] = {}    # "app:item" -> first seen
         self.errored_since: Optional[float] = None

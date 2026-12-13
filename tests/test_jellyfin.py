@@ -163,6 +163,12 @@ def test_what_is_playing_and_how(c, fake):
     assert first["transcode"]["reasons"] == ["video codec not supported", "container bitrate exceeds limit"]
     assert second["item"]["subtitle"] == "1999" and second["paused"] is True and second["transcode"] is None
     assert second["method"] == "Direct play" and second["item"]["runtime"] == 7200
+    assert data["playing_at"] <= data["now"]
+    # A player that has not said where it is: unknown, not 0:00.
+    del fake.sessions[1]["PlayState"]["PositionTicks"]
+    asyncio.run(main.poll_jellyfin())
+    second = c.get("/api/jellyfin").json()["playing"][1]
+    assert second["position"] is None and second["paused"] is True
 
 
 def test_recently_added_groups_episodes_and_leaves_out_hidden_libraries(c, fake):

@@ -537,8 +537,12 @@ Alerts (`kind: "downloads"`):
   only shown);
 - queue items held for over an hour that need attention (a warning or error
   from the app, such as an import that is blocked), one alert per app;
-- downloads stalled, or fetching metadata, longer than the setting (6 hours by
-  default), one alert for all of them;
+- downloads stalled, or fetching metadata, with no progress for longer than the
+  setting (6 hours by default), one alert for all of them. A torrent's time
+  runs while its progress stays the same, so one that flips to downloading for
+  a moment keeps it. The alert ends once nothing has been stalled for 30
+  minutes. `stalled_alert` makes it `quiet` (on the Alerts page, sent to no
+  channel) or `off`;
 - torrents in the error or missing-files state for 10 minutes;
 - qBittorrent with no connection (`disconnected`) for 10 minutes;
 - an app or qBittorrent refusing the dashboard (a wrong key or login, or a
@@ -565,7 +569,7 @@ An app or qBittorrent being down is left to its entry in `services.json`.
     "titles": true, "stalled_hours": 6, "now": 1796897030.2 }
   ```
   `torrents` lists what is in error, stalled, fetching metadata, downloading, checking, queued or paused, in that order (at most 50); seeding and finished torrents are only counted. `problems` and `torrents` are `null` when download names are not shown to this account (`titles` false; admins only by default). `qbit` is `null` when qBittorrent is not set up.
-- **`GET /api/settings/downloads`** (admin): `{ "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr", "url": "http://192.168.0.10:8989", "enabled": true, "has_key": true }], "qbit": { "enabled": true, "url": "http://192.168.0.10:8080", "username": "admin", "has_password": true, "has_key": false }, "titles": "admins", "stalled_hours": 6 }`. `kind` is `sonarr`, `radarr`, `lidarr`, `readarr`, `whisparr`, `prowlarr` or `bazarr`; `titles` is `admins` or `everyone`.
+- **`GET /api/settings/downloads`** (admin): `{ "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr", "url": "http://192.168.0.10:8989", "enabled": true, "has_key": true }], "qbit": { "enabled": true, "url": "http://192.168.0.10:8080", "username": "admin", "has_password": true, "has_key": false }, "titles": "admins", "stalled_hours": 6, "stalled_alert": "notify" }`. `stalled_alert` is `notify`, `quiet` or `off`. `kind` is `sonarr`, `radarr`, `lidarr`, `readarr`, `whisparr`, `prowlarr` or `bazarr`; `titles` is `admins` or `everyone`.
 - **`PUT /api/settings/downloads`** (admin): `apps`, when present, replaces the whole list (at most 20); an app's `key` left out is kept while its kind stays the same. In `qbit`, a `password` or `key` left out is kept. Reads everything at once and records the change in the audit log (`downloads_changed`).
 - **`POST /api/downloads/test`** (admin): `{ "app": { "kind": "sonarr", "url": "...", "key": "...", "id": "sonarr" } }` (a blank key uses the saved one for that `id`) gives `{ "ok": true, "version": "4.0.15.2941", "warnings": 1, "queue": 2 }`; `{ "qbit": { "url": "...", "username": "...", "password": "...", "key": "..." } }` gives `{ "ok": true, "version": "v5.3.1", "connection": "connected", "torrents": 28 }`. `502` with the reason otherwise.
 
@@ -593,9 +597,10 @@ its entry in `services.json`.
                                  "reasons": ["video codec not supported"], "progress": null } }],
     "recent": [{ "id": "…", "type": "Episode", "title": "Show", "subtitle": "3 new episodes",
                  "poster": "…", "added": "2026-12-13T05:45:09Z", "count": 3 }],
+    "playing_at": 1796897020.4, "now": 1796897030.2,
     "url": "http://192.168.0.10:8096" }
   ```
-  `method` is `Direct play`, `Direct stream` or `Transcode`; `transcode` is `null` unless transcoding, and its `hardware` is `""` when the server transcodes in software. Times are in seconds. `playing` and `recent` are `null` when this account is not shown them (`shown` false); `url` is given to admins only.
+  `position` is `null` when the player has not reported where it is. `playing_at` is when the server read the sessions and `now` its clock when it answered, so the page moves positions on between reads. `method` is `Direct play`, `Direct stream` or `Transcode`; `transcode` is `null` unless transcoding, and its `hardware` is `""` when the server transcodes in software. Times are in seconds. `playing` and `recent` are `null` when this account is not shown them (`shown` false); `url` is given to admins only.
 - **`GET /api/jellyfin/posters/{id}`**: an item's poster (`/Items/{id}/Images/Primary`, 360 px high). Only posters of items the call above handed out to an account that may see them are served; anything else is `404`.
 - **`GET /api/settings/jellyfin`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:8096", "show": "admins", "hidden_libraries": ["…"], "has_key": true, "libraries": [{ "id": "…", "name": "Movies", "type": "movies" }] }`. `show` is `admins`, `everyone` or `off`; `hidden_libraries` are left out of Recently added.
 - **`PUT /api/settings/jellyfin`** (admin): the fields present change; a `key` left out is kept. Reads Jellyfin at once and records the change in the audit log (`jellyfin_changed`).
