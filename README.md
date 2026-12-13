@@ -114,6 +114,7 @@ sequenceDiagram
 ├── frontend/
 │   ├── index.html                # Devices and hardware monitoring view
 │   ├── services.html             # Self-hosted services health view
+│   ├── manifest.webmanifest      # Add to home screen on a phone (icons: icon-*.png)
 │   ├── css/
 │   │   ├── tokens.css            # Central design tokens: colours, typography, motion
 │   │   ├── base.css              # Reset, typography, utilities

@@ -405,6 +405,33 @@ the NAS pinging every 5 minutes): that one watches the NAS, this one the
 dashboard. The server needs to reach `hc-ping.com` (or your service) over
 HTTPS; nothing but the GET is sent.
 
+### 5.2e On Your Phone (Home Screen)
+Below 560 px wide the pages switch to a phone layout: the four sections move
+to a tab bar along the bottom and the top-bar buttons grow to finger size.
+The dashboard can also be added to the home screen, where it opens full screen
+with its own icon:
+
+- **iPhone (Safari):** Share → **Add to Home Screen**.
+- **Android (Chrome):** menu → **Add to Home screen** (or **Install app**).
+
+It must be opened over HTTPS for Android to offer *Install*. Sign in once in
+the installed app: on iPhone it keeps its own storage, apart from Safari's.
+Nothing is cached for offline use, so it always shows live data and needs the
+server to be reachable, as the browser does.
+
+Behind Authelia the manifest is fetched with Authelia's cookie, as the pages
+are. If the install option is missing or the icon comes out blank, let these
+files through without signing in (they hold nothing private), in Authelia's
+`access_control`:
+```yaml
+- domain: dash.example.com
+  resources:
+    - '^/manifest\.webmanifest$'
+    - '^/(icon-.*|apple-touch-icon|favicon.*)\.(png|svg)$'
+  policy: bypass
+```
+List it above the rule that covers the rest of the domain.
+
 ### 5.3 Firewall Rules (`ufw`)
 Only port 80/443 should be exposed externally. Port 8000 remains bound to `127.0.0.1`:
 ```bash
