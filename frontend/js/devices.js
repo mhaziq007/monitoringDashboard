@@ -35,6 +35,7 @@ let range = '6h';
 let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
 let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
 let hardwareWatch = {};   // hostname -> what it is watched for, from /api/inventory
+let ignoredUnits = {};    // hostname -> [systemd units that do not alert], from /api/settings/ignored-units
 let updateCheck = null;   // the latest "check now" request: { id, by, nodes }
 let checkRunning = false; // whether this tab last saw that request still running
 
@@ -996,7 +997,7 @@ function renderDrawer() {
             device.memory ? `${bytes(device.memory.used)} of ${bytes(device.memory.total)}` : '', 'ram')}`));
 
     parts.push(gpuSection(device), storageSection(device), drivesSection(device), hardwareSection(device),
-        networkSection(device));
+        unitsSection(device), networkSection(device));
     if (device.docker_containers?.length) {
         parts.push(containersSection(device));
     }
@@ -1128,6 +1129,50 @@ function hardwareSection(device) {
         problems.size ? `<span class="drive__count">${plural(problems.size, 'problem')}</span>` : 'learned from its reports');
 }
 
+/**
+ * systemd units in the "failed" state, as the agent reports them (Linux only).
+ * Each one alerts after a minute; admins can ignore a unit that is expected to fail.
+ */
+function unitsSection(device) {
+    const failed = Array.isArray(device.failed_units) ? device.failed_units : null;
+    const ignored = new Set(ignoredUnits[device.hostname] || []);
+    if (!failed || (!failed.length && !ignored.size)) return '';
+    const admin = isAdmin();
+    const button = (unit, ignore) => (admin
+        ? `<button type="button" class="link-btn link-btn--quiet" data-unit="${esc(unit)}" data-unit-ignore="${ignore}">`
+            + `${ignore ? 'Ignore' : 'Alert again'}</button>` : '');
+    const failedNames = new Set(failed.map((u) => u.unit));
+    const rows = failed.map((u) => {
+        const quiet = ignored.has(u.unit);
+        return `
+            <div class="hw-row unit-row"${quiet ? '' : ' data-tone="crit"'}>
+                <span class="hw-row__label" title="${esc(u.unit)}">${esc(u.unit)}</span>
+                <span class="hw-row__value">${quiet ? 'ignored' : 'failed'}</span>
+                <span class="hw-row__note">${esc(u.description || '')}</span>
+                ${button(u.unit, !quiet)}
+            </div>`;
+    });
+    [...ignored].filter((name) => !failedNames.has(name)).sort().forEach((name) => rows.push(`
+        <div class="hw-row unit-row">
+            <span class="hw-row__label" title="${esc(name)}">${esc(name)}</span>
+            <span class="hw-row__value">ignored</span>
+            <span class="hw-row__note">not failed now</span>
+            ${button(name, false)}
+        </div>`));
+    const alerting = failed.filter((u) => !ignored.has(u.unit)).length;
+    return section('Failed services', 'fa-gears', `<div class="hw-list">${rows.join('')}</div>`,
+        alerting ? `<span class="drive__count">${alerting} failed</span>` : 'systemd');
+}
+
+async function loadIgnoredUnits() {
+    try {
+        ignoredUnits = await getJson('/api/settings/ignored-units');
+        renderDrawer();
+    } catch (err) {
+        console.error('Ignored services request failed:', err);
+    }
+}
+
 async function loadHardware() {
     try {
         hardwareWatch = await getJson('/api/inventory');
@@ -1148,6 +1193,21 @@ async function changeHardware(path, method, body, failure) {
     }
 }
 
+async function setUnitIgnored(hostname, unit, ignored) {
+    try {
+        const response = await api('/api/settings/ignored-units', {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hostname, unit, ignored }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail || `the server answered ${response.status}`);
+        ignoredUnits = data;
+        renderDrawer();
+    } catch (err) {
+        toast(`Could not change ${unit}: ${err.message}`, { tone: 'crit' });
+    }
+}
+
 function wireHardwareActions() {
     document.getElementById('drawer-sections').addEventListener('click', (event) => {
         const accept = event.target.closest('[data-hw-accept]');
@@ -1160,6 +1220,13 @@ function wireHardwareActions() {
             if (window.confirm(`Accept ${openHost} with ${what}? It is then no longer alerted on.`)) {
                 changeHardware(`/api/inventory/${encodeURIComponent(openHost)}/accept`, 'POST', { item }, 'Could not accept the change');
             }
+            return;
+        }
+        const unit = event.target.closest('[data-unit]');
+        if (unit && openHost) {
+            const ignore = unit.dataset.unitIgnore === 'true';
+            if (ignore && !window.confirm(`Stop alerting when ${unit.dataset.unit} fails on ${openHost}?`)) return;
+            setUnitIgnored(openHost, unit.dataset.unit, ignore);
             return;
         }
         const memory = event.target.closest('[data-hw-memory]');
@@ -1395,6 +1462,7 @@ async function start() {
     loadDrives();
     loadUpdateCheck();
     loadHardware();
+    loadIgnoredUnits();
     wireHardwareActions();
     document.getElementById('updates-check').addEventListener('click', requestUpdateCheck);
     // Before the first reports arrive, so a disk set to "off" never alerts.

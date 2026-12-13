@@ -9,6 +9,7 @@ import { esc, uptime } from './format.js';
 import { startBackupPanel, loadBackup } from './backup-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
 import { startDrivesPanel } from './drives-panel.js';
+import { startHeartbeatPanel } from './heartbeat-panel.js';
 import { startNetChecksPanel } from './netchecks-panel.js';
 import { isAdmin } from './role.js';
 
@@ -36,6 +37,7 @@ const ICONS = {
     hardware: 'fa-microchip',
     clock: 'fa-clock',
     reboot: 'fa-rotate-right',
+    unit: 'fa-gears',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -274,6 +276,7 @@ async function start() {
     startDrivesPanel();
     startNetChecksPanel();
     if (isAdmin()) {
+        startHeartbeatPanel();
         startBackupPanel();
         startAgentKeyPanel();
     }

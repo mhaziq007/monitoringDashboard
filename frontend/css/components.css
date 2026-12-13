@@ -2192,3 +2192,7 @@ body.is-arranging * {
 
 .hw-row[data-tone='crit'] :is(.hw-row__label, .hw-row__value, .hw-row__note) { color: var(--crit); }
 .hw-row[data-tone='warn'] :is(.hw-row__value, .hw-row__note) { color: var(--warn); }
+
+/* Failed systemd units (devices.js unitsSection): the unit name is what matters, so it wraps. */
+.unit-row { grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr) auto; }
+.unit-row .hw-row__label { white-space: normal; overflow-wrap: anywhere; }
