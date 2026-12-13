@@ -70,7 +70,9 @@ graph TD
   - Background asynchronous check for OS packages needing update (every 4 hours).
 - Payload is compiled into a lightweight JSON object and submitted via an HTTP `POST` request to `/api/report` containing the `X-Agent-Key` header.
 
-### Step 2: Ingestion & Enrichment (`main.py`)
+### Step 2: Ingestion & Enrichment (`api_nodes.py`, `main.py`)
+`main.py` holds the app, its shared state (devices, the alert engine, settings helpers) and the background loops. The HTTP endpoints are split by area into `api_accounts.py`, `api_alerts.py`, `api_checks.py`, `api_backups.py` and `api_nodes.py`; each reads that shared state from `main` when a request comes in (as `main.devices`, `main.DB_PATH`, ...), so whatever replaces it, a restart or a test, is seen.
+
 1. **Authentication**: The server validates the incoming `X-Agent-Key` against the master key in the SQLite `settings` table.
 2. **Enrichment**:
    - `last_seen` timestamp is updated to `time.time()`.

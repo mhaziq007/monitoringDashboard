@@ -104,7 +104,8 @@ sequenceDiagram
 │   ├── homelab-agent.service     # Systemd service unit template for Linux
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
-│   ├── main.py                   # FastAPI server, background workers & static file server
+│   ├── main.py                   # FastAPI app, shared state, background workers & static file server
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, nodes
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
 │   ├── homelab-dashboard.service # Systemd service unit template for central server
