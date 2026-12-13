@@ -1,4 +1,4 @@
-"""Check-ins, backups of this database and the agent key.
+"""Check-ins, backups of this database, the agent key, and Backrest (backrest.py).
 
 Endpoints only: shared state and helpers live in main.py and are read
 from it at call time.
@@ -15,8 +15,10 @@ from fastapi import APIRouter, Request, HTTPException, Depends
 from fastapi.responses import FileResponse, PlainTextResponse
 from starlette.background import BackgroundTask
 
+import backrest
 import backups
 import checkins
+from apiclient import clean_url
 
 import main
 
@@ -201,3 +203,82 @@ async def rotate_agent_key(payload: dict, request: Request, current_user: str = 
     main.old_key_hosts.clear()
     main.old_key_hosts.update(main.devices)
     return {"agent_auth_key": new_key, **await asyncio.to_thread(agent_key_status, time.time())}
+
+
+# --- Backrest (backrest.py) -------------------------------------------------------------
+
+@router.get("/api/backrest")
+async def get_backrest(current_user: str = Depends(main.get_current_user)):
+    """Each backup plan's last run, last good backup and 30 days, as last read."""
+    settings = await asyncio.to_thread(backrest.read_settings, main.DB_PATH)
+    admin = main.user_role(current_user) == "admin"
+    return {"status": main.backrest_status.public(), "plans": main.backrest_status.plans,
+            "stale_hours": settings["stale_hours"], "now": time.time(),
+            "url": settings["url"] if admin and backrest.ready(settings) else ""}
+
+
+def _backrest_fields(payload: dict) -> dict:
+    out = {}
+    if "url" in payload:
+        try:
+            out["url"] = clean_url(payload["url"], "Backrest")
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+    if "username" in payload:
+        out["username"] = str(payload["username"] or "").strip()[:100]
+    if payload.get("password") is not None:
+        if not isinstance(payload["password"], str) or len(payload["password"]) > 256:
+            raise HTTPException(status_code=400, detail="that password is too long")
+        out["password"] = payload["password"]
+    if "enabled" in payload:
+        if not isinstance(payload["enabled"], bool):
+            raise HTTPException(status_code=400, detail="enabled must be true or false")
+        out["enabled"] = payload["enabled"]
+    if "stale_hours" in payload:
+        hours = payload["stale_hours"]
+        if not isinstance(hours, int) or isinstance(hours, bool) or not 2 <= hours <= 24 * 31:
+            raise HTTPException(status_code=400, detail="stale_hours must be 2 to 744")
+        out["stale_hours"] = hours
+    return out
+
+
+@router.get("/api/settings/backrest")
+async def get_backrest_settings(current_user: str = Depends(main.require_admin)):
+    return backrest.public_settings(await asyncio.to_thread(backrest.read_settings, main.DB_PATH))
+
+
+@router.put("/api/settings/backrest")
+async def set_backrest_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
+    """{"enabled", "url", "username", "password", "stale_hours"}: the fields
+    present change. A password left out or null keeps the stored one."""
+    change = _backrest_fields(payload)
+    async with main._backrest_settings_lock:
+        def apply():
+            settings = backrest.read_settings(main.DB_PATH)
+            changed = [k for k, v in change.items() if settings.get(k) != v]
+            settings.update(change)
+            backrest.write_settings(main.DB_PATH, settings)
+            return settings, changed
+        settings, changed = await asyncio.to_thread(apply)
+    if changed:
+        await main.audit_event(request, "backrest_changed", username=current_user, actor=current_user,
+                               detail=", ".join("alert after" if k == "stale_hours" else k for k in changed))
+        await main.poll_backrest()
+    return backrest.public_settings(settings)
+
+
+@router.post("/api/backrest/test")
+async def test_backrest(payload: dict, current_user: str = Depends(main.require_admin)):
+    """Try Backrest with the typed address and login, or the saved ones for
+    any left blank: {"ok": true, "plans": 3, "failing": 0}."""
+    typed = _backrest_fields({k: payload[k] for k in ("url", "username", "password") if payload.get(k)})
+    settings = {**await asyncio.to_thread(backrest.read_settings, main.DB_PATH), **typed}
+    if not settings["url"]:
+        raise HTTPException(status_code=400, detail="Enter Backrest's address first")
+    try:
+        plans = await asyncio.to_thread(backrest.fetch_plans, settings["url"], settings["username"],
+                                        settings["password"])
+    except backrest.ApiError as e:
+        raise HTTPException(status_code=502, detail=f"Backrest: {e}")
+    return {"ok": True, "plans": len(plans), "failing": sum(1 for p in plans if backrest.failed(p))}
+

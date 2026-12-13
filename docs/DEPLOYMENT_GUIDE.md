@@ -446,6 +446,55 @@ everyone signed in, or no one. Viewers always see the library figures and the
 queues. Photos are fetched through the dashboard, which serves only the ones it
 picked, so the Media page cannot be used to browse the library.
 
+### 5.2c-3 Downloads: the Arr apps and qBittorrent (the Media page)
+Under **Settings → Downloads**, pick an app, **Add** it, and fill in its address
+and API key:
+
+- **Sonarr, Radarr, Lidarr, Readarr, Whisparr, Prowlarr**: the key is under
+  **Settings → General → Security → API Key** in each app.
+- **Bazarr**: **Settings → General → Security → API Key**.
+
+The plug button tests a row before you save. For **qBittorrent**, enter the
+Web UI address and its user name and password, or, on 5.2 and later, an API
+key from **Options → Web UI** instead. Leave both blank if qBittorrent skips
+the login for the dashboard's address ("Bypass authentication for clients in
+whitelisted IP subnets").
+
+**Alert on a download stalled for** sets when a stalled download, or one stuck
+fetching metadata, alerts (6 hours by default). **Download names show to**
+decides who sees torrent and queue item names: admins only (the default) or
+everyone signed in. Viewers always see the counts, speeds and each app's health.
+
+### 5.2c-4 Jellyfin (the Media page)
+In Jellyfin, open **Dashboard → API Keys** and add a key named after the
+dashboard. Under **Settings → Jellyfin**, enter the address you open Jellyfin
+at (e.g. `http://192.168.0.10:8096`), paste the key, test and save. Once saved,
+you can leave libraries out of Recently added (a private one, say).
+
+**What is playing and what was added shows to** is admins only by default;
+viewers then see the library counts only. Posters are fetched through the
+dashboard, which serves only the items it is showing.
+
+### 5.2c-5 Backrest (the Health page)
+Under **Settings → Backrest**, enter the address you open Backrest at (e.g.
+`http://192.168.0.10:9898`). If Backrest asks for a login, add a user name and
+password (a Backrest user of its own for the dashboard is best). **Alert when a
+scheduled plan has no good backup for** sets the age alert (36 hours by default, for a
+daily backup); plans without a schedule are not checked for age. A failed
+backup alerts at once.
+
+The other way is a check-in (see the README's *Check-ins for backups and
+scheduled jobs*): in the plan, add a **Command** hook on *Snapshot success*
+that calls the check-in's ping URL, and one on *Snapshot error* that calls it
+with `/fail`. That needs no address or login in the dashboard, but tells you
+nothing beyond "on time or not" and works plan by plan.
+
+All three keep their addresses, keys and passwords in the dashboard's
+database (`history.db`), never in a file in the repository, and never send a
+key or password to a browser. As with Immich, point each at the app directly
+over the LAN or tailnet, not through Authelia or another login page in front of
+it: the dashboard would get the login page (the test says so).
+
 ### 5.2d Heartbeat (who watches the dashboard)
 The dashboard cannot tell you it is down, so let an outside service do it.
 On [healthchecks.io](https://healthchecks.io) (the free plan is enough), add a

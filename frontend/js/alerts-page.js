@@ -39,6 +39,10 @@ const ICONS = {
     tailscale: 'fa-network-wired',
     ctrmem: 'fa-memory',
     oom: 'fa-memory',
+    immich: 'fa-images',
+    downloads: 'fa-download',
+    jellyfin: 'fa-play',
+    backup: 'fa-box-archive',
 };
 
 const $ = (id) => document.getElementById(id);

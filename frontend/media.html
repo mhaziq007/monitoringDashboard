@@ -64,41 +64,88 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Media</h1>
-            <p class="page-head__sub backup__status" id="im-status">Loading…</p>
+            <p class="page-head__sub">Photos, what is playing, and what is downloading.</p>
         </div>
         <a class="check-block__link" href="settings.html#immich" data-admin>Settings</a>
     </div>
 
-    <div class="media" id="media">
-        <figure class="frame" id="frame" hidden>
-            <div class="frame__stage" id="frame-stage"></div>
-            <figcaption class="frame__bar">
-                <span class="frame__caption" id="frame-caption"></span>
-                <span class="frame__controls">
-                    <a class="icon-btn" id="frame-open" target="_blank" rel="noopener" title="Open in Immich" aria-label="Open in Immich" hidden>
-                        <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
-                    <button class="icon-btn" id="frame-pause" type="button" title="Pause" aria-label="Pause" aria-pressed="false">
-                        <i class="fa-solid fa-pause"></i></button>
-                    <button class="icon-btn" id="frame-next" type="button" title="Next photo" aria-label="Next photo">
-                        <i class="fa-solid fa-forward-step"></i></button>
-                </span>
-            </figcaption>
-        </figure>
+    <p class="media-empty" id="media-empty" hidden>Nothing is connected yet.
+        <span data-admin>Connect Immich, Jellyfin, the Arr apps or qBittorrent under <a href="settings.html#immich">Settings</a>.</span></p>
 
-        <section class="media__facts" aria-label="Library">
-            <dl class="lib" id="lib"></dl>
-            <div class="store" id="store" hidden>
-                <div class="store__head"><span>Storage</span><span id="store-figure"></span></div>
-                <div class="meter meter--lg"><span class="meter__fill" id="store-fill"></span></div>
+    <section class="health-block" aria-labelledby="im-title" id="im-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="im-title">Photos</h2>
+                <p class="section-head__sub backup__status" id="im-status">Loading…</p>
             </div>
-            <ul class="media__notes" id="im-notes"></ul>
-        </section>
-    </div>
+        </div>
+        <div class="media" id="media">
+            <figure class="frame" id="frame" hidden>
+                <div class="frame__stage" id="frame-stage"></div>
+                <figcaption class="frame__bar">
+                    <span class="frame__caption" id="frame-caption"></span>
+                    <span class="frame__controls">
+                        <a class="icon-btn" id="frame-open" target="_blank" rel="noopener" title="Open in Immich" aria-label="Open in Immich" hidden>
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i></a>
+                        <button class="icon-btn" id="frame-pause" type="button" title="Pause" aria-label="Pause" aria-pressed="false">
+                            <i class="fa-solid fa-pause"></i></button>
+                        <button class="icon-btn" id="frame-next" type="button" title="Next photo" aria-label="Next photo">
+                            <i class="fa-solid fa-forward-step"></i></button>
+                    </span>
+                </figcaption>
+            </figure>
+
+            <section class="media__facts" aria-label="Library">
+                <dl class="lib" id="lib"></dl>
+                <div class="store" id="store" hidden>
+                    <div class="store__head"><span>Storage</span><span id="store-figure"></span></div>
+                    <div class="meter meter--lg"><span class="meter__fill" id="store-fill"></span></div>
+                </div>
+                <ul class="media__notes" id="im-notes"></ul>
+            </section>
+        </div>
+    </section>
+
+    <section class="health-block" aria-labelledby="jf-title" id="jf-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="jf-title">Playing now</h2>
+                <p class="section-head__sub backup__status" id="jf-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="jf-open" target="_blank" rel="noopener" hidden>Open Jellyfin</a>
+        </div>
+        <div class="playing" id="jf-playing"></div>
+    </section>
+
+    <section class="health-block" aria-labelledby="dl-title" id="dl-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="dl-title">Downloads</h2>
+                <p class="section-head__sub backup__status" id="dl-status">Loading…</p>
+            </div>
+        </div>
+        <div class="qb" id="qb" hidden>
+            <div class="qb__strip" id="qb-strip"></div>
+            <div class="qb__list" id="qb-list"></div>
+            <p class="field__hint" id="qb-more" hidden></p>
+        </div>
+        <div class="arr" id="arr"></div>
+    </section>
+
+    <section class="health-block" aria-labelledby="jf-recent-title" id="jf-recent-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="jf-recent-title">Recently added</h2>
+                <p class="section-head__sub backup__status" id="jf-counts"></p>
+            </div>
+        </div>
+        <div class="posters" id="jf-recent"></div>
+    </section>
 
     <section class="health-block" aria-labelledby="q-title" id="q-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="q-title">Job queues</h2>
+                <h2 class="section-head__title" id="q-title">Immich job queues</h2>
                 <p class="section-head__sub backup__status" id="q-status"></p>
             </div>
         </div>
@@ -110,7 +157,7 @@
 <footer class="foot">
     <div class="foot__inner shell">
         <span>Wyrmwatch</span>
-        <span>Immich read every 2 minutes, a new photo every 30 seconds</span>
+        <span>A new photo every 30 seconds; Jellyfin every 30, downloads every minute</span>
     </div>
 </footer>
 

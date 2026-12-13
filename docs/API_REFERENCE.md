@@ -522,6 +522,114 @@ count). Immich being down is left to its entry in `services.json`.
 - **`POST /api/immich/test`** (admin): `{ "url": "...", "key": "..." }`, either blank for the saved one: `{ "ok": true, "version": "3.4.2", "notes": [], "photos": true }`, or `502` with the reason (the key refused, unreachable, a redirect to a login page).
 
 
+### 3.3e-3 Downloads: the Arr apps and qBittorrent
+Every minute the server reads each Arr app saved under Settings (Sonarr, Radarr
+and Whisparr on `/api/v3`; Lidarr, Readarr and Prowlarr on `/api/v1`; Bazarr on
+`/api/system`) with its API key: its version (`/system/status`), its health
+checks (`/health`) and, except Prowlarr and Bazarr, its queue (`/queue`, up to
+200 items). It reads qBittorrent's Web API (`/api/v2`) with its login, or an API
+key on 5.2 and later: the version, transfer speeds, connection state and torrents.
+Addresses, keys and passwords live in the database and never reach a browser.
+
+Alerts (`kind: "downloads"`):
+- an app's health warning or error lasting 15 minutes, one alert per check
+  (`crit` for an error, else `warn`; notices and "an update is available" are
+  only shown);
+- queue items held for over an hour that need attention (a warning or error
+  from the app, such as an import that is blocked), one alert per app;
+- downloads stalled, or fetching metadata, longer than the setting (6 hours by
+  default), one alert for all of them;
+- torrents in the error or missing-files state for 10 minutes;
+- qBittorrent with no connection (`disconnected`) for 10 minutes;
+- an app or qBittorrent refusing the dashboard (a wrong key or login, or a
+  redirect to a login page) for 10 minutes.
+
+An app or qBittorrent being down is left to its entry in `services.json`.
+
+- **`GET /api/downloads`** (any account):
+  ```json
+  { "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr",
+               "status": { "ok": true, "error": "", "checked": 1796897022.1 }, "version": "4.0.15.2941",
+               "health": [{ "source": "IndexerStatusCheck", "type": "warning", "message": "Indexers unavailable …",
+                            "wiki": "https://wiki.servarr.com/…" }],
+               "queue": { "total": 2, "problem_count": 1,
+                          "problems": [{ "id": "1", "title": "Show.S02E01.720p", "state": "importBlocked",
+                                         "message": "No files found are eligible for import …" }] } }],
+    "qbit": { "status": { "ok": true, "error": "", "checked": 1796897022.1 }, "version": "v5.3.1",
+              "connection": "connected", "dl_speed": 5000000, "up_speed": 420000,
+              "counts": { "downloading": 2, "metadata": 1, "stalled": 1, "queued": 1, "paused": 0,
+                          "seeding": 23, "done": 0, "checking": 0, "errored": 0 },
+              "listed_total": 5,
+              "torrents": [{ "hash": "…", "name": "…", "state": "stalledDL", "group": "stalled", "category": "movies",
+                             "progress": 0.37, "size": 0, "dlspeed": 0, "eta": 8640000, "stalled_for": 112039 }] },
+    "titles": true, "stalled_hours": 6, "now": 1796897030.2 }
+  ```
+  `torrents` lists what is in error, stalled, fetching metadata, downloading, checking, queued or paused, in that order (at most 50); seeding and finished torrents are only counted. `problems` and `torrents` are `null` when download names are not shown to this account (`titles` false; admins only by default). `qbit` is `null` when qBittorrent is not set up.
+- **`GET /api/settings/downloads`** (admin): `{ "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr", "url": "http://192.168.0.10:8989", "enabled": true, "has_key": true }], "qbit": { "enabled": true, "url": "http://192.168.0.10:8080", "username": "admin", "has_password": true, "has_key": false }, "titles": "admins", "stalled_hours": 6 }`. `kind` is `sonarr`, `radarr`, `lidarr`, `readarr`, `whisparr`, `prowlarr` or `bazarr`; `titles` is `admins` or `everyone`.
+- **`PUT /api/settings/downloads`** (admin): `apps`, when present, replaces the whole list (at most 20); an app's `key` left out is kept while its kind stays the same. In `qbit`, a `password` or `key` left out is kept. Reads everything at once and records the change in the audit log (`downloads_changed`).
+- **`POST /api/downloads/test`** (admin): `{ "app": { "kind": "sonarr", "url": "...", "key": "...", "id": "sonarr" } }` (a blank key uses the saved one for that `id`) gives `{ "ok": true, "version": "4.0.15.2941", "warnings": 1, "queue": 2 }`; `{ "qbit": { "url": "...", "username": "...", "password": "...", "key": "..." } }` gives `{ "ok": true, "version": "v5.3.1", "connection": "connected", "torrents": 28 }`. `502` with the reason otherwise.
+
+### 3.3e-4 Jellyfin
+The server reads [Jellyfin](https://jellyfin.org) (10.x) with an API key: who is
+playing what every 30 seconds (`/Sessions`, sessions active in the last 16
+minutes that have something playing), and every 10 minutes the library counts
+(`/Items/Counts`), its libraries (`/Library/VirtualFolders`) and the 12 most
+recently added items (episodes of one show grouped). Alerts (`kind: "jellyfin"`,
+warn): Jellyfin refusing the key for 10 minutes. Jellyfin being down is left to
+its entry in `services.json`.
+
+- **`GET /api/jellyfin`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "version": "10.11.4", "server": "media-box",
+    "counts": { "movies": 812, "series": 141, "episodes": 9321, "albums": null, "songs": null, "books": null },
+    "shown": true,
+    "playing": [{ "session": "…", "user": "alex", "client": "Jellyfin Web", "device": "Firefox",
+                  "item": { "id": "…", "type": "Episode", "title": "Show", "subtitle": "S02E02 · Name",
+                            "poster": "…", "runtime": 2820.0 },
+                  "position": 1310.0, "paused": false, "method": "Transcode",
+                  "transcode": { "video_direct": false, "audio_direct": true, "video_codec": "h264",
+                                 "audio_codec": "aac", "height": 1080, "bitrate": null, "hardware": "vaapi",
+                                 "reasons": ["video codec not supported"], "progress": null } }],
+    "recent": [{ "id": "…", "type": "Episode", "title": "Show", "subtitle": "3 new episodes",
+                 "poster": "…", "added": "2026-12-13T05:45:09Z", "count": 3 }],
+    "url": "http://192.168.0.10:8096" }
+  ```
+  `method` is `Direct play`, `Direct stream` or `Transcode`; `transcode` is `null` unless transcoding, and its `hardware` is `""` when the server transcodes in software. Times are in seconds. `playing` and `recent` are `null` when this account is not shown them (`shown` false); `url` is given to admins only.
+- **`GET /api/jellyfin/posters/{id}`**: an item's poster (`/Items/{id}/Images/Primary`, 360 px high). Only posters of items the call above handed out to an account that may see them are served; anything else is `404`.
+- **`GET /api/settings/jellyfin`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:8096", "show": "admins", "hidden_libraries": ["…"], "has_key": true, "libraries": [{ "id": "…", "name": "Movies", "type": "movies" }] }`. `show` is `admins`, `everyone` or `off`; `hidden_libraries` are left out of Recently added.
+- **`PUT /api/settings/jellyfin`** (admin): the fields present change; a `key` left out is kept. Reads Jellyfin at once and records the change in the audit log (`jellyfin_changed`).
+- **`POST /api/jellyfin/test`** (admin): `{ "url": "...", "key": "..." }`, either blank for the saved one: `{ "ok": true, "version": "10.11.4", "server": "media-box", "playing": 1, "libraries": [{ "id": "…", "name": "Movies", "type": "movies" }] }`, or `502` with the reason.
+
+### 3.3e-5 Backrest
+Every 5 minutes the server asks [Backrest](https://github.com/garethgeorge/backrest)
+(1.x) for its summary dashboard (`POST /v1.Backrest/GetSummaryDashboard`), with
+HTTP basic auth when a user name is saved. For each plan it shows the last
+backup, the last good one, the next, and the last 30 days.
+
+Alerts (`kind: "backup"`): a plan whose last finished backup failed (`crit`,
+one per plan); a scheduled plan with no good backup for longer than the setting
+(36 hours by default, `warn`); Backrest refusing the login for 10 minutes
+(`warn`). Plans with no schedule are not checked for age.
+
+- **`GET /api/backrest`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "plans": [{ "id": "docker-volumes",
+                "last": { "time": 1796366709.0, "duration": 90.0, "status": "success", "bytes_added": 1048576 },
+                "last_finished": { "…": "as last, the latest backup that has finished" },
+                "last_good": 1796366709.0, "next": 1796900000.0,
+                "ok_30d": 29, "warning_30d": 1, "failed_30d": 0, "snapshots": 90,
+                "bytes_added_avg": 524288, "protected": 48000000000,
+                "history": [{ "day": 1794268800.0, "state": "ok", "overdue": false }] }],
+    "stale_hours": 36, "now": 1796897030.2, "url": "http://192.168.0.10:9898" }
+  ```
+  `status` is `success`, `warning`, `error`, `running`, `pending`, `cancelled` or `unknown`; `history[].state` is `ok`, `warning`, `failed` or `none`. `url` is given to admins only.
+- **`GET /api/settings/backrest`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:9898", "username": "", "has_password": false, "stale_hours": 36 }`.
+- **`PUT /api/settings/backrest`** (admin): the fields present change; a `password` left out is kept. `stale_hours` is 2 to 744. Reads Backrest at once and records the change in the audit log (`backrest_changed`).
+- **`POST /api/backrest/test`** (admin): `{ "url": "...", "username": "...", "password": "..." }`, blank for the saved ones: `{ "ok": true, "plans": 4, "failing": 1 }`, or `502` with the reason.
+
+
 ### 3.3f Check for Updates Now
 Asks every node to check its OS packages and container images at once, rather
 than waiting for its next scheduled check. The request goes back to each agent
@@ -723,7 +831,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 
