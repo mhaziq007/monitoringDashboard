@@ -10,6 +10,9 @@ Wyrmwatch frontend is built entirely with **Vanilla JavaScript (ES6 Modules)**, 
 frontend/
 ├── index.html            # Main Devices & Hardware Monitoring Page
 ├── services.html         # Self-Hosted Web Services Health Page
+├── alerts.html           # Open alerts, history, and check results (drives, DNS, certificates, VPN, Tailscale)
+├── security.html         # Sessions, sign-ins, CrowdSec, audit log
+├── settings.html         # Every form that changes a setting, one section each, with a sidebar (admins only)
 ├── manifest.webmanifest  # Add to home screen: name, start page, icons (icon-*.png)
 ├── css/
 │   ├── tokens.css        # Core design tokens: colors, spacing, typography, motion
@@ -24,12 +27,16 @@ frontend/
     ├── auth.js           # First-run admin setup overlay & sign-in / sign-out; sets the role
     ├── role.js           # admin or viewer: elements marked data-admin are hidden from viewers
     ├── account.js        # Account dialog: own username/password; Users section for admins
-    ├── shell.js          # Shared topbar header, agent key copy-to-clipboard, SSE link state
+    ├── shell.js          # Shared topbar header, agent key copy button (Settings), SSE link state
     ├── stream.js         # Resilient EventSource client with exponential backoff
     ├── charts.js         # High-DPI Canvas sparklines & interactive power trend chart
     ├── toast.js          # Notification toasts & synthesized Web Audio API alarm chime
     ├── devices.js        # Controller for index.html (grid, drawer, alert triggers)
-    └── services-page.js  # Controller for services.html (categorized grid, summary stats)
+    ├── services-page.js  # Controller for services.html (category board, uptime strips, check-ins)
+    ├── alerts-page.js    # Controller for alerts.html (lists; same-kind sets of 4+ fold into one row)
+    ├── settings-page.js  # Controller for settings.html: starts each section's settings module
+    └── *-panel.js        # One per area (CrowdSec, Scrutiny, DNS and certificates, heartbeat, backup, ...):
+                          #   a status start function for its page and a form start function for Settings
 ```
 
 **No inline scripts.** The server's Content-Security-Policy allows scripts only
@@ -43,6 +50,13 @@ tools wrap under their titles. The pages use `viewport-fit=cover`, so anything
 fixed to an edge pads itself with `env(safe-area-inset-*)`. There is no service
 worker: nothing is cached for offline use, which keeps sign-in and the live
 stream simple.
+
+**Status here, settings there.** Pages show state; every form that changes a
+setting lives on `settings.html`, one `.set` section per area, linked from the
+sidebar by anchor (`#crowdsec`, `#scrutiny`, ...). A page that needs one links
+to it (`settings.html#dns`) rather than opening a form in place. A new
+integration gets its status block on the page where it is read and its section
+on Settings.
 
 **Read-only accounts.** After sign-in `auth.js` puts the role on
 `<html data-role="admin|viewer">`. Mark anything that changes a setting or shows

@@ -1,6 +1,6 @@
-/* CrowdSec section of the Security page: the bans CrowdSec holds, new bans per
-   hour, and the settings that connect the dashboard to its local API.
-   Admins only (the server refuses everyone else). */
+/* CrowdSec: the bans CrowdSec holds and new bans per hour (the Security
+   page), and the settings that connect the dashboard to its local API (the
+   Settings page). Admins only (the server refuses everyone else). */
 
 import { api, getJson } from './api.js';
 import { esc, ago } from './format.js';
@@ -10,7 +10,6 @@ const $ = (id) => document.getElementById(id);
 const FIRST_ROWS = 20;   // rows drawn in the bans table at first; the filter searches all the server sent
 
 let data = null;
-let formOpen = false;
 let shown = FIRST_ROWS;
 
 function left(until) {
@@ -45,9 +44,9 @@ function renderState() {
         label.textContent = 'Checking';
     }
     el.title = status.error || (status.checked ? `Checked ${ago(Date.now() / 1000 - status.checked)}` : '');
-    $('cs-sub').textContent = status.configured && status.ok === false
-        ? `Could not read bans: ${status.error}`
-        : 'Bans CrowdSec has made on this server';
+    $('cs-sub').textContent = !status.configured ? 'Not connected. Connect it under Settings.'
+        : status.ok === false ? `Could not read bans: ${status.error}`
+            : 'Bans CrowdSec has made on this server';
 }
 
 /** New bans per hour: one accent bar per hour, a tooltip on each. */
@@ -133,8 +132,6 @@ function render() {
     $('cs-stats').hidden = !live;
     $('cs-main').hidden = !live;
     $('cs-scenarios-panel').hidden = !live;
-    // Not set up yet: the settings are the whole section.
-    $('cs-form').hidden = !(formOpen || !data.status.configured);
     if (!live) return;
 
     $('cs-active').textContent = String(data.active);
@@ -169,9 +166,7 @@ function formStatus(message, ok = false) {
 
 async function load() {
     try {
-        const first = data === null;
         data = await getJson('/api/crowdsec');
-        if (first) fillForm();
         render();
     } catch (err) {
         console.error('CrowdSec request failed:', err);
@@ -187,16 +182,16 @@ async function send(path, method, body) {
     return json;
 }
 
-function mountForm() {
-    $('cs-settings-btn').addEventListener('click', () => {
-        formOpen = !formOpen || !data?.status.configured;
-        formStatus('');
-        if (data) {
-            fillForm();
-            render();
-        }
-    });
+async function loadForm() {
+    try {
+        data = await getJson('/api/crowdsec');
+        fillForm();
+    } catch (err) {
+        console.error('CrowdSec request failed:', err);
+    }
+}
 
+function mountForm() {
     $('cs-test').addEventListener('click', async () => {
         formStatus('Testing…', true);
         try {
@@ -217,16 +212,20 @@ function mountForm() {
             formStatus(err.message);
             return;
         }
-        formOpen = false;
         formStatus('');
         toast('CrowdSec settings saved', { tone: 'ok' });
-        data = null;   // refill the form from what was saved
-        await load();
+        await loadForm();   // refill the form from what was saved
     });
 }
 
-export function startCrowdsec() {
+/** The Settings page: where CrowdSec's local API is, and its bouncer key. */
+export function startCrowdsecSettings() {
     mountForm();
+    loadForm();
+}
+
+/** The Security page: the bans. */
+export function startCrowdsec() {
     mountBarTips();
     $('cs-search').addEventListener('input', () => {
         shown = FIRST_ROWS;

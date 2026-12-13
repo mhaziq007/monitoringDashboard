@@ -312,7 +312,7 @@ sudo ./scripts/restore.sh /tmp/homelab-dashboard-2026-12-13.db.gz
 Everything since the backup was made is lost: history, alerts, and accounts or
 settings changed since. Browsers signed in after the backup must sign in
 again. Agents keep reporting unless the agent key was rotated since; if it
-was, copy the key again from the top bar. Delete the kept
+was, copy the key again from **Settings → Agent key**. Delete the kept
 `history.db.before-restore-*` file once you are happy.
 
 ### 5.2 Exposing the Dashboard on the Internet
@@ -366,7 +366,7 @@ page can show its bans:
    ```bash
    sudo cscli bouncers add homelab-dashboard
    ```
-2. On the Security page, open **CrowdSec → Settings**, enter the local API URL
+2. Open **Settings → CrowdSec**, enter the local API URL
    and the key, **Test the connection**, tick **Read bans from CrowdSec** and
    save. On the same machine the URL is usually `http://127.0.0.1:8080`
    (`sudo cscli config show --key Config.API.Server.ListenURI` shows the port).
@@ -411,8 +411,8 @@ service's environment to use a database somewhere else.
 
 ### 5.2c Drive Health (Scrutiny)
 SMART data is collected by [Scrutiny](https://github.com/AnalogJ/scrutiny),
-which the dashboard reads; keep it running. On the **Alerts** page, open
-**Drive health → Connect Scrutiny**, enter the address of Scrutiny's web page
+which the dashboard reads; keep it running. Under
+**Settings → Scrutiny**, enter the address of Scrutiny's web page
 (e.g. `http://192.168.0.105:8080`), test, and save. Scrutiny's API has no login
 of its own, so keep it on the LAN or tailnet, not behind Authelia: the
 dashboard would get the login page instead (the test says so).
@@ -432,8 +432,8 @@ alert, just not under a node.
 The dashboard cannot tell you it is down, so let an outside service do it.
 On [healthchecks.io](https://healthchecks.io) (the free plan is enough), add a
 check with a **period of 1 minute** and a **grace time of 5 minutes**, and give
-it an email or phone integration that does not go through this dashboard. On
-the **Alerts** page, open **Heartbeat → Set up the heartbeat**, paste the
+it an email or phone integration that does not go through this dashboard. Under
+**Settings → Heartbeat**, paste the
 check's ping URL, send a test ping, tick **Send the heartbeat** and save.
 
 The ping only goes out after a full round of alert checks, so the check also

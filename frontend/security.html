@@ -38,13 +38,10 @@
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
             <a class="nav__link is-active" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
+            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
         </nav>
 
         <div class="topbar__right">
-            <button class="key-chip" id="agent-key" type="button" data-admin title="Copy the agent auth key" hidden>
-                <i class="fa-solid fa-key"></i>
-                <span class="key-chip__value" id="agent-key-value">——</span>
-            </button>
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
             </button>
@@ -85,6 +82,7 @@
         </div>
     </div>
     <div class="alert-list" id="sessions-list"></div>
+    <button type="button" class="btn btn--quiet btn--small alerts-more" id="sessions-more" hidden></button>
 
     <!-- Where addresses come from, looked up on this server (js/geo-panel.js, js/world-map.js). -->
     <section data-admin aria-labelledby="geo-title">
@@ -138,9 +136,7 @@
             </div>
             <div class="section-head__tools">
                 <span class="status" id="cs-state" data-state="offline"><i class="status__dot"></i><span>Not set up</span></span>
-                <button type="button" class="btn btn--quiet btn--small" id="cs-settings-btn">
-                    <i class="fa-solid fa-gear"></i>Settings
-                </button>
+                <a class="btn btn--quiet btn--small" href="settings.html#crowdsec">Settings</a>
             </div>
         </div>
 
@@ -213,51 +209,6 @@
                     <div class="settings__body" id="cs-scenarios"></div>
                 </div>
 
-                <form class="panel settings" id="cs-form" autocomplete="off" hidden>
-                    <div class="panel__head">
-                        <div>
-                            <div class="panel__title">Connect CrowdSec</div>
-                            <div class="panel__sub">The dashboard reads bans from CrowdSec's local API with a read-only bouncer key.</div>
-                        </div>
-                    </div>
-                    <div class="settings__body">
-                        <ol class="channel__steps">
-                            <li>On the server running CrowdSec, run <code>sudo cscli bouncers add homelab-dashboard</code> and copy the key it prints.</li>
-                            <li>Paste it below. If CrowdSec runs on this dashboard's server, the URL is usually
-                                <code>http://127.0.0.1:8080</code> (<code>sudo cscli config show --key Config.API.Server.ListenURI</code>
-                                shows its port). If it runs on another machine, use that machine's LAN or Tailscale address,
-                                and firewall the port from the internet.</li>
-                        </ol>
-                        <label class="check">
-                            <input type="checkbox" id="cs-enabled">
-                            <span>Read bans from CrowdSec</span>
-                        </label>
-                        <div class="field">
-                            <label for="cs-url">Local API URL</label>
-                            <input type="url" id="cs-url" placeholder="http://127.0.0.1:8080">
-                        </div>
-                        <div class="field">
-                            <label for="cs-key">Bouncer key</label>
-                            <input type="password" id="cs-key" placeholder="Paste the key from cscli">
-                            <p class="field__hint" id="cs-key-hint" hidden>A key is saved. Leave this blank to keep it.</p>
-                        </div>
-                        <div class="field">
-                            <label for="cs-spike">Alert on a surge of</label>
-                            <select id="cs-spike">
-                                <option value="10">10 new bans in 10 minutes</option>
-                                <option value="20">20 new bans in 10 minutes</option>
-                                <option value="50">50 new bans in 10 minutes</option>
-                                <option value="100">100 new bans in 10 minutes</option>
-                            </select>
-                            <p class="field__hint">You are also alerted if CrowdSec stops answering for 3 minutes, since nothing new is blocked then.</p>
-                        </div>
-                        <p class="settings__status" id="cs-form-status" hidden></p>
-                        <div class="cs-form-actions">
-                            <button type="button" class="btn btn--quiet" id="cs-test">Test the connection</button>
-                            <button type="submit" class="btn">Save</button>
-                        </div>
-                    </div>
-                </form>
             </div>
         </div>
     </section>
@@ -314,22 +265,10 @@
                     </div>
                     <div class="settings__body" id="top-failing"></div>
                 </div>
-                <div class="panel">
-                    <div class="panel__head">
-                        <div>
-                            <div class="panel__title">Notifications</div>
-                            <div class="panel__sub">Sent to the channels set up on the Alerts page.</div>
-                        </div>
-                    </div>
-                    <div class="settings__body">
-                        <p class="field__hint">You get an alert when an account signs in from a public address it has not used before, and when
-                            repeated wrong passwords lock someone out (at most one lockout alert every 15 minutes).</p>
-                        <p class="field__hint" id="proxy-hint" hidden><i class="fa-solid fa-triangle-exclamation"></i>
-                            Every entry comes from <code>127.0.0.1</code>: the server is not reading the real address from nginx. Start uvicorn
-                            with <code>--proxy-headers --forwarded-allow-ips=127.0.0.1</code> and set <code>X-Forwarded-For</code> in nginx
-                            (see the deployment guide).</p>
-                    </div>
-                </div>
+                <p class="field__hint" id="proxy-hint" hidden><i class="fa-solid fa-triangle-exclamation"></i>
+                    Every entry comes from <code>127.0.0.1</code>: the server is not reading the real address from nginx. Start uvicorn
+                    with <code>--proxy-headers --forwarded-allow-ips=127.0.0.1</code> and set <code>X-Forwarded-For</code> in nginx
+                    (see the deployment guide).</p>
             </div>
         </div>
     </div>

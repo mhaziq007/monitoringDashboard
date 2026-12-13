@@ -1,14 +1,13 @@
-/* The "Network checks" panel on the Alerts page: DNS servers, HTTPS
-   certificates and VPN containers, and (for admins) their settings.
+/* Network checks: DNS servers, HTTPS certificates, VPN containers and the
+   tailnet (the Alerts page), and the DNS and certificate settings (the
+   Settings page).
    Server: backend/dnscheck.py, backend/certcheck.py, agent.py's VPN check. */
 
 import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { ago, esc } from './format.js';
-import { isAdmin } from './role.js';
 
 const $ = (id) => document.getElementById(id);
-const filled = { dns: false, certs: false };
 const checkedAgo = (t) => (t ? ` · checked ${ago(Date.now() / 1000 - t)}` : '');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -67,9 +66,8 @@ function dnsRow(s) {
 
 function renderDns(dns) {
     if (!dns.configured) {
-        setStatus('dns-status', '', isAdmin() ? 'Not set up. Add your DNS servers below.' : 'DNS checks are not set up.');
+        setStatus('dns-status', '', 'DNS checks are not set up.');
         $('dns-list').innerHTML = '';
-        if (isAdmin()) $('dns-setup').open = true;
         return;
     }
     if (!dns.checked) {
@@ -255,7 +253,6 @@ function fillDns(s) {
     $('dns-username').value = s.username;
     $('dns-password').value = '';
     $('dns-password-hint').hidden = !s.has_password;
-    filled.dns = true;
 }
 
 function fillCerts(s) {
@@ -266,7 +263,6 @@ function fillCerts(s) {
     $('certs-from-services').textContent = n
         ? `Already checked from your service URLs: ${s.service_hosts.join(', ')}.`
         : 'None of your service URLs use https://, so only the extra hosts below are checked.';
-    filled.certs = true;
 }
 
 function dnsBody() {
@@ -279,12 +275,6 @@ function dnsBody() {
 }
 
 function mountForms() {
-    $('dns-setup').addEventListener('toggle', async () => {
-        if ($('dns-setup').open && !filled.dns) fillDns(await getJson('/api/settings/dns'));
-    });
-    $('certs-setup').addEventListener('toggle', async () => {
-        if ($('certs-setup').open && !filled.certs) fillCerts(await getJson('/api/settings/certs'));
-    });
     $('dns-test').addEventListener('click', async () => {
         formStatus('dns-form-status', 'Testing…', true);
         try {
@@ -310,7 +300,6 @@ function mountForms() {
         }
         formStatus('dns-form-status', '');
         toast('DNS check settings saved', { tone: 'ok' });
-        await load();
     });
     $('certs-form').addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -326,12 +315,23 @@ function mountForms() {
         }
         formStatus('certs-form-status', '');
         toast('Certificate settings saved', { tone: 'ok' });
-        await load();
     });
 }
 
+/** The Alerts page: what each check found. */
 export function startNetChecksPanel() {
-    if (isAdmin()) mountForms();
     load();
     setInterval(load, 60000);
+}
+
+/** The Settings page (admins): the DNS and certificate settings. */
+export async function startNetChecksSettings() {
+    mountForms();
+    try {
+        const [dns, certs] = await Promise.all([getJson('/api/settings/dns'), getJson('/api/settings/certs')]);
+        fillDns(dns);
+        fillCerts(certs);
+    } catch (err) {
+        console.error('Network check settings request failed:', err);
+    }
 }

@@ -1,15 +1,17 @@
-/* Services page: reachability of the self-hosted apps the APU box polls. */
+/* Services page: reachability of the self-hosted apps the dashboard server
+   probes, as a board of categories, and how each check-in is doing. */
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
 import { getJson } from './api.js';
 import { esc, slug, latencyTone } from './format.js';
-import { startCheckins } from './checkins.js';
+import { summaryRow } from './checkins.js';
 
 let services = [];
 let uptime = {};       // name -> { uptime, slots, slot_seconds } for the selected range
 let range = '24h';
+let checkins = [];
 
 const root = document.getElementById('service-groups');
 const empty = document.getElementById('service-empty');
@@ -45,13 +47,37 @@ function updateSummary() {
     set('stat-latency-foot', 'Mean response time');
 }
 
-/** Group by category, then render each group as its own labelled block. */
+/** One line per service: its icon (quiet when up, red when down), name,
+    response time and uptime, and the uptime strip for the selected range. */
+function serviceRow(service) {
+    const history = uptime[service.name];
+    const meta = (service.online
+        ? `<span data-tone="${latencyTone(service.latency)}">${service.latency.toFixed(0)} ms</span>`
+        : '<span data-tone="crit">No response</span>')
+        + (history ? ` · <span data-tone="${uptimeTone(history.uptime)}">${uptimePct(history.uptime)}</span>` : '');
+    return `
+        <div class="svc" data-state="${service.online ? 'up' : 'down'}" id="svc-${slug(service.name)}">
+            <i class="svc__icon fa-solid ${esc(service.icon || 'fa-globe')}" aria-hidden="true"></i>
+            <span class="svc__name">${esc(service.name)}<span class="sr-only">${service.online ? ', up' : ', down'}</span></span>
+            <span class="svc__meta">${meta}</span>
+            ${history ? uptimeBar(history) : ''}
+        </div>`;
+}
+
+function group(title, count, rows, tone = '') {
+    return `
+        <section class="board__group">
+            <header class="board__head"${tone ? ` data-tone="${tone}"` : ''}>
+                <h2 class="board__title">${esc(title)}</h2>
+                <span class="board__count">${count}</span>
+            </header>
+            <div class="board__rows">${rows}</div>
+        </section>`;
+}
+
+/** Categories in alphabetical order, packed into as many columns as fit; check-ins last. */
 function render() {
-    empty.hidden = services.length > 0;
-    if (!services.length) {
-        root.innerHTML = '';
-        return;
-    }
+    empty.hidden = services.length > 0 || checkins.length > 0;
 
     const groups = new Map();
     services.forEach((service) => {
@@ -60,42 +86,17 @@ function render() {
         groups.get(category).push(service);
     });
 
-    const sorted = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-
-    root.innerHTML = sorted.map(([category, items]) => {
+    const blocks = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([category, items]) => {
         const up = items.filter((s) => s.online).length;
-        const cards = items
-            .slice()
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((service) => {
-                const state = service.online ? 'online' : 'offline';
-                const history = uptime[service.name];
-                const meta = (service.online
-                    ? `<span data-tone="${latencyTone(service.latency)}">${service.latency.toFixed(0)} ms</span>`
-                    : 'No response')
-                    + (history ? ` · <span data-tone="${uptimeTone(history.uptime)}">${uptimePct(history.uptime)} up</span>` : '');
-                return `
-                    <article class="service" data-state="${state}" id="svc-${slug(service.name)}">
-                        <span class="service__icon"><i class="fa-solid ${esc(service.icon || 'fa-globe')}"></i></span>
-                        <div class="service__body">
-                            <div class="service__name">${esc(service.name)}</div>
-                            <div class="service__meta">${meta}</div>
-                        </div>
-                        <span class="status" data-state="${state}"><i class="status__dot"></i></span>
-                        ${history ? uptimeBar(history) : ''}
-                    </article>`;
-            }).join('');
-
-        return `
-            <section class="service-group">
-                <div class="service-group__head">
-                    <span class="service-group__title">${esc(category)}</span>
-                    <span class="service-group__count">${up}/${items.length}</span>
-                    <span class="service-group__rule"></span>
-                </div>
-                <div class="service-grid">${cards}</div>
-            </section>`;
-    }).join('');
+        const rows = items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(serviceRow).join('');
+        return group(category, `${up}/${items.length}`, rows, up < items.length ? 'crit' : '');
+    });
+    if (checkins.length) {
+        const fine = checkins.filter((c) => c.state === 'ok' || c.state === 'new').length;
+        blocks.push(group('Check-ins', `${fine}/${checkins.length}`, checkins.map(summaryRow).join(''),
+            fine < checkins.length ? 'crit' : ''));
+    }
+    root.innerHTML = blocks.join('');
 }
 
 const uptimePct = (pct) => (pct >= 99.995 ? '100%' : `${pct.toFixed(pct >= 99 ? 2 : 1)}%`);
@@ -116,7 +117,7 @@ function uptimeBar(history) {
             + `${Math.round(slot.up * 100)}% up${slot.latency != null ? ` · ${slot.latency.toFixed(0)} ms` : ''}`;
         return `<i data-state="${state}" title="${esc(title)}"></i>`;
     });
-    return `<div class="service__bar">${blocks.join('')}</div>`;
+    return `<div class="svc__bar" role="img" aria-label="Uptime, oldest first">${blocks.join('')}</div>`;
 }
 
 async function loadUptime(nextRange = range) {
@@ -131,6 +132,15 @@ async function loadUptime(nextRange = range) {
         render();
     } catch (err) {
         console.error('Uptime request failed:', err);
+    }
+}
+
+async function loadCheckins() {
+    try {
+        checkins = await getJson('/api/checkins');
+        render();
+    } catch (err) {
+        console.error('Check-ins request failed:', err);
     }
 }
 
@@ -157,7 +167,8 @@ async function start() {
     });
     loadUptime();
     setInterval(loadUptime, 60000);
-    startCheckins();
+    loadCheckins();
+    setInterval(loadCheckins, 30000);
 
     connectStream({
         services_init: apply,

@@ -180,8 +180,8 @@ Destroys the active session token in the database.
 
 ### 2.5 Retrieve Agent Master Key
 Returns the master `agent_auth_key` needed to configure client agents. Sign-in
-responses do not include it; the dashboard fetches it only when the key chip is
-clicked, and never stores it in the browser.
+responses do not include it; the dashboard fetches it only when **Copy the agent key**
+(Settings) is clicked, and never stores it in the browser.
 
 - **Endpoint**: `GET /api/auth/agent-key`
 - **Auth Required**: Admin

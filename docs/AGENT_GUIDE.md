@@ -205,7 +205,7 @@ One node's agent can keep nightly copies of the dashboard's database. It is off 
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOMELAB_BACKUP_DIR` | — | Where the copies go, e.g. `/var/backups/homelab-dashboard` (created owner-only) |
-| `HOMELAB_BACKUP_KEY` | — | The backup key from the dashboard's Alerts page |
+| `HOMELAB_BACKUP_KEY` | — | The backup key from the dashboard's **Settings → Backup** |
 | `HOMELAB_BACKUP_HOUR` | `3` | Local hour after which the day's copy is made |
 | `HOMELAB_BACKUP_KEEP` | `14` | Copies kept; older ones are deleted |
 

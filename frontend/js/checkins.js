@@ -1,6 +1,7 @@
-/* Check-ins on the Services page: backups and scheduled jobs that call a
-   ping URL when they finish. The server alerts when one is late or reports
-   a failure (backend/checkins.py). */
+/* Check-ins: backups and scheduled jobs that call a ping URL when they
+   finish. The server alerts when one is late or reports a failure
+   (backend/checkins.py). Managed on the Settings page; the Services page
+   shows how each is doing (summaryRow). */
 
 import { api, getJson } from './api.js';
 import { toast } from './toast.js';
@@ -17,9 +18,7 @@ const STATES = {
     failed: ['Failed', ''],
 };
 
-const list = document.getElementById('checkin-list');
-const empty = document.getElementById('checkin-empty');
-const form = document.getElementById('checkin-form');
+const $ = (id) => document.getElementById(id);
 let checks = [];
 
 function period(seconds) {
@@ -70,8 +69,25 @@ function row(check) {
         </article>`;
 }
 
+/** One line for the Services page, laid out like a service: state, name, last report. */
+export function summaryRow(check) {
+    const now = Date.now() / 1000;
+    const [label] = STATES[check.state] || [check.state];
+    const last = check.last_ping == null ? 'no check-in yet'
+        : `${check.last_status === 'fail' ? 'failed' : 'in'} ${ago(now - check.last_ping)}`;
+    const bad = check.state === 'late' || check.state === 'failed';
+    return `
+        <div class="svc" data-state="${bad ? 'down' : 'up'}"
+             title="Runs every ${esc(period(check.every))}; alerts when ${esc(period(check.grace))} late">
+            <i class="svc__icon fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+            <span class="svc__name">${esc(check.name)}</span>
+            <span class="svc__meta">${bad ? `<span data-tone="crit">${esc(label)}</span> · ` : ''}${esc(last)}</span>
+        </div>`;
+}
+
 function render() {
-    empty.hidden = checks.length > 0;
+    const list = $('checkin-list');
+    $('checkin-empty').hidden = checks.length > 0;
     // Leave the list alone while one of its selects is open or focused.
     if (list.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
     const html = checks.map(row).join('');
@@ -107,15 +123,14 @@ async function send(path, method, body) {
 
 async function add(event) {
     event.preventDefault();
-    const name = document.getElementById('checkin-name').value.trim();
+    const name = $('checkin-name').value.trim();
     try {
         const check = await send('/api/checkins', 'POST', {
             name,
-            every: Number(document.getElementById('checkin-every').value),
-            grace: Number(document.getElementById('checkin-grace').value),
+            every: Number($('checkin-every').value),
+            grace: Number($('checkin-grace').value),
         });
-        form.reset();
-        form.hidden = true;
+        $('checkin-form').reset();
         await load();
         const copied = await copy(pingUrl(check));
         toast(copied ? `Added ${check.name}. Its ping URL is copied; call it from the job when it finishes.`
@@ -156,16 +171,13 @@ async function onChange(event) {
     }
 }
 
+/** The Settings page: add, change and delete check-ins, and copy their ping URLs. */
 export function startCheckins() {
-    document.getElementById('checkin-every').innerHTML = options(EVERY, 86400);
-    document.getElementById('checkin-grace').innerHTML = options(GRACE, 3600);
-    document.getElementById('checkin-add').addEventListener('click', () => {
-        form.hidden = !form.hidden;
-        if (!form.hidden) document.getElementById('checkin-name').focus();
-    });
-    form.addEventListener('submit', add);
-    list.addEventListener('click', onClick);
-    list.addEventListener('change', onChange);
+    $('checkin-every').innerHTML = options(EVERY, 86400);
+    $('checkin-grace').innerHTML = options(GRACE, 3600);
+    $('checkin-form').addEventListener('submit', add);
+    $('checkin-list').addEventListener('click', onClick);
+    $('checkin-list').addEventListener('change', onChange);
     load();
     setInterval(load, 30000);
 }

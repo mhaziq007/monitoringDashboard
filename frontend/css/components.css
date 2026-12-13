@@ -29,50 +29,6 @@
     color: var(--m-power);
 }
 
-/* --- Agent key chip ----------------------------------------------------- */
-.key-chip {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    height: 28px;
-    padding: 0 var(--s-3);
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
-    font-size: var(--t-11);
-    color: var(--fg-muted);
-    transition: border-color var(--dur-fast) var(--ease),
-                color var(--dur-fast) var(--ease);
-}
-
-.key-chip:hover {
-    border-color: var(--border-strong);
-    color: var(--fg);
-}
-
-.key-chip i {
-    font-size: var(--t-10);
-    color: var(--fg-faint);
-}
-
-.key-chip__value {
-    font-family: var(--font-mono);
-    letter-spacing: -0.02em;
-    max-width: 13ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.key-chip.is-copied {
-    border-color: var(--ok-line);
-    color: var(--ok);
-}
-
-.key-chip.is-copied i {
-    color: var(--ok);
-}
-
 /* --- Status pill -------------------------------------------------------- */
 .status {
     display: inline-flex;
@@ -514,88 +470,6 @@
 
 .trend__tip span {
     color: var(--fg-subtle);
-}
-
-/* --- Service card ------------------------------------------------------- */
-.service {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--s-3);
-    padding: var(--s-3);
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--r-lg);
-    transition: border-color var(--dur) var(--ease),
-                background-color var(--dur) var(--ease);
-}
-
-.service:hover {
-    border-color: var(--border-strong);
-    background: var(--surface-2);
-}
-
-.service__icon {
-    width: 34px;
-    height: 34px;
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    border-radius: var(--r-md);
-    background: var(--surface-3);
-    color: var(--fg-muted);
-    font-size: var(--t-13);
-    transition: color var(--dur) var(--ease);
-}
-
-.service[data-state='online'] .service__icon {
-    color: var(--fg);
-}
-
-.service__body {
-    flex: 1;
-    min-width: 0;
-}
-
-.service__name {
-    font-size: var(--t-13);
-    font-weight: 550;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.service__meta {
-    margin-top: 1px;
-    font-size: var(--t-11);
-    color: var(--fg-subtle);
-    font-variant-numeric: tabular-nums;
-}
-
-.service[data-state='offline'] {
-    border-color: var(--crit-line);
-}
-
-/* Uptime bar: one block per slot of the selected range, oldest first. */
-.service__bar {
-    flex-basis: 100%;
-    display: flex;
-    gap: 2px;
-    height: 18px;
-}
-
-.service__bar i {
-    flex: 1;
-    border-radius: 2px;
-    background: var(--ok);
-}
-
-.service__bar i[data-state='partial'] { background: var(--warn); }
-.service__bar i[data-state='down']    { background: var(--crit); }
-.service__bar i[data-state='none']    { background: var(--border-strong); }
-
-.service[data-state='offline'] .service__name {
-    color: var(--fg-muted);
 }
 
 /* --- Node card ---------------------------------------------------------- */
@@ -1601,17 +1475,6 @@ body.is-arranging * {
     right: var(--s-4);
 }
 
-/* A service that fails its probe is down, not merely quiet, so it gets the
-   critical dot rather than the neutral one a stale node card uses. */
-.service[data-state='offline'] .status {
-    background: var(--crit-quiet);
-    color: var(--crit);
-}
-
-/* Only tint latency when it is worth noticing; healthy numbers stay quiet. */
-.service__meta [data-tone='warn'] { color: var(--warn); }
-.service__meta [data-tone='crit'] { color: var(--crit); }
-
 /* --- Node card, narrow viewports ---------------------------------------- */
 /* These live here, not in layout.css, because that file loads first and these
    overrides share specificity with the component rules above. */
@@ -1647,39 +1510,51 @@ body.is-arranging * {
     }
 }
 
+/* A list of rows on one surface, divided by hairlines: alerts, the audit log,
+   sessions. Rows stay one or two lines; a click opens an alert's full message. */
 .alert-list {
     display: flex;
     flex-direction: column;
-    gap: var(--s-2);
-    padding-bottom: var(--s-6);
+    margin-bottom: var(--s-6);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+}
+
+.alert-list:has(> .alert-empty:only-child) {
+    background: none;
+    border: 0;
 }
 
 .alert-row {
     display: flex;
+    align-items: flex-start;
     gap: var(--s-3);
-    padding: var(--s-3) var(--s-4);
-    background: var(--surface-1);
-    border: 1px solid var(--border);
-    border-radius: var(--r-lg);
+    padding: 10px var(--s-4);
+    border-top: 1px solid var(--border);
+    /* An open problem is marked at its left edge, not with a coloured frame. */
+    box-shadow: inset 3px 0 0 transparent;
 }
 
-.alert-row[data-open='true'][data-severity='crit'] { border-color: var(--crit-line); }
-.alert-row[data-open='true'][data-severity='warn'] { border-color: var(--warn-line); }
+.alert-row:first-child { border-top: 0; }
+.alert-row[data-key] { cursor: pointer; }
+.alert-row[data-key]:hover { background: var(--surface-hover); }
+
+.alert-row[data-open='true'][data-severity='crit'] { box-shadow: inset 3px 0 0 var(--crit); }
+.alert-row[data-open='true'][data-severity='warn'] { box-shadow: inset 3px 0 0 var(--warn); }
 
 .alert-row__icon {
-    width: 30px;
-    height: 30px;
+    width: 16px;
     flex-shrink: 0;
-    display: grid;
-    place-items: center;
-    border-radius: var(--r-md);
-    background: var(--surface-3);
-    color: var(--fg-subtle);
+    padding-top: 2px;
+    text-align: center;
+    color: var(--fg-faint);
     font-size: var(--t-12);
 }
 
-.alert-row[data-open='true'][data-severity='crit'] .alert-row__icon { color: var(--crit); background: var(--crit-quiet); }
-.alert-row[data-open='true'][data-severity='warn'] .alert-row__icon { color: var(--warn); background: var(--warn-quiet); }
+.alert-row[data-open='true'][data-severity='crit'] .alert-row__icon { color: var(--crit); }
+.alert-row[data-open='true'][data-severity='warn'] .alert-row__icon { color: var(--warn); }
 
 .alert-row__body {
     min-width: 0;
@@ -1693,10 +1568,21 @@ body.is-arranging * {
 
 .alert-row__message,
 .alert-row__meta {
-    margin-top: 2px;
+    margin-top: 1px;
     font-size: var(--t-12);
     color: var(--fg-subtle);
-    white-space: pre-line;   /* the daily summary has one line per node */
+}
+
+/* One line until opened; the daily summary has one line per node. */
+.alert-row[data-key] .alert-row__message {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.alert-row[data-expanded] .alert-row__message {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 
 .alert-row__meta {
@@ -1704,26 +1590,75 @@ body.is-arranging * {
     font-variant-numeric: tabular-nums;
 }
 
+.alert-row__aside {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s-3);
+    flex-shrink: 0;
+    padding-top: 1px;
+}
+
+/* Reminded, or seen by someone: worth a glance, not a line of its own. */
+.alert-row__note {
+    margin-left: var(--s-2);
+    font-size: var(--t-12);
+    font-weight: 400;
+    color: var(--fg-faint);
+}
+
+.alert-row__when {
+    font-size: var(--t-12);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
 .alert-row__ack {
-    align-self: flex-start;
     white-space: nowrap;
     font-size: var(--t-12);
 }
 
 /* Seen: still open, but nobody needs reminding. */
-.alert-row[data-open='true'][data-acked='true'] { border-color: var(--border); }
-.alert-row[data-open='true'][data-acked='true'] .alert-row__icon { background: var(--surface-3); }
+.alert-row[data-open='true'][data-acked='true'] { box-shadow: inset 3px 0 0 var(--border-strong); }
+.alert-row[data-open='true'][data-acked='true'] .alert-row__icon { color: var(--fg-subtle); }
+
+.alerts-more { margin: calc(-1 * var(--s-4)) 0 var(--s-6); }
+
+/* A folded set: one row, opening onto its members. */
+.alert-group { border-top: 1px solid var(--border); }
+.alert-group:first-child { border-top: 0; }
+.alert-group__rows { display: none; background: var(--surface-1); }
+.alert-row[data-expanded] + .alert-group__rows { display: block; }
+.alert-group__rows > .alert-row:first-child { border-top: 1px solid var(--border); }
+.alert-group__rows > .alert-row { padding-left: calc(var(--s-4) + 16px + var(--s-3)); }
+.alert-group__toggle {
+    color: var(--fg-faint);
+    font-size: var(--t-11);
+    transition: transform var(--dur-fast) var(--ease);
+}
+.alert-row[data-expanded] .alert-group__toggle { transform: rotate(180deg); }
+
+@media (max-width: 560px) {
+    .alert-row { flex-wrap: wrap; row-gap: 2px; }
+    .alert-row__aside {
+        width: 100%;
+        padding-left: calc(16px + var(--s-3));
+    }
+    .alert-group__rows > .alert-row { padding-left: var(--s-4); }
+}
 
 .backup__command.weekly__preview { font-family: var(--font-mono); font-size: var(--t-11); user-select: text; }
 
 .alert-row__outcome {
-    display: flex;
+    display: none;
     align-items: center;
     gap: 6px;
     margin-top: 4px;
     font-size: var(--t-12);
     color: var(--fg-muted);
 }
+
+.alert-row[data-expanded] .alert-row__outcome { display: flex; }
 
 .alert-row__outcome i {
     color: var(--ok);
@@ -2289,3 +2224,315 @@ body.is-arranging * {
 /* Failed systemd units (devices.js unitsSection): the unit name is what matters, so it wraps. */
 .unit-row { grid-template-columns: minmax(0, 1.3fr) auto minmax(0, 1fr) auto; }
 .unit-row .hw-row__label { white-space: normal; overflow-wrap: anywhere; }
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+
+/* --- Checks column (Alerts page) ------------------------------------------ */
+/* What each check found; their settings are on the Settings page. */
+.check-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+    padding-bottom: var(--s-4);
+    border-bottom: 1px solid var(--border);
+}
+
+.check-block:last-child { border-bottom: 0; }
+
+.check-block__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--s-3);
+}
+
+.check-block__title {
+    font-size: var(--t-13);
+    font-weight: 600;
+}
+
+.check-block__link {
+    font-size: var(--t-12);
+    color: var(--fg-subtle);
+}
+
+.check-block__link:hover { color: var(--accent-hover); }
+
+/* --- Services board ---------------------------------------------------------- */
+/* Categories packed into as many columns as fit, each a short list of rows,
+   so a category of one takes one row, not a band of the page. */
+.board {
+    columns: 300px;
+    column-gap: var(--s-4);
+    padding-bottom: var(--s-6);
+}
+
+.board__group {
+    break-inside: avoid;
+    margin-bottom: var(--s-4);
+}
+
+.board__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 2px var(--s-2);
+}
+
+.board__title {
+    font-size: var(--t-12);
+    font-weight: 600;
+    color: var(--fg-muted);
+}
+
+.board__count {
+    font-size: var(--t-12);
+    color: var(--fg-faint);
+    font-variant-numeric: tabular-nums;
+}
+
+.board__head[data-tone='crit'] .board__count { color: var(--crit); }
+
+.board__rows {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    overflow: hidden;
+}
+
+.svc {
+    display: grid;
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--s-2);
+    row-gap: 6px;
+    padding: 9px var(--s-3) 10px;
+    border-top: 1px solid var(--border);
+}
+
+.svc:first-child { border-top: 0; }
+
+/* Quiet while it answers; a service that does not stands out. */
+.svc__icon {
+    text-align: center;
+    font-size: var(--t-12);
+    color: var(--fg-faint);
+}
+
+.svc[data-state='down'] { background: var(--crit-quiet); }
+.svc[data-state='down'] .svc__icon { color: var(--crit); }
+
+.svc__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--t-13);
+    font-weight: 500;
+}
+
+.svc__meta {
+    font-size: var(--t-12);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.svc__meta [data-tone='warn'] { color: var(--warn); }
+.svc__meta [data-tone='crit'] { color: var(--crit); }
+
+/* The uptime strip: one tick per slot of the chosen range, oldest first. */
+.svc__bar {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 1px;
+    height: 5px;
+}
+
+.svc__bar i {
+    flex: 1;
+    border-radius: 1px;
+    background: var(--ok);
+    opacity: 0.55;
+}
+
+.svc__bar i[data-state='partial'] { background: var(--warn); opacity: 1; }
+.svc__bar i[data-state='down'] { background: var(--crit); opacity: 1; }
+.svc__bar i[data-state='none'] { background: var(--border); opacity: 1; }
+.svc__bar i:hover { opacity: 1; }
+
+/* --- Settings page ----------------------------------------------------------- */
+.settings-layout {
+    display: grid;
+    grid-template-columns: 180px minmax(0, 720px);
+    gap: var(--s-10);
+    align-items: start;
+    padding-bottom: var(--s-12);
+}
+
+.settings-nav {
+    position: sticky;
+    top: calc(var(--topbar-h) + var(--s-6));
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.settings-nav__group {
+    margin: var(--s-4) 0 var(--s-1);
+    padding-left: var(--s-3);
+    font-size: var(--t-11);
+    font-weight: 600;
+    color: var(--fg-faint);
+}
+
+.settings-nav__group:first-child { margin-top: 0; }
+
+.settings-nav a {
+    padding: 5px var(--s-3);
+    border-radius: var(--r-sm);
+    font-size: var(--t-13);
+    color: var(--fg-muted);
+}
+
+.settings-nav a:hover { color: var(--fg); background: var(--surface-2); }
+
+.settings-nav a.is-current {
+    color: var(--fg);
+    background: var(--surface-2);
+    box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.settings-content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-10);
+    min-width: 0;
+}
+
+.set__head {
+    padding-bottom: var(--s-3);
+    margin-bottom: var(--s-4);
+    border-bottom: 1px solid var(--border);
+    /* Anchored headings clear the sticky top bar. */
+    scroll-margin-top: calc(var(--topbar-h) + var(--s-6));
+}
+
+.set__head [id] { scroll-margin-top: calc(var(--topbar-h) + var(--s-6)); }
+
+.set__title {
+    font-size: var(--t-16);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.set__sub {
+    margin-top: 2px;
+    max-width: 62ch;
+    font-size: var(--t-12);
+    color: var(--fg-subtle);
+}
+
+.set__body,
+.set__form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-4);
+}
+
+.set__subtitle {
+    margin-top: var(--s-2);
+    font-size: var(--t-13);
+    font-weight: 600;
+}
+
+.set__actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--s-2);
+}
+
+.set__actions--start { justify-content: flex-start; }
+
+/* Elsewhere .btn fills its form (sign-in); here a button is as wide as its
+   label, and a form's buttons sit together at its end, Save last. */
+.set .btn {
+    display: inline-flex;
+    align-self: flex-start;
+    height: 34px;
+    padding: 0 var(--s-4);
+}
+
+.set .cs-form-actions {
+    flex-direction: row;
+    justify-content: flex-end;
+}
+
+.set .set__actions .btn,
+.set .cs-form-actions .btn,
+.set .field__row .btn { align-self: auto; }
+
+.set .cs-form-actions + .link-btn { align-self: flex-end; }
+
+.set__details > summary {
+    cursor: pointer;
+    font-size: var(--t-13);
+    color: var(--fg-muted);
+}
+
+.set__details[open] > summary { margin-bottom: var(--s-4); }
+
+.set .channel {
+    padding: var(--s-4);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+}
+
+.set .checkin-form {
+    padding: var(--s-4);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+}
+
+.empty--quiet {
+    padding: var(--s-4);
+    border: 1px dashed var(--border);
+    border-radius: var(--r-lg);
+}
+
+@media (max-width: 900px) {
+    .settings-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--s-6);
+    }
+
+    /* The sections as a strip of links that scrolls sideways. */
+    .settings-nav {
+        position: sticky;
+        top: var(--topbar-h);
+        z-index: 5;
+        flex-direction: row;
+        gap: var(--s-1);
+        margin-inline: calc(-1 * var(--gutter));
+        padding: var(--s-2) var(--gutter);
+        overflow-x: auto;
+        background: var(--bg);
+        border-bottom: 1px solid var(--border);
+        scrollbar-width: none;
+    }
+
+    .settings-nav__group { display: none; }
+    .settings-nav a { white-space: nowrap; }
+    .settings-nav a.is-current { box-shadow: none; }
+}
+
+.set .checkin-form .btn { align-self: end; height: 38px; }
+.set .checkin-list:empty { display: none; }

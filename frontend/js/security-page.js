@@ -143,6 +143,10 @@ async function loadSummary() {
 
 let scope = 'mine';
 let sessionRows = [];
+/* Scripts sign in often, so the list is cut to the newest few until asked. */
+const SESSIONS_SHOWN = 6;
+let sessionsAll = false;
+const firstFew = (items) => (sessionsAll ? items : items.slice(0, SESSIONS_SHOWN));
 
 function deviceIcon(agent) {
     const a = (agent || '').toLowerCase();
@@ -178,12 +182,16 @@ function renderSessions() {
         ? 'Every account\'s signed-in browsers and scripts'
         : 'Every browser and script signed in to your account';
     $('sessions-others').hidden = scope === 'all' || sessionRows.length < 2;
+    const more = $('sessions-more');
+    more.hidden = true;
     if (!sessionRows.length) {
         list.innerHTML = '<div class="alert-empty">No live sessions</div>';
         return;
     }
     if (scope === 'mine') {
-        list.innerHTML = sessionRows.map(sessionRow).join('');
+        list.innerHTML = firstFew(sessionRows).map(sessionRow).join('');
+        more.hidden = sessionRows.length <= SESSIONS_SHOWN;
+        more.textContent = sessionsAll ? 'Show fewer' : `Show all ${sessionRows.length}`;
         return;
     }
     const users = new Map();
@@ -191,6 +199,9 @@ function renderSessions() {
         if (!users.has(s.username)) users.set(s.username, []);
         users.get(s.username).push(s);
     });
+    const cut = [...users.values()].some((items) => items.length > SESSIONS_SHOWN);
+    more.hidden = !cut;
+    more.textContent = sessionsAll ? 'Show fewer' : `Show all ${sessionRows.length}`;
     list.innerHTML = [...users.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([user, items]) => {
         const yours = items.some((s) => s.current);
         return `
@@ -201,7 +212,7 @@ function renderSessions() {
                     <span class="service-group__rule"></span>
                     ${yours ? '' : `<button type="button" class="link-btn" data-revoke-user="${esc(user)}">Sign out everywhere</button>`}
                 </div>
-                <div class="alert-list" style="padding-bottom: 0">${items.map(sessionRow).join('')}</div>
+                <div class="alert-list">${firstFew(items).map(sessionRow).join('')}</div>
             </section>`;
     }).join('');
 }
@@ -227,6 +238,10 @@ async function send(path, method, success) {
 }
 
 function mountSessions() {
+    $('sessions-more').addEventListener('click', () => {
+        sessionsAll = !sessionsAll;
+        renderSessions();
+    });
     $('sessions-scope').addEventListener('click', (event) => {
         const btn = event.target.closest('button');
         if (!btn || btn.dataset.scope === scope) return;
