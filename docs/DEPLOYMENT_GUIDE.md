@@ -460,6 +460,13 @@ key from **Options → Web UI** instead. Leave both blank if qBittorrent skips
 the login for the dashboard's address ("Bypass authentication for clients in
 whitelisted IP subnets").
 
+**Health and queue alerts from the Arr apps** decides what an app's health
+warnings and stuck queue items do: alert and notify you (the default), show on
+the Alerts page only with no notification, or nothing. Each app has one health
+alert however many warnings it has, and it ends once the app has had none for
+half an hour, so an indexer that fails now and then does not alert every time.
+A refused API key always alerts.
+
 **Stalled downloads** decides what a download with no progress does: alert and
 notify you (the default), show on the Alerts page only with no notification,
 or nothing. **Stalled means no progress for** sets when (6 hours by default);

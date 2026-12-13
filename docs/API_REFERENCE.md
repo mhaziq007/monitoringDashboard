@@ -532,11 +532,14 @@ key on 5.2 and later: the version, transfer speeds, connection state and torrent
 Addresses, keys and passwords live in the database and never reach a browser.
 
 Alerts (`kind: "downloads"`):
-- an app's health warning or error lasting 15 minutes, one alert per check
-  (`crit` for an error, else `warn`; notices and "an update is available" are
-  only shown);
+- an app's health warnings, once one has lasted 15 minutes: one alert per app
+  (`arr:<id>:health`), `crit` if any is an error, else `warn`; notices and "an
+  update is available" are only shown;
 - queue items held for over an hour that need attention (a warning or error
   from the app, such as an import that is blocked), one alert per app;
+- both end only once the app has had no warning (or no such item) for 30
+  minutes, so a warning that comes and goes sends nothing more. `arr_alert`
+  makes both `quiet` (on the Alerts page, sent to no channel) or `off`;
 - downloads stalled, or fetching metadata, with no progress for longer than the
   setting (6 hours by default), one alert for all of them. A torrent's time
   runs while its progress stays the same, so one that flips to downloading for
@@ -569,7 +572,7 @@ An app or qBittorrent being down is left to its entry in `services.json`.
     "titles": true, "stalled_hours": 6, "now": 1796897030.2 }
   ```
   `torrents` lists what is in error, stalled, fetching metadata, downloading, checking, queued or paused, in that order (at most 50); seeding and finished torrents are only counted. `problems` and `torrents` are `null` when download names are not shown to this account (`titles` false; admins only by default). `qbit` is `null` when qBittorrent is not set up.
-- **`GET /api/settings/downloads`** (admin): `{ "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr", "url": "http://192.168.0.10:8989", "enabled": true, "has_key": true }], "qbit": { "enabled": true, "url": "http://192.168.0.10:8080", "username": "admin", "has_password": true, "has_key": false }, "titles": "admins", "stalled_hours": 6, "stalled_alert": "notify" }`. `stalled_alert` is `notify`, `quiet` or `off`. `kind` is `sonarr`, `radarr`, `lidarr`, `readarr`, `whisparr`, `prowlarr` or `bazarr`; `titles` is `admins` or `everyone`.
+- **`GET /api/settings/downloads`** (admin): `{ "apps": [{ "id": "sonarr", "kind": "sonarr", "name": "Sonarr", "url": "http://192.168.0.10:8989", "enabled": true, "has_key": true }], "qbit": { "enabled": true, "url": "http://192.168.0.10:8080", "username": "admin", "has_password": true, "has_key": false }, "titles": "admins", "stalled_hours": 6, "stalled_alert": "notify", "arr_alert": "notify" }`. `stalled_alert` and `arr_alert` are `notify`, `quiet` or `off`. `kind` is `sonarr`, `radarr`, `lidarr`, `readarr`, `whisparr`, `prowlarr` or `bazarr`; `titles` is `admins` or `everyone`.
 - **`PUT /api/settings/downloads`** (admin): `apps`, when present, replaces the whole list (at most 20); an app's `key` left out is kept while its kind stays the same. In `qbit`, a `password` or `key` left out is kept. Reads everything at once and records the change in the audit log (`downloads_changed`).
 - **`POST /api/downloads/test`** (admin): `{ "app": { "kind": "sonarr", "url": "...", "key": "...", "id": "sonarr" } }` (a blank key uses the saved one for that `id`) gives `{ "ok": true, "version": "4.0.15.2941", "warnings": 1, "queue": 2 }`; `{ "qbit": { "url": "...", "username": "...", "password": "...", "key": "..." } }` gives `{ "ok": true, "version": "v5.3.1", "connection": "connected", "torrents": 28 }`. `502` with the reason otherwise.
 

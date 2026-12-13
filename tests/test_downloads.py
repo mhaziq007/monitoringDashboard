@@ -255,25 +255,72 @@ def run(status, apps, now, hours=6, engine=None):
     return engine, engine.check_downloads(now, status, apps, hours)
 
 
-def test_health_warnings_alert_after_fifteen_minutes(c, fake):
+def health(events):
+    return [(k, a) for k, a in events if a["key"].endswith(":health")]
+
+
+def test_health_warnings_alert_once_per_app_after_fifteen_minutes(c, fake):
     configure(c, fake)
     status, apps = main.downloads_status, downloads.read_settings(main.DB_PATH)["apps"]
     t0 = status.health_since["sonarr:IndexerStatusCheck"]
-
-    def health(events):
-        return [(k, a) for k, a in events if ":health:" in a["key"]]
     engine, events = run(status, apps, t0 + 60)
     assert health(events) == []
     engine, events = run(status, apps, t0 + downloads.HEALTH_AFTER, engine=engine)
-    events = health(events)
-    titles = sorted(a["title"] for kind, a in events)
+    titles = sorted(a["title"] for kind, a in health(events))
     assert titles == ["Bazarr: path is not writable", "Sonarr: Indexers unavailable due to failures: NZBgeek"]
-    assert all(a["kind"] == "downloads" and a["severity"] == "warn" for k, a in events)
-    # The update notice never alerts. Fixed, it resolves.
-    fake.health = fake.health[1:]
+    assert all(a["kind"] == "downloads" and a["severity"] == "warn" for k, a in health(events))
+
+    # A second warning joins Sonarr's alert rather than adding one.
+    fake.health.append({"source": "DownloadClientCheck", "type": "error", "message": "qBittorrent is unavailable"})
     asyncio.run(main.poll_downloads())
-    engine, events = run(status, apps, t0 + downloads.HEALTH_AFTER + 60, engine=engine)
-    assert [(k, a["resolved_title"]) for k, a in health(events)] == [("resolved", "Sonarr: IndexerStatusCheck is healthy again")]
+    engine, events = run(status, apps, time.time() + downloads.HEALTH_AFTER, engine=engine)
+    assert health(events) == []
+
+    # Gone for a moment and back: nothing is sent either way.
+    fake.health = [h for h in fake.health if h["type"] != "warning" and h["type"] != "error"]
+    asyncio.run(main.poll_downloads())
+    later = time.time() + downloads.HEALTH_AFTER
+    engine, events = run(status, apps, later, engine=engine)
+    assert health(events) == [] and "arr:sonarr:health" in engine.active
+    # Gone for half an hour: it ends.
+    engine, events = run(status, apps, later + downloads.CLEAR_AFTER, engine=engine)
+    assert [(k, a["resolved_title"]) for k, a in health(events)
+            if a["key"] == "arr:sonarr:health"] == [("resolved", "Sonarr is healthy again")]
+
+
+def test_several_warnings_make_one_alert_and_old_alerts_close_quietly(c, fake):
+    fake.health.append({"source": "DownloadClientCheck", "type": "error", "message": "qBittorrent is unavailable"})
+    configure(c, fake)
+    status, apps = main.downloads_status, downloads.read_settings(main.DB_PATH)["apps"]
+    engine = alerting.AlertEngine(started_at=0)
+    engine.restore([{"key": "arr:sonarr:health:IndexerStatusCheck", "kind": "downloads", "severity": "warn",
+                     "title": "Sonarr: old", "started": 1}])
+    engine, events = run(status, apps, time.time() + downloads.HEALTH_AFTER, engine=engine)
+    assert ("dropped", "arr:sonarr:health:IndexerStatusCheck") in [(k, a["key"]) for k, a in events]
+    [sonarr] = [a for k, a in health(events) if a["key"] == "arr:sonarr:health"]
+    assert sonarr["title"] == "Sonarr: 2 health warnings" and sonarr["severity"] == "crit"
+    assert "Indexers unavailable" in sonarr["message"] and "qBittorrent is unavailable" in sonarr["message"]
+
+
+def test_arr_alerts_can_be_quiet_or_off(c, fake, monkeypatch):
+    sent = []
+
+    async def record(title, message, tone):
+        sent.append(title)
+    monkeypatch.setattr(main, "deliver", record)
+    monkeypatch.setattr(downloads, "HEALTH_AFTER", 0)
+    assert c.put("/api/settings/downloads", json={"arr_alert": "loud"}).status_code == 400
+    saved = configure(c, fake, arr_alert="quiet")
+    assert saved["arr_alert"] == "quiet"
+    assert "arr:sonarr:health" in main.alert_engine.active
+    assert not [t for t in sent if t.startswith(("Sonarr", "Bazarr"))]
+
+    c.put("/api/settings/downloads", json={"arr_alert": "off"})
+    assert not [k for k in main.alert_engine.active if k.endswith((":health", ":queue"))]
+    assert not [t for t in sent if t.startswith(("Sonarr", "Bazarr"))]
+
+    c.put("/api/settings/downloads", json={"arr_alert": "notify"})
+    assert "Sonarr: Indexers unavailable due to failures: NZBgeek" in sent
 
 
 def test_a_blocked_import_alerts_after_an_hour(c, fake):
@@ -360,7 +407,7 @@ def test_the_stalled_alert_ends_after_half_an_hour_without_stalls(c, fake):
     fake.torrents[1]["state"] = "downloading"
     asyncio.run(main.poll_downloads())
     run(status, apps, now + 180, engine=engine)
-    engine, events = run(status, apps, now + 180 + downloads.STALLED_CLEAR_AFTER, engine=engine)
+    engine, events = run(status, apps, now + 180 + downloads.CLEAR_AFTER, engine=engine)
     assert [(k, a["resolved_title"]) for k, a in stalled_events(events)] == [
         ("resolved", "qBittorrent: no stalled downloads")]
 

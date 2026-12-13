@@ -446,7 +446,8 @@
                 <form class="set__form" id="downloads-form" autocomplete="off">
                     <ol class="channel__steps">
                         <li>Each Arr app's API key is under its Settings, General. Bazarr's is under Settings, General, Security.</li>
-                        <li>Alerts: a health warning for 15 minutes, a queue item needing attention for an hour, a key refused for 10 minutes.
+                        <li>Alerts: one per app for its health warnings (once one has lasted 15 minutes), one for queue items needing
+                            attention for an hour, and a key refused for 10 minutes. Each ends once its cause has been gone half an hour.
                             "An update is available" is shown, never alerted.</li>
                     </ol>
                     <div class="arr-apps" id="arr-apps"></div>
@@ -461,6 +462,15 @@
                             <option value="bazarr">Bazarr</option>
                         </select>
                         <button type="button" class="btn btn--quiet" id="arr-add"><i class="fa-solid fa-plus"></i> Add</button>
+                    </div>
+                    <div class="field">
+                        <label for="arr-alert">Health and queue alerts from the Arr apps</label>
+                        <select id="arr-alert">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">A refused API key always alerts.</p>
                     </div>
 
                     <h3 class="set__subtitle">qBittorrent</h3>

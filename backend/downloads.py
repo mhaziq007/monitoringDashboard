@@ -30,14 +30,14 @@ HEALTH_AFTER = 900         # a health warning this old alerts (indexers flap)
 PROBLEM_AFTER = 3600       # a queue item needing attention this long alerts
 ERRORED_AFTER = 600
 OFFLINE_AFTER = 600        # qBittorrent with no connection this long alerts
-STALLED_CLEAR_AFTER = 1800 # the stalled alert ends once nothing has been stalled this long
+CLEAR_AFTER = 1800         # a download alert ends once its cause has been gone this long
 SHOWN = 50                 # torrents listed on the page
 TORRENTS_LIMIT = 32 * 1024 * 1024
 
 VISIBILITY = ("admins", "everyone")
-# The stalled-download alert: sent to the notification channels, kept to the
-# Alerts page, or not raised at all.
-STALLED_ALERTS = ("notify", "quiet", "off")
+# The stalled-download alert, and the Arr apps' health and queue alerts: sent
+# to the notification channels, kept to the Alerts page, or not raised at all.
+ALERT_MODES = ("notify", "quiet", "off")
 # kind: (label, API path prefix or None for Bazarr's own, has a download queue)
 KINDS = {
     "sonarr":   ("Sonarr", "/api/v3", True),
@@ -53,7 +53,7 @@ MAX_APPS = 20
 
 DEFAULT_QBIT = {"enabled": False, "url": "", "username": "", "password": "", "key": ""}
 DEFAULT_SETTINGS = {"apps": [], "qbit": DEFAULT_QBIT, "titles": "admins", "stalled_hours": 6,
-                    "stalled_alert": "notify"}
+                    "stalled_alert": "notify", "arr_alert": "notify"}
 
 # qBittorrent's torrent states, grouped as the page shows them.
 GROUPS = {
@@ -103,7 +103,7 @@ def public_settings(settings: dict) -> dict:
         "qbit": {"enabled": q["enabled"], "url": q["url"], "username": q["username"],
                  "has_password": bool(q["password"]), "has_key": bool(q["key"])},
         "titles": settings["titles"], "stalled_hours": settings["stalled_hours"],
-        "stalled_alert": settings["stalled_alert"],
+        "stalled_alert": settings["stalled_alert"], "arr_alert": settings["arr_alert"],
     }
 
 
