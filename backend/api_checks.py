@@ -380,30 +380,23 @@ async def test_crowdsec(payload: dict, current_user: str = Depends(main.require_
 
 @router.get("/api/tailscale")
 async def get_tailscale(current_user: str = Depends(main.get_current_user)):
-    """Every machine on the tailnet as the agents see it, and the links between
-    dashboard nodes: direct, relayed or idle."""
+    """Every machine on the tailnet as the agents see it, and the path to each
+    from the hub (the dashboard's own machine): direct, relayed, idle or offline."""
     now = time.time()
     reports = {h: d["tailscale"] for h, d in main.devices.items()
                if isinstance(d.get("tailscale"), dict) and now - d.get("last_seen", 0) <= alerting.FRESH_WITHIN}
+    hub = alerting.tailnet_hub(reports)
+    links = alerting.hub_links(reports[hub], now) if hub else {}
     machines = sorted(alerting.tailnet_machines(reports).values(), key=lambda m: (m.get("name") or m["dns"]).lower())
     for m in machines:
         m.pop("own", None)
-    by_name = {h.lower(): h for h in main.devices}
-    links = {}
-    for host, ts in reports.items():
-        for peer in ts.get("peers") or []:
-            other = alerting.match_node(peer, by_name)
-            if not other or other == host:
-                continue
-            pair = tuple(sorted((host, other)))
-            state = ("offline" if not peer.get("online") else "idle" if not peer.get("active")
-                     else "direct" if peer.get("direct") else "relayed")
-            rank = ["offline", "idle", "direct", "relayed"]   # the worse of what the two ends see
-            link = links.get(pair)
-            if link is None or rank.index(state) > rank.index(link["state"]):
-                links[pair] = {"a": pair[0], "b": pair[1], "state": state, "relay": peer.get("relay") or ""}
-    return {"reporting": sorted(reports), "machines": machines,
-            "links": sorted(links.values(), key=lambda l: (l["a"], l["b"]))}
+        m["hub"] = bool(hub) and m.get("node") == hub
+        link = links.get(m["dns"])
+        if link:
+            m["link"] = {k: v for k, v in link.items() if k not in ("name", "phone")}
+    pinged = [p.get("at") for p in (reports[hub].get("pings") or []) if isinstance(p, dict)] if hub else []
+    return {"reporting": sorted(reports), "hub": hub, "measured_at": max(pinged, default=None),
+            "machines": machines}
 
 def read_dozzle() -> dict:
     conn = sqlite3.connect(main.DB_PATH)

@@ -1497,17 +1497,7 @@ body.is-arranging * {
 
 /* --- Alerts page ---------------------------------------------------------- */
 .alerts-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
-    gap: var(--s-6);
-    align-items: start;
     padding-bottom: var(--s-12);
-}
-
-@media (max-width: 960px) {
-    .alerts-layout {
-        grid-template-columns: minmax(0, 1fr);
-    }
 }
 
 /* A list of rows on one surface, divided by hairlines: alerts, the audit log,
@@ -2536,3 +2526,218 @@ body.is-arranging * {
 
 .set .checkin-form .btn { align-self: end; height: 38px; }
 .set .checkin-list:empty { display: none; }
+
+/* --- Health page ------------------------------------------------------------- */
+.health-block { margin-bottom: var(--s-8); }
+.health-block .section-head { align-items: flex-end; }
+.health-hint { margin-top: var(--s-2); max-width: 90ch; }
+
+.health-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
+    gap: 0 var(--s-6);
+    align-items: start;
+}
+
+/* Drives as tiles, failing first, so twenty healthy drives take a few rows. */
+.health-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    gap: var(--s-2);
+}
+
+.health-tiles .ctr + .ctr { margin-top: 0; }
+
+/* --- Tailnet graph (js/tailnet-graph.js) ---------------------------------------- */
+/* Each path's colour, used by the line, the box's dot and the legend. */
+.tsg-legend li, .tsg__node, .tsg__line { --path: var(--fg-faint); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='lan']         { --path: var(--ok); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='direct']      { --path: var(--ok); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='relayed']     { --path: var(--warn); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='unreachable'] { --path: var(--crit); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='idle']        { --path: var(--fg-faint); }
+:is(.tsg-legend li, .tsg__node, .tsg__line)[data-state='offline']     { --path: var(--border-strong); }
+
+.tsg-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s-1) var(--s-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+}
+
+.tsg-legend li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.tsg-legend li::before {
+    content: '';
+    width: 16px;
+    border-top: 2px solid var(--path);
+}
+
+.tsg-legend li[data-state='direct']::before { border-top-style: dashed; }
+.tsg-legend li[data-state='idle']::before,
+.tsg-legend li[data-state='offline']::before { border-top-style: dotted; }
+
+.tsg-card {
+    padding: var(--s-6) var(--s-5);
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+}
+
+.tsg {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    column-gap: clamp(48px, 10vw, 220px);
+    align-items: center;
+}
+
+.tsg:empty { display: none; }
+
+.tsg__lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+}
+
+.tsg__line {
+    fill: none;
+    stroke: var(--path);
+    stroke-width: 1.5;
+    transition: opacity var(--dur-fast) var(--ease), stroke-width var(--dur-fast) var(--ease);
+}
+
+.tsg__line[data-state='direct'] { stroke-dasharray: 7 4; }
+.tsg__line[data-state='idle'],
+.tsg__line[data-state='offline'] { stroke-dasharray: 2 4; }
+
+.tsg.has-lit .tsg__line { opacity: 0.2; }
+.tsg.has-lit .tsg__line.is-lit { opacity: 1; stroke-width: 2.5; }
+
+.tsg__col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--s-2);
+    min-width: 0;
+}
+
+.tsg__col--left { align-items: flex-end; }
+.tsg__col--right { align-items: flex-start; }
+.tsg__hub { position: relative; }
+
+.tsg__node {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    width: min(100%, 264px);
+    padding: 7px var(--s-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    outline-offset: 2px;
+    transition: border-color var(--dur-fast) var(--ease);
+}
+
+.tsg__node[data-dns]:hover,
+.tsg__node[data-dns]:focus-visible { border-color: var(--border-strong); }
+.tsg__node[data-state='relayed'] { border-color: var(--warn-line); }
+.tsg__node[data-state='unreachable'] { border-color: var(--crit-line); }
+.tsg__node[data-state='offline'] { opacity: 0.55; }
+
+.tsg__icon {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-sm);
+    background: var(--surface-3);
+    color: var(--fg-muted);
+    font-size: var(--t-13);
+}
+
+.tsg__text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.tsg__name,
+.tsg__meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tsg__name { font-size: var(--t-13); font-weight: 600; }
+
+.tsg__meta {
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
+}
+
+.tsg__meta [data-tone='warn'] { color: var(--warn); }
+.tsg__meta [data-tone='crit'] { color: var(--crit); }
+
+.tsg__dot {
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--path);
+}
+
+/* The hub: the one box with weight. */
+.tsg__node--hub {
+    width: 236px;
+    padding: var(--s-3) var(--s-4);
+    background: var(--surface-3);
+    border-color: var(--accent-line);
+}
+
+.tsg__node--hub .tsg__icon {
+    width: 32px;
+    height: 32px;
+    background: var(--accent-quiet);
+    color: var(--accent);
+    font-size: var(--t-16);
+}
+
+.tsg__node--hub .tsg__name { font-size: var(--t-14); }
+.tsg__node--hub .tsg__meta { white-space: normal; }
+
+/* No hub: the machines as a grid, with nothing to draw lines from. */
+.tsg[data-layout='flat'] { display: block; }
+.tsg[data-layout='flat'] .tsg__col {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.tsg[data-layout='flat'] .tsg__node { width: auto; }
+
+/* Narrow: the hub on top, every machine under it, the path as a coloured edge. */
+@media (max-width: 700px) {
+    .tsg-card { padding: var(--s-3); }
+    .tsg {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--s-2);
+    }
+    .tsg__lines { display: none; }
+    .tsg__hub { order: -1; }
+    .tsg__col { align-items: stretch; }
+    .tsg__node { width: auto; }
+    .tsg__col .tsg__node { box-shadow: inset 3px 0 0 var(--path); }
+}

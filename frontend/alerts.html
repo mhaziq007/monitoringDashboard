@@ -37,6 +37,7 @@
             <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link is-active" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
+            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
         </nav>
@@ -103,54 +104,6 @@
             <div class="alert-list" id="history-list"></div>
             <button type="button" class="btn btn--quiet btn--small alerts-more" id="history-more" hidden>Show more</button>
         </div>
-
-        <aside class="alerts-side" aria-label="Checks">
-            <section class="check-block" aria-labelledby="drives-title">
-                <header class="check-block__head">
-                    <h2 class="check-block__title" id="drives-title">Drive health</h2>
-                    <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
-                </header>
-                <p class="backup__status" id="drives-status">Loading…</p>
-                <div class="ctr-list" id="drives-list"></div>
-            </section>
-
-            <section class="check-block" aria-labelledby="dns-title">
-                <header class="check-block__head">
-                    <h2 class="check-block__title" id="dns-title">DNS</h2>
-                    <a class="check-block__link" href="settings.html#dns" data-admin>Settings</a>
-                </header>
-                <p class="backup__status" id="dns-status">Loading…</p>
-                <div class="ctr-list" id="dns-list"></div>
-            </section>
-
-            <section class="check-block" aria-labelledby="certs-title">
-                <header class="check-block__head">
-                    <h2 class="check-block__title" id="certs-title">Certificates</h2>
-                    <a class="check-block__link" href="settings.html#certs" data-admin>Settings</a>
-                </header>
-                <p class="backup__status" id="certs-status">Loading…</p>
-                <div class="ctr-list" id="certs-list"></div>
-            </section>
-
-            <section class="check-block" aria-labelledby="vpn-title">
-                <header class="check-block__head">
-                    <h2 class="check-block__title" id="vpn-title">VPN</h2>
-                </header>
-                <p class="backup__status" id="vpn-status">Loading…</p>
-                <div class="ctr-list" id="vpn-list"></div>
-                <p class="field__hint">Agents find running gluetun containers by themselves and compare the public address seen from inside with the machine's own. Set <code>HOMELAB_VPN_CONTAINERS</code> in the agent's environment file to name others, or <code>off</code>.</p>
-            </section>
-
-            <section class="check-block" aria-labelledby="ts-title">
-                <header class="check-block__head">
-                    <h2 class="check-block__title" id="ts-title">Tailscale</h2>
-                </header>
-                <p class="backup__status" id="ts-status">Loading…</p>
-                <div class="ctr-list" id="ts-list"></div>
-                <div class="ctr-list" id="ts-links"></div>
-                <p class="field__hint">From <code>tailscale status</code> on each agent, once a minute. Alerts: a key expiring within 14 days (phones excepted), a logged-out node, and a direct link relayed for 15 minutes.</p>
-            </section>
-        </aside>
     </div>
 </main>
 

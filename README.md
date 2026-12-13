@@ -46,13 +46,13 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Watched hardware**: each machine's memory, CPU threads, GPU and mounts are learned from its reports, with an alert when one goes missing (a dead memory stick, a disk that did not mount, a GPU gone after a driver update). Also an alert when a machine's clock drifts, and a note when one restarts.
   - **Restart needed**: a machine waiting for a restart to finish an update (a new kernel, libc) shows it on its card, with the packages, and in the weekly report.
   - **Containers**: each one's CPU and memory in the node's details, sortable, with an alert when one nears its memory limit and a note when one is killed for running out of memory; Docker's disk use (images, volumes, build cache) and what could be freed; and a **Logs** link to [Dozzle](https://dozzle.dev) for each.
-  - **Tailscale health**: every machine on the tailnet with its key expiry, an alert 14 days before a key expires (and when it has), when a node is logged out, and when two nodes that were connected directly go through a relay.
+  - **Tailscale map** (Health page): the tailnet drawn from the dashboard's own machine, whose agent pings every other machine every 5 minutes: each line says direct on the LAN, direct over the internet, relayed (and where), or not answering, with the round trip. Alerts 14 days before a key expires (and when it has), when a node is logged out, and when a machine that was reached directly goes through a relay.
   - **Failed systemd services**: each Linux agent reports units in the failed state; one failed for a minute alerts ("griffin: restic-backup.service failed") and shows in the node's details, where a unit that is expected to fail can be ignored.
   - **Check for updates now**: one button on the Devices page asks every machine to check its OS packages and container images at once, and shows when each has answered.
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
-  - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Alerts page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
+  - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Health page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
   - **Network & Bandwidth**: Live download/upload transfer rates.
-  - **Network checks** (Alerts page):
+  - **Network checks** (Health page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
     - **Certificate expiry**: every https:// service URL plus extra hosts, every 6 hours. Hosts sharing a certificate are grouped; alerts 14 days ahead (configurable), critical in the last 3, and at once for an expired or wrong-name certificate. Self-signed ones are listed, never alerted.
     - **VPN leak check**: agents compare the public address seen inside each gluetun container (or those named in `HOMELAB_VPN_CONTAINERS`) with the machine's own every 5 minutes and list the containers it carries. A match is a leak and alerts at once; no tunnel alerts after 10 minutes.
@@ -114,7 +114,8 @@ sequenceDiagram
 ├── frontend/
 │   ├── index.html                # Devices and hardware monitoring view
 │   ├── services.html             # Self-hosted services health view
-│   ├── alerts.html               # Open alerts, history, and what the checks find
+│   ├── alerts.html               # Open alerts and their history
+│   ├── health.html               # Tailscale map, drive health, DNS, certificates, VPN
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
 │   ├── manifest.webmanifest      # Add to home screen on a phone (icons: icon-*.png)
@@ -134,7 +135,9 @@ sequenceDiagram
 │       ├── toast.js              # Toast notifications & Web Audio alarm synthesizer
 │       ├── devices.js            # Devices page controller & alert hysteresis
 │       ├── services-page.js      # Services page controller & latency calculator
-│       ├── alerts-page.js        # Alerts page: active and history lists, check results
+│       ├── alerts-page.js        # Alerts page: active and history lists
+│       ├── health-page.js        # Health page: the tailnet map, drives, DNS, certificates, VPN
+│       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

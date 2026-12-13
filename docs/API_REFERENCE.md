@@ -556,24 +556,31 @@ Agents report `tailscale` (`null` without it):
             "online": true, "key_expiry": 1809165600.0, "expired": false },
   "peers": [{ "name": "phoenix", "dns": "phoenix.tail1234.ts.net", "os": "linux", "ips": ["100.64.0.1"],
               "online": true, "key_expiry": null, "expired": false,
-              "active": true, "direct": false, "relay": "syd", "last_seen": null }] }
+              "active": true, "direct": false, "relay": "syd", "last_seen": null }],
+  "hub": true,
+  "pings": [{ "dns": "phoenix.tail1234.ts.net", "via": "direct", "lan": false, "ms": 31.0, "at": 1797139702.7 },
+            { "dns": "pixel-8.tail1234.ts.net", "via": "relay", "relay": "syd", "ms": 74.0, "at": 1797139702.9 },
+            { "dns": "mac-mini.tail1234.ts.net", "error": "ping \"100.64.0.13\" timed out", "at": 1797139705.1 }] }
 ```
 `key_expiry` is `null` for a key that does not expire. `active` means traffic is flowing; `direct` whether it goes straight to the machine rather than through Tailscale's relay (`relay`, its region).
+
+`hub` and `pings` come only from the agent on the dashboard's own machine (agent guide, 2.7a): every 5 minutes it runs `tailscale ping` to each online machine and reports the last answer, `via` `direct` (with `lan`: a private address) or `relay`, and the round trip in `ms`; `error` when nothing answered. That node is the **hub** the tailnet is measured from. Without a pinging agent, the node named like the server's own machine (its hostname) is the hub, with paths from its `tailscale status` alone.
 
 Alerts, all `kind: "tailscale"`:
 - `tailscale:<host>` (`warn`): a node whose `state` is not `Running` (logged out, stopped, waiting for approval) for 2 minutes.
 - `tskey:<dns name>` (`warn`): a machine's key expires within 14 days, as its own agent or any other reports it. Phones (`os` android or iOS) are left out. Resolves when it is renewed or its expiry turned off.
 - `tsexpired:<dns name>` (`crit`): it has expired.
-- `tsrelay:<host>:<host>` (`warn`): two nodes that were seen connected directly since the server started, with traffic going through a relay for 15 minutes.
+- `tsrelay:<dns name>` (`warn`): a machine the hub reached directly since the server started, reached through a relay for 15 minutes. Phones are left out (on mobile data they are relayed as a matter of course). No hub, no path alerts.
 
 - **`GET /api/tailscale`** (any account):
   ```json
-  { "reporting": ["apu2", "phoenix"],
+  { "reporting": ["apu2", "phoenix"], "hub": "apu2", "measured_at": 1797139705.1,
     "machines": [{ "dns": "phoenix.tail1234.ts.net", "name": "phoenix", "os": "linux", "ips": ["100.64.0.1"],
-                   "online": true, "key_expiry": null, "expired": false, "node": "phoenix", "seen_by": ["apu2"] }],
-    "links": [{ "a": "apu2", "b": "phoenix", "state": "relayed", "relay": "syd" }] }
+                   "online": true, "key_expiry": null, "expired": false, "node": "phoenix", "seen_by": ["apu2"],
+                   "hub": false,
+                   "link": { "state": "direct", "lan": false, "ms": 31.0, "relay": "", "measured": true } }] }
   ```
-  Every machine on the tailnet, merged from the reports (a machine's own report wins; `node` is the dashboard node it is). `links` are between dashboard nodes: `direct`, `relayed`, `idle` (no traffic) or `offline`, the worse of what the two ends see.
+  Every machine on the tailnet, merged from the reports (a machine's own report wins; `node` is the dashboard node it is). `link` is the path from the hub (`hub: true` marks its own machine, which has none): `direct`, `relayed`, `unreachable` (a ping went unanswered), `idle` (no ping yet and no traffic) or `offline`. `measured` says it came from a ping no older than 15 minutes rather than from `tailscale status`. `hub` is `null` when no node qualifies, and then no machine has a `link`.
 
 ### 3.3j Container Logs (Dozzle)
 - **`GET /api/settings/dozzle`** (any account): `{ "url": "http://192.168.0.108:8888", "match_host": true }`.

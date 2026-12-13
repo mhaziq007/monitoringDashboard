@@ -4,6 +4,7 @@
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
+import { connectStream } from './stream.js';
 import { isAdmin } from './role.js';
 import { startNotifySettings } from './notify-settings.js';
 import { startCheckins } from './checkins.js';
@@ -37,6 +38,7 @@ function followScroll() {
 async function start() {
     if (!await ensureAuthenticated()) return;
     mountShell();
+    connectStream({});   // keeps the topbar's link indicator honest
     if (!isAdmin()) {
         $('settings-viewer').hidden = false;
         return;

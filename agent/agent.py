@@ -28,6 +28,10 @@ IS_VM_SETTING = os.environ.get("HOMELAB_IS_VM", "auto").strip().lower()
 # "auto" (default) checks every running gluetun container, "off" none, or
 # list container names, comma-separated.
 VPN_CONTAINERS = os.environ.get("HOMELAB_VPN_CONTAINERS", "auto").strip()
+# auto (default) / on / off: ping every machine on the tailnet from this one.
+# auto does it only on the machine the dashboard runs on, so the links are all
+# measured from one place.
+TS_PING_SETTING = os.environ.get("HOMELAB_TS_PING", "auto").strip().lower()
 
 # Prevent console window popping up/stealing focus when spawning subprocesses on Windows
 creationflags = 0x08000000 if os.name == 'nt' else 0
@@ -58,6 +62,9 @@ class AgentState:
         self.vpn_checks = []       # results of the last VPN leak check (check_vpns)
         self.last_vpn_check = 0.0
         self.vpn_checking = False
+        self.ts_pings = []         # tailscale ping to each machine on the tailnet (ping_tailnet)
+        self.last_ts_ping = 0.0
+        self.ts_pinging = False
         self.container_stats = {}  # container name -> {"cpu", "mem", "mem_limit"} (collect_docker_usage)
         self.oom_kills = []        # [{"name", "at"}] from the last OOM_KEEP seconds
         self.docker_disk = None    # docker system df, every DOCKER_DF_INTERVAL
@@ -804,8 +811,16 @@ def parse_tailscale(data):
             "peers": peers[:100]}
 
 def get_tailscale(now=None):
-    """Tailscale as this machine sees it, once a minute; None without Tailscale."""
+    """Tailscale as this machine sees it, once a minute; None without Tailscale.
+    On the hub, with the latest pings to every other machine."""
     now = time.time() if now is None else now
+    value = read_tailscale(now)
+    if value and value.get("state") == "Running" and is_ts_hub():
+        schedule_ts_pings(now, tailscale_binary(), value.get("peers") or [])
+        return {**value, "hub": True, "pings": state.ts_pings}
+    return value
+
+def read_tailscale(now):
     if now - _tailscale_cache["at"] < TAILSCALE_INTERVAL:
         return _tailscale_cache["value"]
     _tailscale_cache["at"] = now
@@ -824,6 +839,99 @@ def get_tailscale(now=None):
             value = None
     _tailscale_cache["value"] = value
     return value
+
+# --- Tailscale paths, measured from the dashboard's machine -------------------------
+# `tailscale status` only knows a path while two machines are talking, so most
+# links read "idle". `tailscale ping` makes a path and says which it took: a
+# direct one (on the LAN or across the internet) or a relay, and how long a
+# round trip takes. One machine does it for all, every five minutes.
+
+TS_PING_INTERVAL = 300
+TS_PING_COUNT = 5     # tailscale ping stops at the first direct answer; 5 relayed ones means relayed
+
+_ts_hub = {"value": None}
+
+def is_ts_hub():
+    """Whether this agent runs on the dashboard's own machine (HOMELAB_TS_PING=auto):
+    the server address in HOMELAB_SERVER_URL is this machine's loopback or one of
+    its own interface addresses."""
+    if TS_PING_SETTING in ("on", "yes", "true", "1"):
+        return True
+    if TS_PING_SETTING != "auto":
+        return False
+    if _ts_hub["value"] is None:
+        _ts_hub["value"] = server_is_local(SERVER_URL)
+    return _ts_hub["value"]
+
+def server_is_local(url):
+    host = urllib.parse.urlsplit(url).hostname
+    if not host:
+        return False
+    try:
+        targets = {info[4][0].split("%")[0] for info in socket.getaddrinfo(host, None)}
+    except OSError:
+        return False
+    own = {addr.address.split("%")[0] for addrs in psutil.net_if_addrs().values() for addr in addrs
+           if addr.family in (socket.AF_INET, socket.AF_INET6)}
+    return any(t.startswith("127.") or t == "::1" or t in own for t in targets)
+
+_PONG = re.compile(r"pong from .* via (DERP\((?P<relay>[^)]*)\)|(?P<addr>\S+)) in (?P<ms>[\d.]+)ms")
+
+def parse_ts_ping(text):
+    """The last answer `tailscale ping` printed: {"via": "direct"|"relay", ...},
+    or None if nothing answered."""
+    found = None
+    for line in text.splitlines():
+        m = _PONG.search(line)
+        if m:
+            found = m
+    if not found:
+        return None
+    if found.group("relay") is not None:
+        return {"via": "relay", "relay": found.group("relay")[:20], "ms": float(found.group("ms"))}
+    host = found.group("addr").rsplit(":", 1)[0].strip("[]")
+    try:
+        import ipaddress
+        lan = ipaddress.ip_address(host).is_private
+    except ValueError:
+        lan = False
+    return {"via": "direct", "lan": lan, "ms": float(found.group("ms"))}
+
+def ping_peer(binary, peer):
+    ip = (peer.get("ips") or [None])[0]
+    result = {"dns": peer["dns"], "at": time.time()}
+    try:
+        res = subprocess.run([binary, "ping", "-c", str(TS_PING_COUNT), "--timeout", "3s", ip],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             timeout=TS_PING_COUNT * 3 + 5, creationflags=creationflags)
+        answer = parse_ts_ping(res.stdout)
+        if answer:
+            result.update(answer)
+        else:
+            last = (res.stdout.strip().splitlines() or ["no answer"])[-1]
+            result["error"] = last[:200]
+    except subprocess.TimeoutExpired:
+        result["error"] = "no answer"
+    return result
+
+def schedule_ts_pings(now, binary, peers):
+    """In the background, a few at a time, so a slow peer never holds up a report."""
+    if state.ts_pinging or now - state.last_ts_ping < TS_PING_INTERVAL:
+        return
+    targets = [p for p in peers if p.get("online") and p.get("ips") and p.get("dns")]
+    if not targets:
+        return
+    state.ts_pinging, state.last_ts_ping = True, now
+    def worker():
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                state.ts_pings = list(pool.map(lambda p: ping_peer(binary, p), targets))
+        except Exception as e:
+            print(f"Tailscale ping failed: {e}")
+        finally:
+            state.ts_pinging = False
+    threading.Thread(target=worker, daemon=True).start()
 
 # --- VPN leak check ---------------------------------------------------------------
 # Every VPN_CHECK_INTERVAL the public address seen from inside each VPN

@@ -177,6 +177,8 @@ Every 30 minutes, `docker system df` gives the space images, containers, volumes
 ### 2.7a Tailscale
 Once a minute the agent runs `tailscale status --json` (the `tailscale` command on the PATH, or Tailscale's usual install folder on Windows and macOS) and reports this machine's state, address and key expiry, and every other machine on the tailnet as it sees them: online or not, their key expiry, and whether traffic to them goes directly or through a relay. Mullvad exit nodes are left out. A machine without Tailscale, or with it only inside a container, reports nothing. See the API reference (3.3i) for what alerts.
 
+The agent on the machine the dashboard runs on also measures the path to every other machine, so the Health page can draw the tailnet from one place: every 5 minutes, in the background and four at a time, it runs `tailscale ping -c 5 --timeout 3s <address>` to each online machine and reports whether the answer came directly (on the LAN or across the internet) or through a relay, and the round trip. `tailscale ping` stops at the first direct answer, so five relayed answers mean the path is relayed. It knows it is on the dashboard's machine when the address in `HOMELAB_SERVER_URL` is a loopback address or one of the machine's own. Set `HOMELAB_TS_PING=on` to make another agent the one that measures, or `off` to stop it (`auto` is the default). The pings need the agent to run as root, as the install script sets it up.
+
 ---
 
 ### 2.8 Pending OS Updates (Background Thread)

@@ -1,4 +1,4 @@
-/* Drive health: every drive Scrutiny reports (the Alerts page), and where to
+/* Drive health: every drive Scrutiny reports (the Health page), and where to
    find Scrutiny (the Settings page). Server: backend/scrutiny.py. */
 
 import { api, getJson } from './api.js';
@@ -96,7 +96,7 @@ function mountForm() {
     });
 }
 
-/** The Alerts page: the drives and their verdicts. */
+/** The Health page: the drives and their verdicts. */
 export function startDrivesPanel() {
     load();
     setInterval(load, 5 * 60000);
