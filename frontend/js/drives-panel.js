@@ -1,14 +1,12 @@
-/* The "Drive health" panel on the Alerts page: every drive Scrutiny reports,
-   and (for admins) where to find Scrutiny. Server: backend/scrutiny.py. */
+/* Drive health: every drive Scrutiny reports (the Alerts page), and where to
+   find Scrutiny (the Settings page). Server: backend/scrutiny.py. */
 
 import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { ago } from './format.js';
 import { driveRow } from './drives.js';
-import { isAdmin } from './role.js';
 
 const $ = (id) => document.getElementById(id);
-let filled = false;
 
 function render(data) {
     const { status, drives } = data;
@@ -17,8 +15,7 @@ function render(data) {
     const checked = status.checked ? ` · checked ${ago(Date.now() / 1000 - status.checked)}` : '';
     if (!status.configured) {
         line.dataset.tone = '';
-        line.textContent = isAdmin() ? 'Not connected. Point it at your Scrutiny below.'
-            : 'Not connected to Scrutiny yet.';
+        line.textContent = 'Not connected to Scrutiny.';
     } else if (status.ok === false) {
         line.dataset.tone = 'crit';
         line.textContent = `Scrutiny is not answering: ${status.error}${drives.length ? ' (showing its last report)' : ''}`;
@@ -38,7 +35,6 @@ function render(data) {
         || (!(a.node || a.host) - !(b.node || b.host))
         || (a.node || a.host).localeCompare(b.node || b.host));
     $('drives-list').innerHTML = sorted.map((d) => driveRow(d, { where: true })).join('');
-    if (!status.configured && isAdmin()) $('scrutiny-setup').open = true;
 }
 
 async function load() {
@@ -54,7 +50,6 @@ async function fillForm() {
         const s = await getJson('/api/settings/scrutiny');
         $('scrutiny-enabled').checked = s.enabled;
         $('scrutiny-url').value = s.url;
-        filled = true;
     } catch (err) {
         console.error('Scrutiny settings request failed:', err);
     }
@@ -77,9 +72,6 @@ async function send(path, method, body) {
 }
 
 function mountForm() {
-    $('scrutiny-setup').addEventListener('toggle', () => {
-        if ($('scrutiny-setup').open && !filled) fillForm();
-    });
     $('scrutiny-test').addEventListener('click', async () => {
         formStatus('Testing…', true);
         try {
@@ -101,15 +93,17 @@ function mountForm() {
         }
         formStatus('');
         toast('Scrutiny settings saved', { tone: 'ok' });
-        await load();
     });
 }
 
+/** The Alerts page: the drives and their verdicts. */
 export function startDrivesPanel() {
-    if (isAdmin()) {
-        mountForm();
-        fillForm();
-    }
     load();
     setInterval(load, 5 * 60000);
+}
+
+/** The Settings page (admins): where Scrutiny is. */
+export function startScrutinySettings() {
+    mountForm();
+    fillForm();
 }

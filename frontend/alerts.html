@@ -38,13 +38,10 @@
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link is-active" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
+            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
         </nav>
 
         <div class="topbar__right">
-            <button class="key-chip" id="agent-key" type="button" data-admin title="Copy the agent auth key" hidden>
-                <i class="fa-solid fa-key"></i>
-                <span class="key-chip__value" id="agent-key-value">——</span>
-            </button>
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
             </button>
@@ -65,7 +62,7 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Alerts</h1>
-            <p class="page-head__sub">Raised by the dashboard server, so they fire with no browser open, and sent to your phone through ntfy and Telegram.</p>
+            <p class="page-head__sub">Raised by the dashboard server, so they fire with no browser open.</p>
         </div>
     </div>
 
@@ -83,7 +80,7 @@
         <div class="stat" id="stat-delivery-card" data-admin>
             <span class="stat__label eyebrow"><i class="fa-solid fa-paper-plane"></i>Notifications</span>
             <div class="stat__value" id="stat-delivery">Off</div>
-            <div class="stat__foot" id="stat-delivery-foot">Set up a channel below</div>
+            <div class="stat__foot" id="stat-delivery-foot">Set up a channel in Settings</div>
         </div>
     </div>
 
@@ -92,7 +89,7 @@
             <div class="section-head">
                 <div>
                     <h2 class="section-head__title">Active</h2>
-                    <p class="section-head__sub">Conditions holding right now</p>
+                    <p class="section-head__sub">Conditions holding right now. Click one for its full message.</p>
                 </div>
             </div>
             <div class="alert-list" id="active-list"></div>
@@ -100,382 +97,60 @@
             <div class="section-head">
                 <div>
                     <h2 class="section-head__title">History</h2>
-                    <p class="section-head__sub">The last 100, newest first</p>
+                    <p class="section-head__sub">Newest first</p>
                 </div>
             </div>
             <div class="alert-list" id="history-list"></div>
+            <button type="button" class="btn btn--quiet btn--small alerts-more" id="history-more" hidden>Show more</button>
         </div>
 
-        <div class="alerts-side">
-        <form class="panel settings" id="notify-form" autocomplete="off" data-admin>
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title">Notifications</div>
-                    <div class="panel__sub">Every alert goes to each channel switched on.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <fieldset class="channel">
-                    <legend class="channel__title"><i class="fa-solid fa-bell"></i>ntfy</legend>
-                    <label class="check">
-                        <input type="checkbox" id="ntfy-enabled">
-                        <span>Send alerts to ntfy</span>
-                    </label>
-                    <div class="field">
-                        <label for="ntfy-url">Topic URL</label>
-                        <input type="url" id="ntfy-url" placeholder="http://192.168.0.105:7070/homelab">
-                        <p class="field__hint">Your ntfy server followed by a topic name. Subscribe to the same topic in the ntfy app.</p>
-                    </div>
-                    <div class="field">
-                        <label for="ntfy-token">Access token <span class="field__optional">optional</span></label>
-                        <input type="password" id="ntfy-token" placeholder="Only if the topic needs one">
-                        <button type="button" class="link-btn" id="ntfy-token-clear" hidden>Remove the saved token</button>
-                    </div>
-                    <p class="settings__status" id="ntfy-status" hidden></p>
-                    <button type="button" class="btn btn--quiet" id="ntfy-test">Send a test to ntfy</button>
-                </fieldset>
-
-                <fieldset class="channel">
-                    <legend class="channel__title"><i class="fa-brands fa-telegram"></i>Telegram</legend>
-                    <label class="check">
-                        <input type="checkbox" id="telegram-enabled">
-                        <span>Send alerts to Telegram</span>
-                    </label>
-                    <ol class="channel__steps">
-                        <li>In Telegram, message <b>@BotFather</b>, send <code>/newbot</code> and copy the token it gives you.</li>
-                        <li>Paste the token below, then send your new bot any message.</li>
-                        <li>Click <b>Find my chat</b> and pick yours.</li>
-                    </ol>
-                    <div class="field">
-                        <label for="telegram-token">Bot token</label>
-                        <input type="password" id="telegram-token" placeholder="123456789:AA...">
-                        <button type="button" class="link-btn" id="telegram-token-clear" hidden>Remove the saved token</button>
-                    </div>
-                    <div class="field">
-                        <label for="telegram-chat">Chat ID</label>
-                        <div class="field__row">
-                            <input type="text" id="telegram-chat" inputmode="numeric" placeholder="123456789">
-                            <button type="button" class="btn btn--quiet btn--small" id="telegram-find">Find my chat</button>
-                        </div>
-                        <select id="telegram-chats" hidden></select>
-                    </div>
-                    <p class="settings__status" id="telegram-status" hidden></p>
-                    <button type="button" class="btn btn--quiet" id="telegram-test">Send a test to Telegram</button>
-                </fieldset>
-
-                <p class="field__hint">Tokens stay on the dashboard server and are never shown again.</p>
-                <div class="field">
-                    <label for="click-url">Dashboard link <span class="field__optional">optional</span></label>
-                    <input type="url" id="click-url">
-                    <p class="field__hint">Opened when you tap a notification.</p>
-                </div>
-                <div class="field">
-                    <label for="digest-hour">Daily update summary</label>
-                    <select id="digest-hour"></select>
-                    <p class="field__hint">Pending OS packages and container images, once a day (server time).</p>
-                </div>
-                <div class="field">
-                    <label for="remind-every">Remind about critical alerts</label>
-                    <select id="remind-every">
-                        <option value="off">Never</option>
-                        <option value="1800">After 30 minutes</option>
-                        <option value="3600">After 1 hour</option>
-                        <option value="7200">After 2 hours</option>
-                        <option value="14400">After 4 hours</option>
-                    </select>
-                    <p class="field__hint">A critical alert nobody has acknowledged is sent again, then after twice as long each time (1 h, 2 h, 4 h…). Acknowledge it below to stop them.</p>
-                </div>
-                <div class="field">
-                    <label for="weekly-day">Weekly report</label>
-                    <div class="field__row">
-                        <select id="weekly-day" aria-label="Day of the weekly report"></select>
-                        <select id="weekly-hour" aria-label="Hour of the weekly report"></select>
-                    </div>
-                    <p class="field__hint">The past seven days: downtime and restarts, services, alerts, disks filling up, power and its cost, and the updates and restarts waiting.</p>
-                    <div class="backup__actions">
-                        <button type="button" class="link-btn link-btn--quiet" id="weekly-preview">Preview</button>
-                        <button type="button" class="link-btn link-btn--quiet" id="weekly-send">Send it now</button>
-                    </div>
-                    <pre class="backup__command weekly__preview" id="weekly-preview-text" hidden></pre>
-                </div>
-                <div class="settings__actions">
-                    <button type="submit" class="btn" id="notify-save">Save</button>
-                </div>
-            </div>
-        </form>
-
-        <section class="panel settings" aria-labelledby="drives-title">
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="drives-title">Drive health</div>
-                    <div class="panel__sub">Each drive's SMART verdict, read from Scrutiny every 10 minutes. A failing drive raises an alert.</div>
-                </div>
-            </div>
-            <div class="settings__body">
+        <aside class="alerts-side" aria-label="Checks">
+            <section class="check-block" aria-labelledby="drives-title">
+                <header class="check-block__head">
+                    <h2 class="check-block__title" id="drives-title">Drive health</h2>
+                    <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
+                </header>
                 <p class="backup__status" id="drives-status">Loading…</p>
                 <div class="ctr-list" id="drives-list"></div>
-                <details class="backup__setup" id="scrutiny-setup" data-admin>
-                    <summary>Connect Scrutiny</summary>
-                    <form class="drive-form" id="scrutiny-form" autocomplete="off">
-                        <ol class="channel__steps">
-                            <li>Enter the address you open Scrutiny's web page at, e.g. <code>http://192.168.0.105:8080</code>. The dashboard only reads its summary.</li>
-                            <li>So each drive shows under its node, give every collector that node's hostname:
-                                <code>scrutiny-collector-metrics run --host-id &lt;hostname&gt;</code>
-                                (in Docker, <code>COLLECTOR_HOST_ID=&lt;hostname&gt;</code>). Drives without one are listed here only.</li>
-                        </ol>
-                        <label class="check">
-                            <input type="checkbox" id="scrutiny-enabled">
-                            <span>Read drive health from Scrutiny</span>
-                        </label>
-                        <div class="field">
-                            <label for="scrutiny-url">Scrutiny URL</label>
-                            <input type="url" id="scrutiny-url" placeholder="http://192.168.0.105:8080">
-                            <p class="field__hint">You are also alerted if Scrutiny stops answering for 30 minutes.</p>
-                        </div>
-                        <p class="settings__status" id="scrutiny-form-status" hidden></p>
-                        <div class="cs-form-actions">
-                            <button type="button" class="btn btn--quiet" id="scrutiny-test">Test the connection</button>
-                            <button type="submit" class="btn">Save</button>
-                        </div>
-                    </form>
-                </details>
-            </div>
-        </section>
+            </section>
 
-        <section class="panel settings" aria-labelledby="net-title">
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="net-title">Network checks</div>
-                    <div class="panel__sub">DNS answers every 5 minutes, HTTPS certificates every 6 hours, and VPN containers as each agent checks them every 5 minutes. Each raises an alert when it goes wrong.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <h3 class="net__head"><i class="fa-solid fa-signs-post"></i>DNS</h3>
+            <section class="check-block" aria-labelledby="dns-title">
+                <header class="check-block__head">
+                    <h2 class="check-block__title" id="dns-title">DNS</h2>
+                    <a class="check-block__link" href="settings.html#dns" data-admin>Settings</a>
+                </header>
                 <p class="backup__status" id="dns-status">Loading…</p>
                 <div class="ctr-list" id="dns-list"></div>
-                <details class="backup__setup" id="dns-setup" data-admin>
-                    <summary>Set up DNS checks</summary>
-                    <form class="drive-form" id="dns-form" autocomplete="off">
-                        <ol class="channel__steps">
-                            <li>Pick a name your DNS servers should answer themselves, such as a name a DNS rewrite points at your reverse proxy, and the address it should give.</li>
-                            <li>List each server on its own line: a label, its address and, for AdGuard Home, the address of its web page for stats (optional).</li>
-                        </ol>
-                        <label class="check">
-                            <input type="checkbox" id="dns-enabled">
-                            <span>Check DNS every 5 minutes</span>
-                        </label>
-                        <div class="field">
-                            <label for="dns-name">Name to look up</label>
-                            <input type="text" id="dns-name" placeholder="dashboard.home.example.com" spellcheck="false">
-                        </div>
-                        <div class="field">
-                            <label for="dns-expect">Expected address</label>
-                            <input type="text" id="dns-expect" placeholder="192.168.0.104" spellcheck="false">
-                            <p class="field__hint">Several allowed, comma-separated. Blank accepts any answer.</p>
-                        </div>
-                        <div class="field">
-                            <label for="dns-servers">Servers</label>
-                            <textarea id="dns-servers" rows="3" spellcheck="false"
-                                placeholder="griffin 192.168.0.105 http://192.168.0.105&#10;norbert3 192.168.0.108 http://192.168.0.108:3000"></textarea>
-                            <p class="field__hint">A server alerts after two bad checks in a row (10 minutes).</p>
-                        </div>
-                        <div class="field">
-                            <label for="dns-username">AdGuard username</label>
-                            <input type="text" id="dns-username" autocomplete="off" spellcheck="false">
-                        </div>
-                        <div class="field">
-                            <label for="dns-password">AdGuard password</label>
-                            <input type="password" id="dns-password" autocomplete="new-password">
-                            <p class="field__hint" id="dns-password-hint" hidden>A password is saved. Leave blank to keep it.</p>
-                            <p class="field__hint">Optional, for stats and the protection check. Used for every AdGuard listed above. Kept on the dashboard server and never shown again.</p>
-                        </div>
-                        <p class="settings__status" id="dns-form-status" hidden></p>
-                        <div class="cs-form-actions">
-                            <button type="button" class="btn btn--quiet" id="dns-test">Test now</button>
-                            <button type="submit" class="btn">Save</button>
-                        </div>
-                    </form>
-                </details>
+            </section>
 
-                <h3 class="net__head"><i class="fa-solid fa-certificate"></i>Certificates</h3>
+            <section class="check-block" aria-labelledby="certs-title">
+                <header class="check-block__head">
+                    <h2 class="check-block__title" id="certs-title">Certificates</h2>
+                    <a class="check-block__link" href="settings.html#certs" data-admin>Settings</a>
+                </header>
                 <p class="backup__status" id="certs-status">Loading…</p>
                 <div class="ctr-list" id="certs-list"></div>
-                <details class="backup__setup" id="certs-setup" data-admin>
-                    <summary>Certificate settings</summary>
-                    <form class="drive-form" id="certs-form" autocomplete="off">
-                        <p class="field__hint" id="certs-from-services"></p>
-                        <label class="check">
-                            <input type="checkbox" id="certs-enabled">
-                            <span>Check certificates every 6 hours</span>
-                        </label>
-                        <div class="field">
-                            <label for="certs-hosts">Extra hosts</label>
-                            <textarea id="certs-hosts" rows="3" spellcheck="false" placeholder="photos.example.com&#10;vault.example.com:8443"></textarea>
-                            <p class="field__hint">Names that are not service URLs, such as a public reverse proxy. One per line.</p>
-                        </div>
-                        <div class="field">
-                            <label for="certs-warn">Warn this many days ahead</label>
-                            <input type="number" id="certs-warn" min="1" max="60" step="1">
-                            <p class="field__hint">Critical in the last 3 days. An expired or wrong-name certificate alerts at once.</p>
-                        </div>
-                        <p class="settings__status" id="certs-form-status" hidden></p>
-                        <div class="cs-form-actions">
-                            <button type="submit" class="btn">Save and check now</button>
-                        </div>
-                    </form>
-                </details>
+            </section>
 
-                <h3 class="net__head"><i class="fa-solid fa-user-secret"></i>VPN</h3>
+            <section class="check-block" aria-labelledby="vpn-title">
+                <header class="check-block__head">
+                    <h2 class="check-block__title" id="vpn-title">VPN</h2>
+                </header>
                 <p class="backup__status" id="vpn-status">Loading…</p>
                 <div class="ctr-list" id="vpn-list"></div>
                 <p class="field__hint">Agents find running gluetun containers by themselves and compare the public address seen from inside with the machine's own. Set <code>HOMELAB_VPN_CONTAINERS</code> in the agent's environment file to name others, or <code>off</code>.</p>
+            </section>
 
-                <h3 class="net__head"><i class="fa-solid fa-network-wired"></i>Tailscale</h3>
+            <section class="check-block" aria-labelledby="ts-title">
+                <header class="check-block__head">
+                    <h2 class="check-block__title" id="ts-title">Tailscale</h2>
+                </header>
                 <p class="backup__status" id="ts-status">Loading…</p>
                 <div class="ctr-list" id="ts-list"></div>
                 <div class="ctr-list" id="ts-links"></div>
-                <p class="field__hint">Every machine on your tailnet as the agents see it, read from <code>tailscale status</code> once a minute. A key expiring within 14 days alerts (phones excepted: they ask by themselves), as does a node that is logged out, and two nodes that were connected directly going through a relay for 15 minutes.</p>
-            </div>
-        </section>
-
-        <section class="panel settings" aria-labelledby="heartbeat-title" data-admin>
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="heartbeat-title">Heartbeat</div>
-                    <div class="panel__sub">Pings an outside check every minute, after the alert checks have run. If this machine or its alerting stops, the pings stop and that service tells you.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <p class="backup__status" id="heartbeat-status">Loading…</p>
-                <details class="backup__setup" id="heartbeat-setup">
-                    <summary>Set up the heartbeat</summary>
-                    <form class="drive-form" id="heartbeat-form" autocomplete="off">
-                        <ol class="channel__steps">
-                            <li>On healthchecks.io, add a check with a period of <b>1 minute</b> and a grace time of <b>5 minutes</b>, and give it an email or phone integration that does not go through this dashboard.</li>
-                            <li>Paste its ping URL below. Any URL that counts a plain GET as a ping works, such as an Uptime Kuma push monitor.</li>
-                        </ol>
-                        <label class="check">
-                            <input type="checkbox" id="heartbeat-enabled">
-                            <span>Send the heartbeat</span>
-                        </label>
-                        <div class="field">
-                            <label for="heartbeat-url">Ping URL</label>
-                            <input type="password" id="heartbeat-url" placeholder="https://hc-ping.com/…" autocomplete="off" spellcheck="false">
-                            <p class="field__hint" id="heartbeat-url-hint">Anyone with the URL can send pings, so it is never shown again once saved. Leave it empty to keep the saved one.</p>
-                        </div>
-                        <p class="settings__status" id="heartbeat-form-status" hidden></p>
-                        <div class="cs-form-actions">
-                            <button type="button" class="btn btn--quiet" id="heartbeat-test">Send a test ping</button>
-                            <button type="submit" class="btn">Save</button>
-                        </div>
-                        <button type="button" class="link-btn link-btn--quiet" id="heartbeat-remove" hidden>Remove the saved URL</button>
-                    </form>
-                </details>
-            </div>
-        </section>
-
-        <section class="panel settings" aria-labelledby="dozzle-title" data-admin>
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="dozzle-title">Container logs</div>
-                    <div class="panel__sub">With <a href="https://dozzle.dev" target="_blank" rel="noopener noreferrer">Dozzle</a> running, each container in a node's details gets a Logs link that opens it there. Only the link: no logs pass through this dashboard.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <form class="drive-form" id="dozzle-form" autocomplete="off">
-                    <div class="field">
-                        <label for="dozzle-url">Dozzle address</label>
-                        <input type="url" id="dozzle-url" placeholder="http://192.168.0.108:8888">
-                        <p class="field__hint">The address you open Dozzle at, with its base path if it has one. Empty turns the links off.</p>
-                    </div>
-                    <label class="check">
-                        <input type="checkbox" id="dozzle-match-host">
-                        <span>Find each container on its own machine</span>
-                    </label>
-                    <p class="field__hint">For one Dozzle that sees several machines (with Dozzle's agents), so a container name used on two of them opens the right one. Dozzle's host names must then be the machines' hostnames; untick it if they are not.</p>
-                    <p class="settings__status" id="dozzle-form-status" hidden></p>
-                    <div class="cs-form-actions">
-                        <button type="submit" class="btn">Save</button>
-                    </div>
-                </form>
-            </div>
-        </section>
-
-        <section class="panel settings" aria-labelledby="backup-title" data-admin>
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="backup-title">Dashboard backup</div>
-                    <div class="panel__sub">This dashboard's database (history, settings and tokens), copied to another node every night.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <p class="backup__status" id="backup-status">Loading…</p>
-                <details class="backup__setup" id="backup-setup">
-                    <summary>Set up the node that keeps the copies</summary>
-                    <ol class="channel__steps">
-                        <li>On that node (e.g. <b>haziq-apu2</b>), update the checkout: <code>sudo ./scripts/update.sh</code></li>
-                        <li>From the same folder, run:</li>
-                    </ol>
-                    <pre class="backup__command" id="backup-command"></pre>
-                    <div class="backup__actions">
-                        <button type="button" class="link-btn link-btn--quiet" id="backup-copy">Copy the command</button>
-                        <button type="button" class="link-btn" id="backup-rotate">Make a new key</button>
-                    </div>
-                    <p class="field__hint">Its agent then saves a copy each night after 03:00 (and right away if today's is missing), keeps 14, and reports here. A failed or missing backup alerts like a late check-in. To restore, copy one to the dashboard server and run <code>sudo ./scripts/restore.sh &lt;file&gt;</code> there; it keeps the current database and puts it back if the dashboard does not start. Add <code>--check</code> to test a copy without changing anything: worth doing now and then.</p>
-                </details>
-                <form class="backup__download" id="backup-download-form">
-                    <div class="field">
-                        <label for="backup-download-password">Your password</label>
-                        <input type="password" id="backup-download-password" autocomplete="current-password" required>
-                        <p class="field__hint">The copy holds every key and token here, so it asks for your password.</p>
-                    </div>
-                    <button type="submit" class="btn btn--quiet" id="backup-download">Download a backup now</button>
-                </form>
-            </div>
-        </section>
-
-        <section class="panel settings" aria-labelledby="agentkey-title" data-admin>
-            <div class="panel__head">
-                <div>
-                    <div class="panel__title" id="agentkey-title">Agent key</div>
-                    <div class="panel__sub">The shared key every node's agent sends with its reports.</div>
-                </div>
-            </div>
-            <div class="settings__body">
-                <p class="backup__status" id="agentkey-status">Loading…</p>
-                <details class="backup__setup">
-                    <summary>Make a new agent key</summary>
-                    <form class="settings__body" id="agentkey-form">
-                        <label class="check">
-                            <input type="checkbox" id="agentkey-keep" checked>
-                            <span>Keep the old key working for 24 hours while I update the nodes</span>
-                        </label>
-                        <p class="field__hint">Untick this if the old key may have leaked: it then stops at once, and every node drops off until it has the new key.</p>
-                        <div class="field">
-                            <label for="agentkey-password">Current password</label>
-                            <input type="password" id="agentkey-password" autocomplete="current-password" required>
-                        </div>
-                        <div class="settings__actions">
-                            <button type="submit" class="btn" id="agentkey-submit">Make a new key</button>
-                        </div>
-                    </form>
-                    <div id="agentkey-result" hidden>
-                        <p class="field__hint">On each Linux node, from its agent folder (the rest of its settings are kept):</p>
-                        <pre class="backup__command" id="agentkey-linux"></pre>
-                        <div class="backup__actions">
-                            <button type="button" class="link-btn link-btn--quiet" id="agentkey-copy-linux">Copy the command</button>
-                        </div>
-                        <p class="field__hint">On each Windows node, from an elevated PowerShell in its agent folder:</p>
-                        <pre class="backup__command" id="agentkey-windows"></pre>
-                        <div class="backup__actions">
-                            <button type="button" class="link-btn link-btn--quiet" id="agentkey-copy-windows">Copy the command</button>
-                        </div>
-                        <p class="field__hint">The key is shown only here and now; the <b>Agent key</b> button in the top bar copies it again any time.</p>
-                    </div>
-                </details>
-            </div>
-        </section>
-        </div>
+                <p class="field__hint">From <code>tailscale status</code> on each agent, once a minute. Alerts: a key expiring within 14 days (phones excepted), a logged-out node, and a direct link relayed for 15 minutes.</p>
+            </section>
+        </aside>
     </div>
 </main>
 

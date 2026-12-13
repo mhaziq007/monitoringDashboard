@@ -46,8 +46,7 @@
     place-items: center;
     font-size: var(--t-13);
     color: #fff;
-    background: linear-gradient(140deg, var(--accent) 0%, #8b5cf6 100%);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    background: var(--accent);
 }
 
 .brand__name {
@@ -174,53 +173,60 @@
 }
 
 /* --- Fleet strip -------------------------------------------------------- */
+/* The headline figures: one strip of cells split by hairlines, not a row of
+   cards. A cell only takes colour when its figure needs attention. */
 .fleet {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-    gap: var(--s-3);
-    padding-bottom: var(--s-5);
-}
-
-.stat {
-    position: relative;
-    padding: var(--s-4);
+    grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+    margin-bottom: var(--s-6);
     background: var(--surface-1);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
     overflow: hidden;
 }
 
-.stat__label {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
+.stat {
+    position: relative;
+    padding: var(--s-3) var(--s-4) var(--s-4);
+    /* Each cell draws the line above and to its left; the strip's clipping
+       hides the ones on its outer edge, so any number of rows lines up. */
+    margin: -1px 0 0 -1px;
+    border-top: 1px solid var(--border);
+    border-left: 1px solid var(--border);
 }
 
-.stat__label i {
-    font-size: var(--t-11);
-    color: var(--fg-faint);
+.stat__label {
+    display: block;
+    font-size: var(--t-12);
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--fg-subtle);
 }
+
+.stat__label i { display: none; }
 
 .stat__value {
-    margin-top: var(--s-2);
-    font-size: var(--t-24);
+    margin-top: var(--s-1);
+    font-size: var(--t-20);
     font-weight: 600;
-    letter-spacing: -0.03em;
-    line-height: 1.1;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
     font-variant-numeric: tabular-nums;
 }
 
 .stat__value small {
-    font-size: var(--t-14);
+    font-size: var(--t-13);
     font-weight: 500;
     color: var(--fg-subtle);
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
 }
 
 .stat__foot {
-    margin-top: var(--s-1);
+    margin-top: 2px;
     font-size: var(--t-12);
     color: var(--fg-subtle);
+    font-variant-numeric: tabular-nums;
 }
 
 .stat[data-tone='ok']   .stat__value { color: var(--ok); }
@@ -228,17 +234,17 @@
 .stat[data-tone='crit'] .stat__value { color: var(--crit); }
 .stat[data-tone='power'] .stat__value { color: var(--m-power); }
 
-.stat[data-tone='crit'] { border-color: var(--crit-line); }
+/* A problem marks its cell's top edge, inside the strip's frame. */
+.stat[data-tone='crit'] { box-shadow: inset 0 2px 0 var(--crit); }
+.stat[data-tone='warn'] { box-shadow: inset 0 2px 0 var(--warn); }
 
 .stat--link {
-    transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease);
+    transition: background-color var(--dur) var(--ease);
 }
 
 .stat--link:hover {
     background: var(--surface-2);
-    border-color: var(--border-strong);
 }
-.stat[data-tone='warn'] { border-color: var(--warn-line); }
 
 /* --- Content grids ------------------------------------------------------ */
 .node-grid {
@@ -299,12 +305,6 @@
     flex: 1;
     height: 1px;
     background: var(--border);
-}
-
-.service-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(268px, 100%), 1fr));
-    gap: var(--s-3);
 }
 
 /* --- Check-ins (Services page) ------------------------------------------ */
@@ -471,7 +471,6 @@ main {
 /* Without this, a nowrap child (the hardware summary line) raises the item's
    min-content width and overflows the grid track on narrow viewports. */
 .node,
-.service,
 .stat {
     min-width: 0;
 }
@@ -572,10 +571,6 @@ main {
         grid-template-columns: repeat(2, 1fr);
     }
 
-    .service-grid {
-        grid-template-columns: 1fr;
-    }
-
     .foot__inner {
         flex-direction: column;
         gap: var(--s-2);
@@ -603,15 +598,6 @@ main {
         width: 38px;
         height: 38px;
         font-size: var(--t-14);
-    }
-
-    .key-chip {
-        height: 38px;
-        padding-inline: var(--s-3);
-    }
-
-    .key-chip__value {
-        display: none;
     }
 
     .nav {

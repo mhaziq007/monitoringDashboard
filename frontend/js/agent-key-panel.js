@@ -1,4 +1,4 @@
-/* The "Agent key" panel on the Alerts page: make a new key for the agents,
+/* The "Agent key" section of the Settings page: make a new key for the agents,
    optionally keeping the old one working for a day while nodes move over.
    Server side: /api/agent-key/* in backend/main.py. */
 

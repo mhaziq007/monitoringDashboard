@@ -50,7 +50,7 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Failed systemd services**: each Linux agent reports units in the failed state; one failed for a minute alerts ("griffin: restic-backup.service failed") and shows in the node's details, where a unit that is expected to fail can be ignored.
   - **Check for updates now**: one button on the Devices page asks every machine to check its OS packages and container images at once, and shows when each has answered.
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
-  - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Alerts page, with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
+  - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Alerts page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **Network checks** (Alerts page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
@@ -114,6 +114,9 @@ sequenceDiagram
 ├── frontend/
 │   ├── index.html                # Devices and hardware monitoring view
 │   ├── services.html             # Self-hosted services health view
+│   ├── alerts.html               # Open alerts, history, and what the checks find
+│   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
+│   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
 │   ├── manifest.webmanifest      # Add to home screen on a phone (icons: icon-*.png)
 │   ├── css/
 │   │   ├── tokens.css            # Central design tokens: colours, typography, motion
@@ -130,7 +133,9 @@ sequenceDiagram
 │       ├── charts.js             # Canvas sparklines & interactive power trend chart
 │       ├── toast.js              # Toast notifications & Web Audio alarm synthesizer
 │       ├── devices.js            # Devices page controller & alert hysteresis
-│       └── services-page.js      # Services page controller & latency calculator
+│       ├── services-page.js      # Services page controller & latency calculator
+│       ├── alerts-page.js        # Alerts page: active and history lists, check results
+│       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification
 │   ├── API_REFERENCE.md          # REST API & SSE protocol specification
@@ -165,7 +170,7 @@ pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8000
 ```
 
-Open your browser at `http://<SERVER-IP>:8000`. On the first load, create your administrator account. Once logged in, click the **Key** badge in the top bar to copy your generated **Agent Key**.
+Open your browser at `http://<SERVER-IP>:8000`. On the first load, create your administrator account. Once logged in, open **Settings → Agent key** and click **Copy the agent key**.
 
 ---
 
@@ -224,11 +229,11 @@ The dashboard server checks every node and service itself, so alerts fire with n
 | Updates (daily) | Pending OS packages or container images, once a day at the chosen hour | — |
 | Check-in | A backup or scheduled job is late to report in, or reports a failure | Its next successful check-in |
 
-Every alert and its resolution goes to each channel switched on, and into the history on the Alerts page. If one channel fails, the others still deliver, and the Alerts page shows which one failed and why. The settings, including the tokens, are stored on the dashboard server; tokens are never sent back to a browser.
+Every alert and its resolution goes to each channel switched on, and into the history on the Alerts page. If one channel fails, the others still deliver, and **Settings → Notifications** shows which one failed and why. Channels, the daily summary, reminders and the weekly report are set up there. The settings, including the tokens, are stored on the dashboard server; tokens are never sent back to a browser.
 
 ### Check-ins for backups and scheduled jobs
 
-A job that silently stops running (a backup to `haziq-backupoci`, say) never shows up as down anywhere. On the **Services** page, **Add a check-in** with how often the job runs and how late it may be; it gets its own ping URL. Have the job call that URL when it finishes, and the same URL with `/fail` on the end when it fails:
+A job that silently stops running (a backup to `haziq-backupoci`, say) never shows up as down anywhere. Under **Settings → Check-ins**, add one with how often the job runs and how late it may be; it gets its own ping URL. Have the job call that URL when it finishes, and the same URL with `/fail` on the end when it fails:
 ```bash
 backup.sh && curl -fsS -m 10 --retry 3 http://192.168.0.107:8000/ping/<token> \
           || curl -fsS -m 10 --data-raw "$(tail -5 backup.log)" http://192.168.0.107:8000/ping/<token>/fail
@@ -241,7 +246,7 @@ Everything the dashboard knows (history, settings, notification tokens, logins) 
 ```bash
 sudo ./scripts/install-agent.sh --backup-dir /var/backups/homelab-dashboard --backup-key <key>
 ```
-The command, with the backup key filled in, is under **Dashboard backup** on the Alerts page. Each night after 03:00 (and straight away if today's copy is missing) the agent downloads a snapshot, checks its checksum and that it is a readable database, keeps the newest 14 as `homelab-dashboard-YYYY-MM-DD.db.gz`, and reports back. The reports feed a built-in check-in, *Dashboard backup to <node>*, so a failed backup alerts at once and a missing one after 26 hours. The backup key only reads snapshots; the shared agent key cannot. `--backup-dir none` turns it off, and **Download a backup now** saves a copy from the browser after asking for your password.
+The command, with the backup key filled in, is under **Settings → Backup**. Each night after 03:00 (and straight away if today's copy is missing) the agent downloads a snapshot, checks its checksum and that it is a readable database, keeps the newest 14 as `homelab-dashboard-YYYY-MM-DD.db.gz`, and reports back. The reports feed a built-in check-in, *Dashboard backup to <node>*, so a failed backup alerts at once and a missing one after 26 hours. The backup key only reads snapshots; the shared agent key cannot. `--backup-dir none` turns it off, and **Download a backup now** saves a copy from the browser after asking for your password.
 
 To restore, copy a backup to the dashboard server and, from its checkout:
 ```bash

@@ -1,4 +1,4 @@
-/* The "Container logs" panel on the Alerts page (admins only): where Dozzle
+/* The "Dozzle" section of the Settings page (admins only): where Dozzle
    is, for the Logs links beside each container in a node's details. */
 
 import { api, getJson } from './api.js';

@@ -1,4 +1,5 @@
-/* Topbar wiring shared by every page: agent key, theme, sign out, link indicator. */
+/* Wiring shared by every page: theme, account, sign out, link indicator, and
+   the agent key's copy button (Settings › Agent key). */
 
 import { getJson, token } from './api.js';
 import { logout } from './auth.js';
@@ -18,7 +19,7 @@ export function mountShell() {
 }
 
 /**
- * The agent key chip. The key is fetched only when copied and never kept in
+ * The agent key's copy button. The key is fetched only when copied and never kept in
  * the page or in localStorage, so it is not lying around for a script or a
  * shared computer to pick up.
  */
@@ -27,17 +28,11 @@ function mountAgentKey() {
     const value = document.getElementById('agent-key-value');
     if (!chip || !value || !token.get() || !isAdmin()) return;
 
-    const LABEL = 'Agent key';
-    chip.hidden = false;
-    value.textContent = LABEL;
+    const LABEL = value.textContent.trim() || 'Copy the agent key';
 
     const flash = (text) => {
-        chip.classList.toggle('is-copied', text === 'Copied');
         value.textContent = text;
-        setTimeout(() => {
-            chip.classList.remove('is-copied');
-            value.textContent = LABEL;
-        }, 1600);
+        setTimeout(() => { value.textContent = LABEL; }, 1600);
     };
 
     chip.addEventListener('click', async () => {

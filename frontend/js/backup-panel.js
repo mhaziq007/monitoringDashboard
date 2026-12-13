@@ -1,4 +1,4 @@
-/* The "Dashboard backup" panel on the Alerts page (server: backend/backups.py,
+/* The "Backup" section of the Settings page (server: backend/backups.py,
    the node that keeps the copies: agent/backup.py). */
 
 import { api, getJson } from './api.js';
@@ -20,8 +20,6 @@ function render() {
     line.textContent = !last ? 'Not set up yet: no node has saved a backup.'
         : `${last.ok ? 'Last backup' : 'Last backup failed'} ${ago(Date.now() / 1000 - last.at)} on ${last.host}: ${last.detail}`;
     $('backup-command').textContent = command(backup.key);
-    // Open until the first backup arrives; after that it is reference.
-    if (!last) $('backup-setup').open = true;
 }
 
 export async function loadBackup() {

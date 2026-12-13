@@ -1,4 +1,4 @@
-/* The "Heartbeat" panel on the Alerts page (admins only): a ping URL from
+/* The "Heartbeat" section of the Settings page (admins only): a ping URL from
    healthchecks.io or similar that the server calls every minute after its
    alert checks have run. Server: backend/heartbeat.py. The saved URL is never
    sent back here, only its host. */
@@ -32,7 +32,6 @@ function render(s) {
     $('heartbeat-enabled').checked = s.enabled;
     $('heartbeat-remove').hidden = !s.has_url;
     $('heartbeat-url').placeholder = s.has_url ? `Saved (${s.host})` : 'https://hc-ping.com/…';
-    if (!s.has_url) $('heartbeat-setup').open = true;
 }
 
 async function load() {
