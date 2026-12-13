@@ -70,14 +70,17 @@ graph TD
   - Background asynchronous check for OS packages needing update (every 4 hours).
 - Payload is compiled into a lightweight JSON object and submitted via an HTTP `POST` request to `/api/report` containing the `X-Agent-Key` header.
 
-### Step 2: Ingestion & Enrichment (`main.py`)
+### Step 2: Ingestion & Enrichment (`api_nodes.py`, `main.py`)
+`main.py` holds the app, its shared state (devices, the alert engine, settings helpers) and the background loops. The HTTP endpoints are split by area into `api_accounts.py`, `api_alerts.py`, `api_checks.py`, `api_backups.py` and `api_nodes.py`; each reads that shared state from `main` when a request comes in (as `main.devices`, `main.DB_PATH`, ...), so whatever replaces it, a restart or a test, is seen.
+
 1. **Authentication**: The server validates the incoming `X-Agent-Key` against the master key in the SQLite `settings` table.
-2. **Enrichment**:
+2. **Shape check** (`report_shape.py`): the hostname must be a plain hostname, and each known field must have its type (wrong ones are dropped, NaN anywhere too), so one malformed report cannot stop the loops that walk every node.
+3. **Enrichment**:
    - `last_seen` timestamp is updated to `time.time()`.
    - Current ping latency (if measured by the background sweeper) is preserved and attached.
    - Live `online` boolean state is calculated (`current_time - last_seen < 15s`).
-3. **State Storage**: The record is stored in the in-memory `devices` dictionary (`devices[hostname] = data`). The power loop copies that registry to the SQLite `devices` table every minute, and the server saves it again on shutdown. On startup it is loaded back, so a restart keeps every node, including ones that are offline at the time; each shows as offline until it reports again.
-4. **SSE Broadcast**: The enriched node state is immediately broadcast to all active SSE listener queues.
+4. **State Storage**: The record is stored in the in-memory `devices` dictionary (`devices[hostname] = data`). The power loop copies that registry to the SQLite `devices` table every minute, and the server saves it again on shutdown. On startup it is loaded back, so a restart keeps every node, including ones that are offline at the time; each shows as offline until it reports again.
+5. **SSE Broadcast**: The enriched node state is immediately broadcast to all active SSE listener queues.
 
 ### Step 3: Real-Time Browser Rendering (`devices.js`)
 1. Frontend receives the `metrics` event over SSE.

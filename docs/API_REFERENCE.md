@@ -373,6 +373,9 @@ Containers also carry `cpu` (percent of one core), `mem` (bytes) and, when a lim
 - **Error Responses**:
   - `401 Unauthorized`: Missing or invalid `X-Agent-Key` header.
   - `200 OK` with `{"status": "error", "message": "Missing hostname"}` if hostname is null.
+  - `400 Bad Request` if the hostname is not 1-63 letters, digits, dots, dashes or underscores (starting with a letter or digit).
+  - `429 Too Many Requests` for a new hostname once 200 nodes are known; remove one first.
+- **Checked on arrival** (`report_shape.py`): a known field of the wrong type is dropped, as if an older agent had not sent it; a list item missing what it cannot do without (a disk's mount and sizes, a container's name) is dropped; NaN and infinity are dropped anywhere; strings are cut at 500 characters and lists at 500 items. Unknown fields are kept, so a newer agent's additions still reach the browser. One malformed report therefore cannot stop the alert loop, the hardware checks or the weekly report for the other nodes.
 
 ---
 

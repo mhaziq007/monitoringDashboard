@@ -10,6 +10,7 @@ Wyrmwatch frontend is built entirely with **Vanilla JavaScript (ES6 Modules)**, 
 frontend/
 ├── index.html            # Main Devices & Hardware Monitoring Page
 ├── services.html         # Self-Hosted Web Services Health Page
+├── manifest.webmanifest  # Add to home screen: name, start page, icons (icon-*.png)
 ├── css/
 │   ├── tokens.css        # Core design tokens: colors, spacing, typography, motion
 │   ├── base.css          # CSS reset, base elements, utility classes
@@ -35,6 +36,13 @@ frontend/
 from these files (`script-src 'self'`), so pages must not use `<script>` blocks,
 `onclick=`-style attributes or `eval`; wire events with `addEventListener`.
 Inline `style=` attributes are fine. `tests/test_auth.py` checks the pages.
+
+**Phones.** Below 560 px (`layout.css`, "Phones") the section links become a
+tab bar fixed along the bottom, the top-bar buttons grow to 38 px, and section
+tools wrap under their titles. The pages use `viewport-fit=cover`, so anything
+fixed to an edge pads itself with `env(safe-area-inset-*)`. There is no service
+worker: nothing is cached for offline use, which keeps sign-in and the live
+stream simple.
 
 **Read-only accounts.** After sign-in `auth.js` puts the role on
 `<html data-role="admin|viewer">`. Mark anything that changes a setting or shows
