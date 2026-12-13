@@ -890,12 +890,40 @@ def parse_ts_ping(text):
     if found.group("relay") is not None:
         return {"via": "relay", "relay": found.group("relay")[:20], "ms": float(found.group("ms"))}
     host = found.group("addr").rsplit(":", 1)[0].strip("[]")
+    return {"via": "direct", "lan": on_local_network(host), "ms": float(found.group("ms"))}
+
+# Tailscale's own ranges: an answer from one of these is not "on the LAN".
+_TS_NETS = ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
+
+def local_networks():
+    """The networks this machine's own interfaces are on, Tailscale's left out."""
+    import ipaddress
+    nets = []
+    for addrs in psutil.net_if_addrs().values():
+        for a in addrs:
+            if a.family not in (socket.AF_INET, socket.AF_INET6) or not a.netmask:
+                continue
+            try:
+                ip = ipaddress.ip_address(a.address.split("%")[0])
+                mask = a.netmask
+                net = ipaddress.ip_network(f"{ip}/{mask}", strict=False) if ip.version == 4 \
+                    else ipaddress.ip_network(f"{ip}/{bin(int(ipaddress.ip_address(mask))).count('1')}", strict=False)
+            except ValueError:
+                continue
+            if ip.is_loopback or ip.is_link_local or any(ip in ipaddress.ip_network(n) for n in _TS_NETS):
+                continue
+            nets.append(net)
+    return nets
+
+def on_local_network(host, nets=None):
+    """Whether an address is on one of this machine's own networks: the same
+    LAN, not merely a private address (a VPS has those too, on its own)."""
+    import ipaddress
     try:
-        import ipaddress
-        lan = ipaddress.ip_address(host).is_private
+        ip = ipaddress.ip_address(host)
     except ValueError:
-        lan = False
-    return {"via": "direct", "lan": lan, "ms": float(found.group("ms"))}
+        return False
+    return any(ip in net for net in (local_networks() if nets is None else nets) if net.version == ip.version)
 
 def ping_peer(binary, peer):
     ip = (peer.get("ips") or [None])[0]
