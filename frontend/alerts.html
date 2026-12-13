@@ -421,7 +421,7 @@
                         <button type="button" class="link-btn link-btn--quiet" id="backup-copy">Copy the command</button>
                         <button type="button" class="link-btn" id="backup-rotate">Make a new key</button>
                     </div>
-                    <p class="field__hint">Its agent then saves a copy each night after 03:00 (and right away if today's is missing), keeps 14, and reports here. A failed or missing backup alerts like a late check-in. To restore, stop the dashboard, unzip a copy over <code>backend/history.db</code> and start it again.</p>
+                    <p class="field__hint">Its agent then saves a copy each night after 03:00 (and right away if today's is missing), keeps 14, and reports here. A failed or missing backup alerts like a late check-in. To restore, copy one to the dashboard server and run <code>sudo ./scripts/restore.sh &lt;file&gt;</code> there; it keeps the current database and puts it back if the dashboard does not start. Add <code>--check</code> to test a copy without changing anything: worth doing now and then.</p>
                 </details>
                 <form class="backup__download" id="backup-download-form">
                     <div class="field">

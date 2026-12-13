@@ -243,7 +243,12 @@ sudo ./scripts/install-agent.sh --backup-dir /var/backups/homelab-dashboard --ba
 ```
 The command, with the backup key filled in, is under **Dashboard backup** on the Alerts page. Each night after 03:00 (and straight away if today's copy is missing) the agent downloads a snapshot, checks its checksum and that it is a readable database, keeps the newest 14 as `homelab-dashboard-YYYY-MM-DD.db.gz`, and reports back. The reports feed a built-in check-in, *Dashboard backup to <node>*, so a failed backup alerts at once and a missing one after 26 hours. The backup key only reads snapshots; the shared agent key cannot. `--backup-dir none` turns it off, and **Download a backup now** saves a copy from the browser after asking for your password.
 
-To restore: stop the dashboard (`sudo systemctl stop homelab-dashboard`), unzip a copy over the database (`gunzip -c homelab-dashboard-2026-10-24.db.gz > backend/history.db`), and start it again.
+To restore, copy a backup to the dashboard server and, from its checkout:
+```bash
+./scripts/restore.sh --check homelab-dashboard-2026-10-24.db.gz   # the drill: proves it restores, changes nothing
+sudo ./scripts/restore.sh homelab-dashboard-2026-10-24.db.gz
+```
+Both unpack it, run SQLite's integrity check and open it with the dashboard's own code before anything is touched. The restore then stops the dashboard, keeps the current database as `history.db.before-restore-<time>`, swaps the backup in and starts it again, going back to the kept one if it does not start. See the deployment guide, 5.1.
 
 ---
 

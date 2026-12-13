@@ -34,7 +34,9 @@ import report_shape
 import scrutiny
 import sessions as session_store
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
+# HOMELAB_DB_PATH points the code at another copy: scripts/restore.sh opens
+# a backup with it to prove this version can read it, without serving it.
+DB_PATH = os.environ.get("HOMELAB_DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def read_git_commit() -> str:

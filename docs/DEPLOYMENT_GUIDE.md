@@ -276,6 +276,44 @@ The SQLite database stores user password hashes, active sessions, and power hist
   ```bash
   sqlite3 /opt/homelab-dashboard/backend/history.db ".backup '/backup/history-$(date +%F).db'"
   ```
+  Or let another node's agent keep nightly copies (README, *Backing up the
+  dashboard*): no cron job, and a failed or missing copy alerts.
+
+#### Restoring, and the restore drill
+A backup is only as good as the last time it was restored. `scripts/restore.sh`
+does both, on the dashboard server, from its checkout. Copy a backup over
+first (the agent's `homelab-dashboard-YYYY-MM-DD.db.gz`, or a plain `.db`):
+```bash
+scp nas:/var/backups/homelab-dashboard/homelab-dashboard-2026-12-13.db.gz /tmp/
+```
+**The drill** (changes nothing, needs no root; do it after setting up backups
+and now and then, e.g. monthly):
+```bash
+./scripts/restore.sh --check /tmp/homelab-dashboard-2026-12-13.db.gz
+```
+It unpacks the copy, runs SQLite's full integrity check, opens a scratch copy
+with this checkout's code the way the server does at startup (upgrading it
+to the current schema), and lists the accounts, nodes and settings it holds.
+A copy that is damaged, truncated, not a database, has no accounts or cannot
+be read by this version is refused. `--sha256 <hex>` also compares the file
+against a checksum.
+
+**A real restore** runs the same checks, asks before going on (`--yes` skips
+the question), then:
+1. stops `homelab-dashboard`,
+2. keeps the current database (and any journal file) as
+   `backend/history.db.before-restore-<time>`,
+3. moves the backup into place, owned by the service user, mode 600,
+4. starts the dashboard; if it does not come back, puts the kept database
+   back and starts that instead.
+```bash
+sudo ./scripts/restore.sh /tmp/homelab-dashboard-2026-12-13.db.gz
+```
+Everything since the backup was made is lost: history, alerts, and accounts or
+settings changed since. Browsers signed in after the backup must sign in
+again. Agents keep reporting unless the agent key was rotated since; if it
+was, copy the key again from the top bar. Delete the kept
+`history.db.before-restore-*` file once you are happy.
 
 ### 5.2 Exposing the Dashboard on the Internet
 
