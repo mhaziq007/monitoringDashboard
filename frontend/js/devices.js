@@ -36,6 +36,8 @@ let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/fore
 let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
 let hardwareWatch = {};   // hostname -> what it is watched for, from /api/inventory
 let ignoredUnits = {};    // hostname -> [systemd units that do not alert], from /api/settings/ignored-units
+let dozzle = { url: '', match_host: true };   // where the containers' "Logs" links go, from /api/settings/dozzle
+let ctrSort = localStorage.getItem('containerSort') || 'mem';   // 'mem' | 'cpu' | 'name'
 let updateCheck = null;   // the latest "check now" request: { id, by, nodes }
 let checkRunning = false; // whether this tab last saw that request still running
 
@@ -941,16 +943,41 @@ function meterRow(label, pct, note, metric) {
  * Container list, outdated images first. The agent checks registries every
  * few hours; until its first check finishes a container has no update field.
  */
+const CTR_SORTS = {
+    mem: (a, b) => (b.mem ?? -1) - (a.mem ?? -1),
+    cpu: (a, b) => (b.cpu ?? -1) - (a.cpu ?? -1),
+    name: (a, b) => a.name.localeCompare(b.name),
+};
+
+function dozzleLink(device, name) {
+    if (!dozzle.url) return '';
+    const query = `name=${encodeURIComponent(name)}${dozzle.match_host ? `&hostname=${encodeURIComponent(device.hostname)}` : ''}`;
+    return `<a class="ctr__logs" href="${esc(`${dozzle.url}/show?${query}`)}" target="_blank" rel="noopener noreferrer"
+               title="Open ${esc(name)}'s logs in Dozzle">Logs</a>`;
+}
+
+/** "12% · 1.2 GB" (CPU in percent of one core), with the limit when one is set. */
+function usageText(c) {
+    const parts = [];
+    if (typeof c.cpu === 'number') parts.push(`${c.cpu < 10 ? c.cpu.toFixed(1) : c.cpu.toFixed(0)}%`);
+    if (typeof c.mem === 'number') {
+        parts.push(c.mem_limit ? `${bytesShort(c.mem)} / ${bytesShort(c.mem_limit)}` : bytesShort(c.mem));
+    }
+    return parts.join(' · ');
+}
+
 function containersSection(device) {
-    const list = [...device.docker_containers]
-        .sort((a, b) => (b.update === 'available') - (a.update === 'available'));
+    const list = [...device.docker_containers].sort(CTR_SORTS[ctrSort] || CTR_SORTS.mem);
     const running = list.filter((c) => c.state?.toLowerCase() === 'running').length;
     const images = imageUpdates(device);
+    const measured = list.some((c) => typeof c.mem === 'number');
     const rows = list.map((c) => {
         const outdated = c.update === 'available';
         // An outdated image says what to do; otherwise the note (why it could
         // not be checked) waits in the tooltip.
         const sub = outdated ? `${c.image} · ${c.update_note}` : c.image;
+        const nearLimit = c.mem_limit && c.mem / c.mem_limit >= 0.9;
+        const usage = usageText(c);
         return `
             <div class="ctr" data-state="${esc((c.state || '').toLowerCase())}" data-health="${esc(c.health || '')}"
                 title="${esc([c.status, c.update_note].filter(Boolean).join(' · '))}">
@@ -960,11 +987,86 @@ function containersSection(device) {
                     ${sub ? `<span class="ctr__image">${esc(sub)}</span>` : ''}
                 </span>
                 ${outdated ? '<span class="ctr__update"><i class="fa-solid fa-circle-arrow-up"></i>Update</span>' : ''}
+                ${usage ? `<span class="ctr__usage"${nearLimit ? ' data-tone="warn"' : ''}
+                    title="CPU in % of one core · memory${c.mem_limit ? ' / its limit' : ''}">${esc(usage)}</span>` : ''}
+                ${dozzleLink(device, c.name)}
                 <span class="ctr__state">${esc(c.state)}${c.health === 'unhealthy' ? ' · unhealthy' : ''}</span>
             </div>`;
     }).join('');
-    return section('Containers', 'fa-cube', `<div class="ctr-list">${rows}</div>`,
-        `${running} of ${list.length} up${images ? ` · ${plural(images, 'update')}` : ''}`);
+    const sorter = measured ? `<div class="ctr-sort" role="group" aria-label="Sort containers">${
+        [['mem', 'Memory'], ['cpu', 'CPU'], ['name', 'Name']].map(([key, label]) =>
+            `<button type="button" class="ctr-sort__btn" data-ctr-sort="${key}" aria-pressed="${ctrSort === key}">${label}</button>`).join('')
+    }</div>` : '';
+    const totals = measured ? ` · ${bytesShort(list.reduce((sum, c) => sum + (c.mem || 0), 0))} in use` : '';
+    return section('Containers', 'fa-cube', `${sorter}<div class="ctr-list">${rows}</div>`,
+        `${running} of ${list.length} up${totals}${images ? ` · ${plural(images, 'update')}` : ''}`);
+}
+
+/** docker system df: what images, containers, volumes and build cache take, and what could go. */
+function dockerDiskSection(device) {
+    const disk = device.docker_disk;
+    if (!disk) return '';
+    const kinds = [['images', 'Images'], ['containers', 'Containers'], ['volumes', 'Volumes'], ['build_cache', 'Build cache']];
+    const rows = kinds.filter(([key]) => disk[key]).map(([key, label]) => {
+        const k = disk[key];
+        const count = k.count != null ? `${k.count}${k.active != null && key !== 'build_cache' ? `, ${k.active} in use` : ''}` : '';
+        const spare = k.reclaimable ? `${bytesShort(k.reclaimable)} unused` : '';
+        return `
+            <div class="hw-row">
+                <span class="hw-row__label">${label}</span>
+                <span class="hw-row__value">${k.size != null ? esc(bytesShort(k.size)) : '—'}</span>
+                <span class="hw-row__note">${esc([count, spare].filter(Boolean).join(' · '))}</span>
+            </div>`;
+    });
+    // Unused volumes are left out of "could free": they can hold data someone wants.
+    const spare = ['images', 'build_cache'].reduce((sum, key) => sum + (disk[key]?.reclaimable || 0), 0);
+    const hint = spare > 1e9
+        ? `<p class="reboot__text docker-disk__hint">To free the ${esc(bytesShort(spare))} of unused images and build cache: `
+            + '<code>docker image prune -a</code> and <code>docker builder prune</code>. Unused volumes are not counted: they can hold data.</p>' : '';
+    return section('Docker disk', 'fa-box-archive', `<div class="hw-list">${rows.join('')}</div>${hint}`,
+        esc([disk.root, disk.at ? `checked ${ago(Date.now() / 1000 - disk.at)}` : ''].filter(Boolean).join(' · ')));
+}
+
+const TS_STATES = {
+    Running: ['ok', 'Connected'], NeedsLogin: ['crit', 'Logged out'], Stopped: ['warn', 'Switched off'],
+    NeedsMachineAuth: ['warn', 'Waiting for approval'], Starting: ['', 'Starting'], NoState: ['crit', 'Not running'],
+};
+
+/** This node on the tailnet: connected or not, its key, and its links to the other nodes. */
+function tailscaleSection(device) {
+    const ts = device.tailscale;
+    if (!ts) return '';
+    const [tone, stateText] = TS_STATES[ts.state] || ['warn', ts.state || 'Unknown'];
+    const me = ts.self || {};
+    const now = Date.now() / 1000;
+    const rows = [];
+    const hwRow = (label, value, note = '', rowTone = '') => `
+        <div class="hw-row"${rowTone ? ` data-tone="${rowTone}"` : ''}>
+            <span class="hw-row__label">${esc(label)}</span>
+            <span class="hw-row__value">${esc(value)}</span>
+            <span class="hw-row__note">${esc(note)}</span>
+        </div>`;
+    rows.push(hwRow('State', stateText, me.dns || '', tone === 'ok' ? '' : tone));
+    if (me.ips?.length) rows.push(hwRow('Address', me.ips[0], me.ips[1] || ''));
+    if (me.expired || (me.key_expiry && me.key_expiry <= now)) {
+        rows.push(hwRow('Key', 'expired', 'sudo tailscale up --force-reauth', 'crit'));
+    } else if (me.key_expiry) {
+        const d = (me.key_expiry - now) / 86400;
+        rows.push(hwRow('Key', d < 1.5 ? 'expires within a day' : `expires in ${Math.round(d)} days`,
+            new Date(me.key_expiry * 1000).toLocaleDateString([], { dateStyle: 'medium' }), d < 14 ? 'warn' : ''));
+    } else if (ts.self) {
+        rows.push(hwRow('Key', 'never expires'));
+    }
+    const names = new Map([...nodes.keys()].map((h) => [h.toLowerCase(), h]));
+    (ts.peers || []).forEach((p) => {
+        const other = names.get((p.name || '').toLowerCase()) || names.get((p.dns || '').split('.')[0].toLowerCase());
+        if (!other || other === device.hostname) return;
+        const state = !p.online ? 'offline' : !p.active ? 'idle' : p.direct ? 'direct' : `relayed${p.relay ? ` (${p.relay})` : ''}`;
+        rows.push(hwRow(`↔ ${other}`, state, !p.online ? '' : !p.active ? 'no traffic right now' : '',
+            p.online && p.active && !p.direct ? 'warn' : ''));
+    });
+    return section('Tailscale', 'fa-network-wired', `<div class="hw-list">${rows.join('')}</div>`,
+        `${(ts.peers || []).filter((p) => p.online).length} of ${plural((ts.peers || []).length, 'peer')} online`);
 }
 
 function renderDrawer() {
@@ -1010,6 +1112,7 @@ function renderDrawer() {
     if (device.docker_containers?.length) {
         parts.push(containersSection(device));
     }
+    parts.push(dockerDiskSection(device), tailscaleSection(device));
 
     // Content height is stable between ticks, so keeping scrollTop is enough
     // to make the live refresh invisible to someone reading mid-list.
@@ -1198,6 +1301,15 @@ function unitsSection(device) {
         alerting ? `<span class="drive__count">${alerting} failed</span>` : 'systemd');
 }
 
+async function loadDozzle() {
+    try {
+        dozzle = await getJson('/api/settings/dozzle');
+        renderDrawer();
+    } catch (err) {
+        console.error('Dozzle settings request failed:', err);
+    }
+}
+
 async function loadIgnoredUnits() {
     try {
         ignoredUnits = await getJson('/api/settings/ignored-units');
@@ -1244,9 +1356,16 @@ async function setUnitIgnored(hostname, unit, ignored) {
 
 function wireHardwareActions() {
     document.getElementById('drawer-sections').addEventListener('click', (event) => {
-        const accept = event.target.closest('[data-hw-accept]');
         // Let go of focus: the drawer does not redraw under a focused control.
         event.target.closest('button')?.blur();
+        const sort = event.target.closest('[data-ctr-sort]');
+        if (sort) {
+            ctrSort = sort.dataset.ctrSort;
+            localStorage.setItem('containerSort', ctrSort);
+            renderDrawer();
+            return;
+        }
+        const accept = event.target.closest('[data-hw-accept]');
         if (accept && openHost) {
             const item = accept.dataset.hwAccept;
             const what = item === 'mem' ? 'its memory as it is now' : item === 'cores' ? 'its CPU threads as they are now'
@@ -1497,6 +1616,7 @@ async function start() {
     loadUpdateCheck();
     loadHardware();
     loadIgnoredUnits();
+    loadDozzle();
     wireHardwareActions();
     document.getElementById('updates-check').addEventListener('click', requestUpdateCheck);
     // Before the first reports arrive, so a disk set to "off" never alerts.

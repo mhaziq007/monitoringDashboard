@@ -49,6 +49,13 @@ CLOCK_CLEAR = 10
 CLOCK_HELD = 300
 UNIT_HELD = 60           # seconds a systemd unit must stay failed before it alerts
 REBOOT_GAP = 120         # a boot time this much later than the last one is a reboot, not clock noise
+CTR_MEM_TRIP = 0.9       # share of its memory limit a container may use, held CTR_MEM_HELD, before it alerts
+CTR_MEM_CLEAR = 0.8
+CTR_MEM_HELD = 600
+TS_DOWN_HELD = 120       # seconds a node's Tailscale must stay disconnected before it alerts
+TS_KEY_WARN_DAYS = 14    # a Tailscale key expiring sooner than this alerts
+TS_PHONES = ("android", "ios")   # tailnet machines whose keys do not alert
+TS_RELAY_HELD = 900      # a link between two nodes that was direct, relayed this long, alerts
 REMIND_CHOICES = (None, 1800, 3600, 7200, 14400)   # first reminder of an unacknowledged critical alert
 
 # ntfy priorities run 1 (min) to 5 (max).
@@ -59,7 +66,7 @@ TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_che
 # Alert keys that check_nodes leaves alone: each kind is resolved or dropped
 # by its own check (services, check-ins, CrowdSec, disk forecasts, drives).
 OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrutiny:",
-              "dns:", "cert:", "vpn:")
+              "dns:", "cert:", "vpn:", "tskey:", "tsexpired:", "tsrelay:")
 
 Event = Tuple[str, dict]   # ("fired" | "resolved" | "dropped", alert)
 
@@ -107,6 +114,7 @@ class AlertEngine:
         self.pending: Dict[str, float] = {}   # key -> when its condition started holding
         self.failures: Dict[str, int] = {}    # service name -> consecutive failed probes
         self.ran: set = set()                 # container keys seen running since startup
+        self.direct_links: set = set()        # (host, host) Tailscale links seen direct since startup
 
     def restore(self, open_alerts: List[dict]):
         """Alerts still open in the log at startup: no second notification for them."""
@@ -230,6 +238,7 @@ class AlertEngine:
             self._drop(events, now, lambda k, host=host, seen=seen: not k.startswith(f"disk:{host}:") or k in seen)
 
             self._check_containers(events, now, host, device.get("docker_containers") or [])
+            self._check_container_memory(events, now, host, device.get("docker_containers") or [])
             self._check_units(events, now, host, device.get("failed_units"),
                               set((ignored_units or {}).get(host) or []))
 
@@ -237,6 +246,34 @@ class AlertEngine:
         # Only node alerts go with their node here; the others have checks of their own.
         self._drop(events, now, lambda k: k.startswith(OWN_CHECKS) or k.split(":")[1] in hosts)
         return events
+
+    def _check_container_memory(self, events: List[Event], now: float, host: str, containers: List[dict]):
+        """A container near its own memory limit is about to be killed for it.
+        Only containers with a limit (the agent sends `mem_limit` for those)."""
+        prefix = f"ctrmem:{host}:"
+        seen = set()
+        for c in containers:
+            mem, limit, name = c.get("mem"), c.get("mem_limit"), c.get("name")
+            if not (isinstance(mem, (int, float)) and isinstance(limit, (int, float)) and limit > 0 and name):
+                continue
+            key = prefix + name
+            seen.add(key)
+            share = mem / limit
+            self._hold(
+                events, now, key, share >= CTR_MEM_TRIP, share < CTR_MEM_CLEAR, CTR_MEM_HELD,
+                fire=lambda name=name, share=share, limit=limit: {
+                    "kind": "ctrmem", "host": host, "severity": "warn",
+                    "title": f"{host}: {name} at {share * 100:.0f}% of its memory limit",
+                    "message": f"Its limit is {size(limit)}. At the limit the kernel kills it; "
+                               "raise the limit or find what grew.",
+                },
+                resolve=lambda alert, name=name, share=share: (
+                    f"{host}: {name} back to {share * 100:.0f}% of its memory limit", ""),
+            )
+        # Gone or no longer limited: its alert goes too. A node reporting no
+        # stats yet (stats run once a minute) leaves its alerts as they are.
+        if any("mem" in c for c in containers):
+            self._drop(events, now, lambda k: not k.startswith(prefix) or k in seen)
 
     def _check_units(self, events: List[Event], now: float, host: str, units, ignored: set):
         """systemd units in the failed state (a crashed service, a timer's run that
@@ -649,6 +686,103 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("cert:") or k in seen)
         return events
 
+    def check_tailscale(self, now: float, devices: Dict[str, dict]) -> List[Event]:
+        """Tailscale as the agents see it: a node logged out or stopped, keys
+        about to expire (any machine on the tailnet, agent or not), and links
+        between two nodes that were direct and now go through a relay."""
+        events: List[Event] = []
+        fresh = {h: d["tailscale"] for h, d in devices.items()
+                 if isinstance(d.get("tailscale"), dict) and now - d.get("last_seen", 0) <= FRESH_WITHIN}
+
+        for host, ts in fresh.items():
+            state = ts.get("state") or "NoState"
+            self._hold(
+                events, now, f"tailscale:{host}", state != "Running", state == "Running", TS_DOWN_HELD,
+                fire=lambda host=host, state=state: {
+                    "kind": "tailscale", "host": host, "severity": "warn",
+                    "title": f"{host}: Tailscale is {tailscale_state(state)}",
+                    "message": "Other machines cannot reach it over the tailnet. "
+                               + ("Log it in again with: sudo tailscale up" if state == "NeedsLogin"
+                                  else "Check it with: tailscale status"),
+                },
+                resolve=lambda alert, host=host: (f"{host}: Tailscale is connected again", ""),
+            )
+
+        machines = tailnet_machines(fresh)
+        seen = set()
+        for dns, m in machines.items():
+            if str(m.get("os") or "").lower() in TS_PHONES:
+                continue   # a phone asks its owner to log in again by itself
+            expiry = m.get("key_expiry")
+            if not isinstance(expiry, (int, float)):
+                expiry = None
+            days = (expiry - now) / 86400 if expiry else None
+            expired = bool(m.get("expired")) or (days is not None and days <= 0)
+            name = m.get("name") or dns.split(".")[0]
+            for key in (f"tskey:{dns}", f"tsexpired:{dns}"):
+                seen.add(key)
+            self._hold(
+                events, now, f"tskey:{dns}", days is not None and 0 < days < TS_KEY_WARN_DAYS,
+                days is None or days >= TS_KEY_WARN_DAYS, 0,
+                fire=lambda name=name, days=days: {
+                    "kind": "tailscale", "host": None, "severity": "crit" if days <= 2 else "warn",
+                    "title": (f"{name}'s Tailscale key expires in {days:.0f} days" if days >= 1.5
+                              else f"{name}'s Tailscale key expires within a day"),
+                    "message": "Then it drops off the tailnet until someone logs it in again. Turn off key "
+                               "expiry for it in the Tailscale admin console (Machines, its menu, Disable key "
+                               "expiry), or renew it with: sudo tailscale up --force-reauth",
+                },
+                resolve=lambda alert, name=name: (f"{name}'s Tailscale key was renewed", ""),
+            )
+            self._hold(
+                events, now, f"tsexpired:{dns}", expired, not expired, 0,
+                fire=lambda name=name: {
+                    "kind": "tailscale", "host": None, "severity": "crit",
+                    "title": f"{name}'s Tailscale key has expired",
+                    "message": "It is off the tailnet until it logs in again: sudo tailscale up --force-reauth",
+                },
+                resolve=lambda alert, name=name: (f"{name} is back on the tailnet", ""),
+            )
+
+        # Links between two dashboard nodes, as either end sees them.
+        by_name = {h.lower(): h for h in devices}
+        links: Dict[Tuple[str, str], dict] = {}
+        for host, ts in fresh.items():
+            for peer in ts.get("peers") or []:
+                other = match_node(peer, by_name)
+                if not other or other == host or not peer.get("online"):
+                    continue
+                pair = tuple(sorted((host, other)))
+                link = links.setdefault(pair, {"active": False, "relayed": False, "relay": ""})
+                if peer.get("active"):
+                    link["active"] = True
+                    if peer.get("direct"):
+                        self.direct_links.add(pair)
+                    else:
+                        link["relayed"] = True
+                        link["relay"] = peer.get("relay") or link["relay"]
+        for pair, link in links.items():
+            key = f"tsrelay:{pair[0]}:{pair[1]}"
+            seen.add(key)
+            relayed = link["relayed"] and pair in self.direct_links
+            self._hold(
+                events, now, key, relayed, not link["relayed"], TS_RELAY_HELD,
+                fire=lambda pair=pair, link=link: {
+                    "kind": "tailscale", "host": pair[0], "severity": "warn",
+                    "title": f"{pair[0]} and {pair[1]} talk through a Tailscale relay",
+                    "message": f"They were connected directly; for {duration(TS_RELAY_HELD)} their traffic has gone "
+                               f"through Tailscale's relay{' in ' + link['relay'] if link['relay'] else ''}, which is "
+                               "slower. Usually a firewall, router or NAT change: run tailscale netcheck on both.",
+                },
+                resolve=lambda alert, pair=pair: (f"{pair[0]} and {pair[1]} are connected directly again", ""),
+            )
+
+        # A machine no longer on the tailnet, or a link no node reports, takes
+        # its alert with it. Nothing is dropped while no node reports Tailscale.
+        if fresh:
+            self._drop(events, now, lambda k: not k.startswith(("tskey:", "tsexpired:", "tsrelay:")) or k in seen)
+        return events
+
     def check_vpn(self, now: float, devices: Dict[str, dict], down_held: float) -> List[Event]:
         """VPN containers reported by agents (agent.py, "vpn_checks"): traffic
         leaving through the home connection, and a tunnel with no connection."""
@@ -694,6 +828,47 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("vpn:") or k in seen
                    or k.split(":", 2)[1] not in devices)
         return events
+
+
+def tailscale_state(state: str) -> str:
+    return {"NeedsLogin": "logged out", "Stopped": "switched off", "NeedsMachineAuth": "waiting for approval",
+            "Starting": "starting", "NoState": "not running"}.get(state, state.lower() or "not running")
+
+
+def match_node(peer: dict, by_name: Dict[str, str]) -> Optional[str]:
+    """The dashboard node a tailnet machine is, by its hostname or MagicDNS name."""
+    for name in (peer.get("name"), (peer.get("dns") or "").split(".")[0]):
+        if isinstance(name, str) and name.lower() in by_name:
+            return by_name[name.lower()]
+    return None
+
+
+def tailnet_machines(reports: Dict[str, dict]) -> Dict[str, dict]:
+    """Every machine on the tailnet, by MagicDNS name, merged from what each
+    node reports: a machine's own report wins over how others see it, and it
+    is online if anyone sees it so."""
+    machines: Dict[str, dict] = {}
+    for host, ts in reports.items():
+        own = ts.get("self")
+        entries = [(own, True)] if isinstance(own, dict) else []
+        entries += [(p, False) for p in ts.get("peers") or [] if isinstance(p, dict)]
+        for entry, is_self in entries:
+            dns = entry.get("dns")
+            if not isinstance(dns, str) or not dns:
+                continue
+            m = machines.setdefault(dns, {"dns": dns, "seen_by": [], "own": False})
+            if is_self or not m["own"]:
+                for field in ("name", "os", "ips", "key_expiry", "expired"):
+                    if field in entry:
+                        m[field] = entry[field]
+            m["own"] = m["own"] or is_self
+            m["online"] = m.get("online", False) or (entry.get("online", False) if not is_self
+                                                       else ts.get("state") == "Running")
+            if is_self:
+                m["node"] = host
+            else:
+                m["seen_by"].append(host)
+    return machines
 
 
 def build_digest(devices: Dict[str, dict]) -> Optional[str]:

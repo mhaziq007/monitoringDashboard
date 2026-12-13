@@ -165,7 +165,17 @@ Every **6 hours** (`DOCKER_UPDATE_INTERVAL`), in a background thread, the agent 
    - `current`: the container runs what the tag points to.
    - `null`: cannot be told. The image is pinned to a digest, was built locally, or the registry needs a login or could not be reached; `update_note` says which.
 
-The dashboard counts outdated images in each node's updates badge and in the Pending updates tile, and lists them first, marked **Update**, in the node's container list.
+The dashboard counts outdated images in each node's updates badge and in the Pending updates tile, and marks them **Update** in the node's container list.
+
+#### CPU, memory, OOM kills and disk use
+Once a minute, in a background thread:
+- `docker stats --no-stream` gives each container's CPU (in percent of one core, so it can pass 100) and memory, and its memory limit when one is set. A container above 90% of its limit for 10 minutes alerts.
+- `docker events --filter event=oom` since the last run lists containers in which the kernel killed a process for memory. Each is reported for 15 minutes and noted once by the dashboard (*griffin: immich_ml ran out of memory*).
+
+Every 30 minutes, `docker system df` gives the space images, containers, volumes and build cache take and how much of it is unused. Nothing is ever pruned. The node's details show it, with the commands that would free the unused images and build cache, and the weekly report mentions a node with 5 GB or more of them. Unused volumes are not counted as spare: they can hold data.
+
+### 2.7a Tailscale
+Once a minute the agent runs `tailscale status --json` (the `tailscale` command on the PATH, or Tailscale's usual install folder on Windows and macOS) and reports this machine's state, address and key expiry, and every other machine on the tailnet as it sees them: online or not, their key expiry, and whether traffic to them goes directly or through a relay. Mullvad exit nodes are left out. A machine without Tailscale, or with it only inside a container, reports nothing. See the API reference (3.3i) for what alerts.
 
 ---
 

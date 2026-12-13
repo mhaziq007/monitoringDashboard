@@ -165,6 +165,54 @@ function renderVpn(vpn) {
     }).join('');
 }
 
+// --- Tailscale -----------------------------------------------------------------------
+
+const KEY_WARN_DAYS = 14;   // alerting.TS_KEY_WARN_DAYS
+
+function keyText(m, now) {
+    if (m.expired || (m.key_expiry && m.key_expiry <= now)) return ['crit', 'key expired'];
+    if (!m.key_expiry) return ['', 'key never expires'];
+    const d = (m.key_expiry - now) / 86400;
+    return [d < KEY_WARN_DAYS ? 'warn' : '', d < 1.5 ? 'key expires within a day' : `key expires in ${days(Math.round(d))}`];
+}
+
+const LINK = {
+    direct: ['ok', 'direct'], relayed: ['warn', 'relayed'], idle: ['', 'idle'], offline: ['', 'offline'],
+};
+
+function renderTailscale(ts) {
+    const now = Date.now() / 1000;
+    if (!ts.reporting.length) {
+        setStatus('ts-status', '', 'No agent reports Tailscale yet. It needs the tailscale command on the machine.');
+        $('ts-list').innerHTML = '';
+        $('ts-links').innerHTML = '';
+        return;
+    }
+    const keys = ts.machines.map((m) => keyText(m, now)[0]);
+    const expired = keys.filter((k) => k === 'crit').length;
+    const soon = keys.filter((k) => k === 'warn').length;
+    const relayed = ts.links.filter((l) => l.state === 'relayed').length;
+    const online = ts.machines.filter((m) => m.online).length;
+    setStatus('ts-status', expired ? 'crit' : soon || relayed ? 'warn' : 'ok',
+        expired ? `${plural(expired, 'key')} expired`
+            : soon ? `${plural(soon, 'key')} expiring within ${KEY_WARN_DAYS} days`
+                : relayed ? `${plural(relayed, 'link')} going through a relay`
+                    : `${online} of ${plural(ts.machines.length, 'machine')} online · no key expiring soon`);
+    $('ts-list').innerHTML = ts.machines.map((m) => {
+        const [keyTone, key] = keyText(m, now);
+        const tone = keyTone || (m.online ? 'ok' : '');
+        const sub = [m.os, (m.ips || [])[0], key,
+            m.node ? `agent on ${m.node}` : m.seen_by?.length ? `seen by ${m.seen_by.join(', ')}` : ''].filter(Boolean).join(' · ');
+        return row({ tone, name: `<b>${esc(m.name || m.dns)}</b>`, sub, state: m.online ? 'online' : 'offline', title: m.dns });
+    }).join('');
+    $('ts-links').innerHTML = ts.links.length
+        ? `<div class="net__sub">Links between nodes</div>${ts.links.map((l) => {
+            const [tone, state] = LINK[l.state] || ['', l.state];
+            return row({ tone, name: `${esc(l.a)} ↔ ${esc(l.b)}`, state: l.state === 'relayed' && l.relay ? `${state} (${l.relay})` : state,
+                title: l.state === 'idle' ? 'No traffic between them right now, so Tailscale has not set up a path' : '' });
+        }).join('')}` : '';
+}
+
 // --- Loading and forms ---------------------------------------------------------------
 
 async function load() {
@@ -175,6 +223,11 @@ async function load() {
         renderVpn(data.vpn);
     } catch (err) {
         console.error('Network checks request failed:', err);
+    }
+    try {
+        renderTailscale(await getJson('/api/tailscale'));
+    } catch (err) {
+        console.error('Tailscale request failed:', err);
     }
 }
 

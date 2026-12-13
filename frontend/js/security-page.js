@@ -35,6 +35,7 @@ const ICONS = {
     hardware_changed: 'fa-microchip',
     units_changed: 'fa-gears',
     heartbeat_changed: 'fa-heart',
+    dozzle_changed: 'fa-scroll',
     dns_check_changed: 'fa-signs-post',
     cert_check_changed: 'fa-certificate',
     session_revoked: 'fa-plug-circle-xmark',

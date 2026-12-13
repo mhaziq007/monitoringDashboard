@@ -17,6 +17,7 @@ WEEK = 7 * 86400
 PROBE_EVERY = 30   # seconds between service probes (main.py's service loop)
 POWER_EVERY = 60   # seconds between power_log samples
 SERVICES_LISTED = 8
+DOCKER_SPARE_REPORTED = 5 * 1024 ** 3
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 # The same tariff as TARIFF in frontend/js/config.js (a test checks they match):
@@ -131,6 +132,15 @@ def power(conn, start: float, now: float) -> List[str]:
     return [line]
 
 
+def docker_reclaimable(disk) -> float:
+    """Space `docker image prune -a` and `docker builder prune` would free. Unused
+    volumes are left out: they can hold data someone still wants."""
+    if not isinstance(disk, dict):
+        return 0
+    return sum((disk.get(kind) or {}).get("reclaimable") or 0 for kind in ("images", "build_cache")
+               if isinstance(disk.get(kind), dict))
+
+
 def upkeep(devices: Dict[str, dict], now: float) -> List[str]:
     lines = []
     for host, device in sorted(devices.items()):
@@ -141,6 +151,9 @@ def upkeep(devices: Dict[str, dict], now: float) -> List[str]:
         images = sum(1 for c in device.get("docker_containers") or [] if c.get("update") == "available")
         if images:
             parts.append(f"{images} image{'s' if images != 1 else ''}")
+        spare = docker_reclaimable(device.get("docker_disk"))
+        if spare >= DOCKER_SPARE_REPORTED:
+            parts.append(f"{size(spare)} of unused Docker images and build cache")
         reboot = device.get("reboot_required")
         if isinstance(reboot, dict):
             since = reboot.get("since")
