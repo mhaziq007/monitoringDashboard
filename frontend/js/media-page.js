@@ -1,0 +1,238 @@
+/* Media page: Immich's library, storage and job queues, and a frame of random
+   photos from its timeline. Server: backend/api_media.py; settings: settings.html. */
+
+import { ensureAuthenticated } from './auth.js';
+import { mountShell } from './shell.js';
+import { connectStream } from './stream.js';
+import { api, getJson } from './api.js';
+import { esc, ago, bytes } from './format.js';
+
+const $ = (id) => document.getElementById(id);
+const PHOTO_EVERY = 30000;
+const READ_EVERY = 60000;
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+let immichUrl = '';
+const n = (value) => Number(value).toLocaleString();
+
+// --- Library, storage, queues -------------------------------------------------
+
+function statusLine(data) {
+    const line = $('im-status');
+    const { status } = data;
+    const checked = status.checked ? ` · checked ${ago(Date.now() / 1000 - status.checked)}` : '';
+    if (!status.configured) {
+        line.dataset.tone = '';
+        line.textContent = 'Not connected to Immich.';
+    } else if (status.ok === false) {
+        line.dataset.tone = 'crit';
+        line.textContent = `Immich is not answering: ${status.error}${data.library ? ' (showing its last report)' : ''}`;
+    } else if (status.ok === null) {
+        line.dataset.tone = '';
+        line.textContent = 'Reading Immich…';
+    } else {
+        line.dataset.tone = 'ok';
+        line.textContent = `Immich ${data.version}${checked}`;
+    }
+}
+
+function renderLibrary(lib) {
+    const facts = [];
+    if (lib) {
+        facts.push(['Photos', n(lib.photos)], ['Videos', n(lib.videos)]);
+        if (lib.size !== null) facts.push(['Library', bytes(lib.size)]);
+        if (lib.everyone && lib.users > 1) facts.push(['Users', n(lib.users)]);
+    }
+    $('lib').innerHTML = facts.map(([k, v]) => `<div class="lib__fact"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+}
+
+function renderStorage(store) {
+    $('store').hidden = !store;
+    if (!store) return;
+    const pct = Math.round(store.percent);
+    $('store').dataset.tone = pct >= 95 ? 'crit' : pct >= 85 ? 'warn' : '';
+    $('store-figure').textContent = `${bytes(store.used)} of ${bytes(store.size)} · ${pct}%`;
+    $('store-fill').style.width = `${Math.min(100, store.percent)}%`;
+}
+
+function renderQueues(queues, stuck) {
+    $('q-block').hidden = !queues;
+    if (!queues) return;
+    const busy = queues.filter((q) => q.active || q.waiting || q.delayed || q.failed || q.paused);
+    const idle = queues.filter((q) => !busy.includes(q));
+    const failed = queues.reduce((sum, q) => sum + q.failed, 0);
+    const line = $('q-status');
+    if (stuck.length) {
+        line.dataset.tone = 'warn';
+        line.textContent = `${stuck.length} stuck: jobs waiting and none running`;
+    } else if (busy.some((q) => q.active)) {
+        line.dataset.tone = '';
+        line.textContent = `Working: ${n(busy.reduce((s, q) => s + q.active + q.waiting, 0))} jobs to go`;
+    } else {
+        line.dataset.tone = 'ok';
+        line.textContent = 'Nothing to do';
+    }
+    if (failed) line.textContent += ` · ${n(failed)} failed`;
+
+    $('queues').innerHTML = busy.map((q) => {
+        const tone = stuck.includes(q.name) ? 'warn' : q.active ? 'busy' : '';
+        const state = q.paused ? 'Paused' : stuck.includes(q.name) ? 'Stuck' : q.active ? `${n(q.active)} running`
+            : q.waiting || q.delayed ? 'Waiting' : 'Idle';
+        const parts = [];
+        if (q.waiting) parts.push(`${n(q.waiting)} waiting`);
+        if (q.delayed) parts.push(`${n(q.delayed)} delayed`);
+        if (q.failed) parts.push(`<span class="queue__failed">${n(q.failed)} failed</span>`);
+        return `<div class="queue" data-tone="${tone}">
+            <div class="queue__head"><span class="queue__name">${esc(q.label)}</span><span class="queue__state">${state}</span></div>
+            <div class="queue__counts">${parts.join(' · ') || '&nbsp;'}</div>
+        </div>`;
+    }).join('');
+    $('q-idle').textContent = idle.length
+        ? `${busy.length ? 'Idle' : 'All idle'}: ${idle.map((q) => q.label).join(', ')}.` : '';
+}
+
+let photosWanted = null;
+
+async function read() {
+    let data;
+    try {
+        data = await getJson('/api/immich');
+    } catch (err) {
+        console.error('Immich request failed:', err);
+        return;
+    }
+    statusLine(data);
+    renderLibrary(data.library);
+    renderStorage(data.storage);
+    renderQueues(data.queues, data.stuck || []);
+    $('im-notes').innerHTML = data.notes.map((t) => `<li>${esc(t[0].toUpperCase() + t.slice(1))}.</li>`).join('');
+    $('media').dataset.empty = String(!data.status.configured);
+    immichUrl = data.url;
+    if (data.photos !== photosWanted) {
+        photosWanted = data.photos;
+        frame.toggle(data.photos);
+    }
+}
+
+// --- The photo frame ----------------------------------------------------------
+
+/** "14 March 2024", from the date as the camera wrote it (no time-zone shift). */
+function takenOn(iso) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+    if (!m) return '';
+    return new Date(Date.UTC(+m[1], m[2] - 1, +m[3]))
+        .toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+}
+
+const frame = {
+    queue: [],
+    current: null,
+    timer: null,
+    paused: false,
+    busy: false,
+
+    toggle(on) {
+        $('frame').hidden = !on;
+        $('media').dataset.frame = String(on);
+        clearTimeout(this.timer);
+        if (on) this.next();
+    },
+
+    async picks() {
+        if (this.queue.length < 2) {
+            const r = await api('/api/immich/photos?count=6');
+            if (!r.ok) throw new Error(`photos responded ${r.status}`);
+            this.queue.push(...await r.json());
+        }
+        return this.queue.shift();
+    },
+
+    async load(photo) {
+        const r = await api(`/api/immich/photos/${photo.id}`);
+        if (!r.ok) throw new Error(`photo responded ${r.status}`);
+        const url = URL.createObjectURL(await r.blob());
+        const img = new Image();
+        img.src = url;
+        img.alt = '';
+        await img.decode().catch(() => {});
+        return { photo, url };
+    },
+
+    async next() {
+        if (this.busy) return;
+        this.busy = true;
+        clearTimeout(this.timer);
+        try {
+            const photo = await this.picks();
+            if (photo) this.show(await this.load(photo));
+            else $('frame-caption').textContent = 'No photos on the timeline yet.';
+        } catch (err) {
+            console.error('Photo frame:', err);
+        } finally {
+            this.busy = false;
+            this.schedule();
+        }
+    },
+
+    schedule() {
+        clearTimeout(this.timer);
+        if (!this.paused && !document.hidden && !$('frame').hidden) {
+            this.timer = setTimeout(() => this.next(), PHOTO_EVERY);
+        }
+    },
+
+    show({ photo, url }) {
+        const stage = $('frame-stage');
+        const slide = document.createElement('div');
+        slide.className = 'frame__slide';
+        slide.style.setProperty('--photo', `url("${url}")`);
+        const img = document.createElement('img');
+        img.className = 'frame__img';
+        img.src = url;
+        img.alt = [takenOn(photo.taken), photo.place].filter(Boolean).join(', ') || 'A photo from Immich';
+        slide.append(img);
+        stage.append(slide);
+        const old = this.current;
+        requestAnimationFrame(() => slide.classList.add('is-shown'));
+        const drop = () => {
+            stage.querySelectorAll('.frame__slide:not(:last-child)').forEach((s) => s.remove());
+            if (old) URL.revokeObjectURL(old.url);
+        };
+        if (old && !reduceMotion.matches) setTimeout(drop, 1300); else drop();
+        this.current = { photo, url };
+
+        const when = takenOn(photo.taken);
+        $('frame-caption').innerHTML = [when && `<span>${esc(when)}</span>`,
+            photo.place && `<span class="frame__place"><i class="fa-solid fa-location-dot"></i>${esc(photo.place)}</span>`]
+            .filter(Boolean).join('');
+        const open = $('frame-open');
+        open.hidden = !immichUrl;
+        if (immichUrl) open.href = `${immichUrl}/photos/${photo.id}`;
+    },
+
+    mount() {
+        $('frame-next').addEventListener('click', () => this.next());
+        $('frame-pause').addEventListener('click', (e) => {
+            this.paused = !this.paused;
+            const btn = e.currentTarget;
+            btn.setAttribute('aria-pressed', String(this.paused));
+            btn.title = this.paused ? 'Play' : 'Pause';
+            btn.setAttribute('aria-label', btn.title);
+            btn.querySelector('i').className = `fa-solid ${this.paused ? 'fa-play' : 'fa-pause'}`;
+            this.schedule();
+        });
+        // A hidden tab neither fetches nor advances; it picks up where it was.
+        document.addEventListener('visibilitychange', () => this.schedule());
+    },
+};
+
+async function start() {
+    if (!await ensureAuthenticated()) return;
+    mountShell();
+    connectStream({});   // keeps the topbar's link indicator honest
+    frame.mount();
+    await read();
+    setInterval(read, READ_EVERY);
+}
+
+start();

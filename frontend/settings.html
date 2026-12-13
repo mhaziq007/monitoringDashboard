@@ -38,6 +38,7 @@
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
+            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link is-active" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
         </nav>
@@ -83,6 +84,7 @@
             <p class="settings-nav__group">Integrations</p>
             <a href="#crowdsec">CrowdSec</a>
             <a href="#scrutiny">Scrutiny</a>
+            <a href="#immich">Immich</a>
             <a href="#dns">DNS</a>
             <a href="#certs">Certificates</a>
             <a href="#dozzle">Dozzle</a>
@@ -335,6 +337,52 @@
                     <p class="settings__status" id="scrutiny-form-status" hidden></p>
                     <div class="cs-form-actions">
                         <button type="button" class="btn btn--quiet" id="scrutiny-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="immich">
+                <header class="set__head">
+                    <h2 class="set__title" id="immich">Immich</h2>
+                    <p class="set__sub">Library size, storage and the job queues, read every 2 minutes and shown under Media, with a frame of random photos.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="immich-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Immich, open Account settings, then API keys, and make a key. An admin's key shows the whole
+                            library and the job queues; give it <code>server.storage</code>, <code>server.statistics</code>,
+                            <code>queue.read</code>, <code>asset.read</code>, <code>asset.view</code> and <code>asset.statistics</code>,
+                            or all permissions.</li>
+                        <li>Enter the address you open Immich at. It and the key stay in the dashboard's database, never in a file.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="immich-enabled">
+                        <span>Read Immich</span>
+                    </label>
+                    <div class="field">
+                        <label for="immich-url">Immich URL</label>
+                        <input type="url" id="immich-url" placeholder="http://192.168.0.10:2283">
+                    </div>
+                    <div class="field">
+                        <label for="immich-key">API key</label>
+                        <input type="password" id="immich-key" placeholder="Paste the key from Immich">
+                        <p class="field__hint" id="immich-key-hint" hidden>A key is saved. Leave this blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="immich-photos">Photo frame shows to</label>
+                        <select id="immich-photos">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                            <option value="off">No one (stats only)</option>
+                        </select>
+                        <p class="field__hint">Only photos on the timeline are picked: never archived, hidden or locked ones.
+                            You are alerted if Immich refuses the key for 10 minutes, or a queue has jobs waiting and none running for 30.</p>
+                    </div>
+                    <p class="settings__status" id="immich-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="immich-test">Test the connection</button>
                         <button type="submit" class="btn">Save</button>
                     </div>
                 </form>

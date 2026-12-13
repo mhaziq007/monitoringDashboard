@@ -492,6 +492,35 @@ Archived drives are left out.
 - **`PUT /api/settings/scrutiny`** (admin): the fields present change. Reads Scrutiny at once and records the change in the audit log.
 - **`POST /api/scrutiny/test`** (admin): `{ "url": "..." }`, blank for the saved one: `{ "ok": true, "drives": 4, "failing": 0 }`, or `502` with the reason (unreachable, a redirect, behind a login, not Scrutiny's API).
 
+### 3.3e-2 Immich
+The server reads [Immich](https://immich.app) (3.x) every 2 minutes with an API
+key saved under Settings: its version, storage (`/api/server/storage`), library
+totals (`/api/server/statistics`, or the key owner's own from
+`/api/assets/statistics` when the key is not an admin's) and job queues
+(`/api/queues`, or `/api/jobs` on older servers). The address and key live in the
+database; the key is never sent to a browser.
+
+Alerts (`kind: "immich"`, warn): Immich refusing the key for 10 minutes, and a
+queue with jobs waiting and none running for 30 (a paused queue does not
+count). Immich being down is left to its entry in `services.json`.
+
+- **`GET /api/immich`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "version": "3.4.2",
+    "storage": { "size": 7800000000000, "used": 5210000000000, "free": 2590000000000, "percent": 66.8 },
+    "library": { "photos": 48213, "videos": 2917, "size": 1930000000000, "users": 3, "everyone": true },
+    "queues": [{ "name": "thumbnailGeneration", "label": "Thumbnails", "active": 3, "waiting": 412,
+                 "delayed": 0, "failed": 0, "paused": false }],
+    "stuck": [], "notes": [], "photos": true, "url": "http://192.168.0.10:2283" }
+  ```
+  `library.everyone` is false (and `size` null) when the key only sees its owner's library; `queues` is null without an admin's key, and `notes` says why. `stuck` names the queues the alert is about. `photos` says whether this account is shown the frame; `url` is given to admins only.
+- **`GET /api/immich/photos?count=6`** (1–12; `404` unless this account is shown the frame): random photos on the timeline (never archived, hidden, locked or trashed), drawn from a pool of 30 refreshed every 30 minutes: `[{ "id": "…", "taken": "2024-03-14T10:00:00+05:00", "place": "Lahore, Pakistan", "width": 4032, "height": 3024 }]`.
+- **`GET /api/immich/photos/{id}`**: the photo, at Immich's screen size (`preview`), JPEG, WebP, PNG or AVIF. Only ids handed out by the call above are served (the last 200), so it cannot be used to browse the library; anything else is `404`. The page fetches it with its token and shows it as a `blob:` URL.
+- **`GET /api/settings/immich`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:2283", "photos": "admins", "has_key": true }`. `photos` is `admins`, `everyone` or `off`.
+- **`PUT /api/settings/immich`** (admin): the fields present change; a `key` left out is kept. A trailing `/api` on the address is dropped. Reads Immich at once and records the change in the audit log (`immich_changed`).
+- **`POST /api/immich/test`** (admin): `{ "url": "...", "key": "..." }`, either blank for the saved one: `{ "ok": true, "version": "3.4.2", "notes": [], "photos": true }`, or `502` with the reason (the key refused, unreachable, a redirect to a login page).
+
 
 ### 3.3f Check for Updates Now
 Asks every node to check its OS packages and container images at once, rather
@@ -694,7 +723,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 

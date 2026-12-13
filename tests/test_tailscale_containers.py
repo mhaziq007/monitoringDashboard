@@ -118,12 +118,33 @@ def test_go_times():
     assert agent.parse_ts_time(None) is None and agent.parse_ts_time("soon") is None
 
 
-def test_tailscale_ping_answers():
+def test_tailscale_ping_answers(monkeypatch):
+    import ipaddress
+    monkeypatch.setattr(agent, "local_networks", lambda: [ipaddress.ip_network("192.168.0.0/24")])
     first = "pong from phoenix (100.64.0.1) via DERP(syd) in 120ms"
     assert agent.parse_ts_ping(first) == {"via": "relay", "relay": "syd", "ms": 120.0}
     assert agent.parse_ts_ping(first + "\npong from phoenix (100.64.0.1) via 192.168.0.12:41641 in 2.5ms") \
         == {"via": "direct", "lan": True, "ms": 2.5}                    # the last answer counts
     assert agent.parse_ts_ping("pong from x (100.64.0.9) via 1.1.1.1:41641 in 30ms")["lan"] is False
+    # a VPS answering from its cloud network's private address is not on this LAN
+    assert agent.parse_ts_ping("pong from phoenix (100.64.0.1) via 10.0.0.14:41641 in 19ms")["lan"] is False
+    assert agent.parse_ts_ping("pong from nas (100.64.0.5) via [2001:db8::5]:41641 in 1ms")["lan"] is False
+
+
+def test_the_local_networks_come_from_the_interfaces(monkeypatch):
+    from types import SimpleNamespace as NS
+    import socket
+    monkeypatch.setattr(agent.psutil, "net_if_addrs", lambda: {
+        "eth0": [NS(family=socket.AF_INET, address="192.168.0.21", netmask="255.255.255.0"),
+                 NS(family=socket.AF_INET6, address="2001:db8:1::21", netmask="ffff:ffff:ffff:ffff::"),
+                 NS(family=socket.AF_INET6, address="fe80::1%eth0", netmask="ffff:ffff:ffff:ffff::")],
+        "lo": [NS(family=socket.AF_INET, address="127.0.0.1", netmask="255.0.0.0")],
+        "tailscale0": [NS(family=socket.AF_INET, address="100.64.0.2", netmask="255.255.255.255")],
+    })
+    nets = [str(n) for n in agent.local_networks()]
+    assert nets == ["192.168.0.0/24", "2001:db8:1::/64"]
+    assert agent.on_local_network("192.168.0.40") and agent.on_local_network("2001:db8:1::9")
+    assert not agent.on_local_network("10.0.0.14") and not agent.on_local_network("100.64.0.9")
     assert agent.parse_ts_ping("ping \"100.64.0.9\" timed out") is None
 
 
@@ -140,6 +161,8 @@ def test_pings_go_out_in_the_background_and_ride_on_the_report(monkeypatch):
     monkeypatch.setattr(agent, "tailscale_binary", lambda: "/usr/bin/tailscale")
     monkeypatch.setattr(agent, "_tailscale_cache", {"at": 0.0, "value": None})
     monkeypatch.setattr(agent, "TS_PING_SETTING", "on")
+    import ipaddress
+    monkeypatch.setattr(agent, "local_networks", lambda: [ipaddress.ip_network("192.168.0.0/24")])
     monkeypatch.setattr(agent.state, "ts_pings", [])
     monkeypatch.setattr(agent.state, "last_ts_ping", 0.0)
     calls = []

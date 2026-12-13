@@ -32,6 +32,7 @@ import alerting
 import mutes
 import report_shape
 import scrutiny
+import immich
 import sessions as session_store
 
 # HOMELAB_DB_PATH points the code at another copy: scripts/restore.sh opens
@@ -94,7 +95,7 @@ SECURITY_HEADERS = [
      b"default-src 'self'; script-src 'self'; "
      b"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
      b"font-src 'self' https://fonts.gstatic.com https://cdnjs.cloudflare.com; "
-     b"img-src 'self' data:; connect-src 'self'; "
+     b"img-src 'self' data: blob:; connect-src 'self'; "
      b"frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"),
 ]
 
@@ -1067,6 +1068,39 @@ async def crowdsec_loop():
             print(f"Error in CrowdSec loop: {e}")
         await asyncio.sleep(crowdsec.POLL_EVERY)
 
+# --- Immich (immich.py) ---------------------------------------------------------------
+
+immich_status = immich.Status()
+_immich_settings_lock = asyncio.Lock()
+_immich_poll_lock = asyncio.Lock()
+
+async def poll_immich():
+    """Read Immich's version, storage, library and queues, and run its alert rules."""
+    async with _immich_poll_lock:
+        now = time.time()
+        settings = await asyncio.to_thread(immich.read_settings, DB_PATH)
+        if not immich.ready(settings):
+            immich_status.reset()
+        else:
+            immich_status.configured = True
+            try:
+                overview = await asyncio.to_thread(immich.fetch_overview, settings["url"], settings["key"])
+                immich_status.succeeded(overview, now)
+            except immich.ImmichError as e:
+                immich_status.failed(e, now)
+            except Exception as e:
+                immich_status.failed(immich.ImmichError(f"unexpected error: {e}"), now)
+        await handle_alert_events(alert_engine.check_immich(now, immich_status, immich.REFUSED_AFTER,
+                                                            immich.STUCK_AFTER))
+
+async def immich_loop():
+    while True:
+        try:
+            await poll_immich()
+        except Exception as e:
+            print(f"Error in Immich loop: {e}")
+        await asyncio.sleep(immich.POLL_EVERY)
+
 # --- Disk forecasts (forecast.py) -------------------------------------------------
 
 disk_forecasts: Dict[str, Dict[str, dict]] = {}   # {hostname: {mount: forecast}}, refreshed hourly
@@ -1212,6 +1246,7 @@ async def startup_event():
     asyncio.create_task(check_services_loop())
     asyncio.create_task(alerts_loop())
     asyncio.create_task(crowdsec_loop())
+    asyncio.create_task(immich_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
@@ -1307,8 +1342,9 @@ import api_checks  # noqa: E402
 import api_alerts  # noqa: E402
 import api_backups  # noqa: E402
 import api_nodes  # noqa: E402
+import api_media  # noqa: E402
 
-for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes):
+for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media):
     app.include_router(_area.router)
 
 # Mount frontend static files
