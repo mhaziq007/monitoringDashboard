@@ -17,6 +17,8 @@ import urllib.error
 import urllib.request
 from typing import Callable, Dict, List, Optional, Tuple
 
+import immich
+
 def ram_percent(device: dict) -> Optional[float]:
     """Memory in use, as the RAM meter shows it (the agent counts reclaimable
     ZFS cache as free)."""
@@ -521,6 +523,45 @@ class AlertEngine:
         )
         return events
 
+
+    def check_immich(self, now: float, status, refused_after: float, stuck_after: float) -> List[Event]:
+        """Immich answering but refusing the key for `refused_after` seconds,
+        and a job queue with jobs waiting and none running for `stuck_after`.
+        `status` is an immich.Status; not configured clears both. Immich down
+        is left to its service probe."""
+        import immich
+        events: List[Event] = []
+        on = status.configured
+        failing = status.failing_since
+        self._hold(
+            events, now, "immich:refused",
+            bool(on and status.refused and failing is not None and now - failing >= refused_after),
+            not on or status.ok is True, 0,
+            fire=lambda: {
+                "kind": "immich", "host": None, "severity": "warn",
+                "title": "Immich refuses the dashboard's API key",
+                "message": f"For {duration(now - failing)}: {status.error}. Make a new key in Immich "
+                           "(Account settings, API keys) and save it under Settings, Immich.",
+            },
+            resolve=lambda alert: ("Immich accepts the dashboard's API key again", ""),
+        )
+        stuck = {q["name"]: q for q in immich.stuck_queues(status, now, stuck_after)} if on else {}
+        open_now = [k.split(":", 2)[2] for k in self.active if k.startswith("immich:stuck:")]
+        for name in dict.fromkeys(list(stuck) + open_now):
+            q = stuck.get(name)
+            self._hold(
+                events, now, f"immich:stuck:{name}", q is not None, q is None and name not in status.stuck_since, 0,
+                fire=lambda q=q: {
+                    "kind": "immich", "host": None, "severity": "warn",
+                    "title": f"Immich: {q['label']} is stuck",
+                    "message": f"{q['waiting']} jobs have waited {duration(stuck_after)} with none running. "
+                               "See the immich_server and immich_machine_learning container logs.",
+                },
+                resolve=lambda alert, name=name: (f"Immich: {immich.QUEUE_NAMES.get(name, name)} is moving again", ""),
+            )
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("immich:"))
+        return events
 
     def check_forecasts(self, now: float, forecasts: Dict[str, Dict[str, dict]], disk_alerts: dict,
                         warn_days: float, clear_days: float) -> List[Event]:

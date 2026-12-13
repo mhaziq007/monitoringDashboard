@@ -51,6 +51,7 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Check for updates now**: one button on the Devices page asks every machine to check its OS packages and container images at once, and shows when each has answered.
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
   - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Health page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
+  - **Immich** (Media page): a frame of random photos from your timeline, a new one every 30 seconds with where and when it was taken, beside the library's size, its storage and what its job queues are working on. Connect it under Settings with an API key; the address and key stay in the dashboard's database, never in a file. Alerts when Immich refuses the key, or a queue has jobs waiting and none running for half an hour.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **Network checks** (Health page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
@@ -105,7 +106,8 @@ sequenceDiagram
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
-│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, nodes
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, media, nodes
+│   ├── immich.py                 # Reads Immich: library, storage, queues, the photo frame's picks
 │   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
@@ -116,6 +118,7 @@ sequenceDiagram
 │   ├── services.html             # Self-hosted services health view
 │   ├── alerts.html               # Open alerts and their history
 │   ├── health.html               # Tailscale map, drive health, DNS, certificates, VPN
+│   ├── media.html                # Immich: photo frame, library, storage, job queues
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
 │   ├── manifest.webmanifest      # Add to home screen on a phone (icons: icon-*.png)
@@ -138,6 +141,8 @@ sequenceDiagram
 │       ├── alerts-page.js        # Alerts page: active and history lists
 │       ├── health-page.js        # Health page: the tailnet map, drives, DNS, certificates, VPN
 │       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
+│       ├── media-page.js         # Media page: the photo frame and Immich's library and queues
+│       ├── immich-settings.js    # Settings → Immich: address, API key, who sees the photos
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

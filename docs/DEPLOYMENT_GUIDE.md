@@ -428,6 +428,24 @@ In Docker, set `COLLECTOR_HOST_ID=<hostname>` on the collector (or the omnibus
 image). Drives without a host ID are still listed on the Health page and still
 alert, just not under a node.
 
+### 5.2c-2 Immich (the Media page)
+In Immich, open **Account settings → API keys** and make a key. An admin's key
+shows the whole library and the job queues; give it at least
+`server.storage`, `server.statistics`, `queue.read`, `asset.read`,
+`asset.view` and `asset.statistics` (or all permissions). Then, under
+**Settings → Immich**, enter the address you open Immich at (e.g.
+`http://192.168.0.10:2283`), paste the key, test and save.
+
+The address and key are kept in the dashboard's database (`history.db`), not in
+any file in the repository, and the key is never sent to a browser. Point it at
+Immich directly over the LAN or tailnet, not through Authelia: the dashboard
+would be sent to the login page (the test says so).
+
+**Photo frame shows to** decides who sees photos: admins only (the default),
+everyone signed in, or no one. Viewers always see the library figures and the
+queues. Photos are fetched through the dashboard, which serves only the ones it
+picked, so the Media page cannot be used to browse the library.
+
 ### 5.2d Heartbeat (who watches the dashboard)
 The dashboard cannot tell you it is down, so let an outside service do it.
 On [healthchecks.io](https://healthchecks.io) (the free plan is enough), add a

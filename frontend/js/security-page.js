@@ -31,6 +31,7 @@ const ICONS = {
     backup_downloaded: 'fa-download',
     notifications_changed: 'fa-bell',
     crowdsec_changed: 'fa-shield-halved',
+    immich_changed: 'fa-images',
     scrutiny_changed: 'fa-heart-pulse',
     hardware_changed: 'fa-microchip',
     units_changed: 'fa-gears',
