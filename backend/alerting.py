@@ -49,6 +49,7 @@ CLOCK_CLEAR = 10
 CLOCK_HELD = 300
 UNIT_HELD = 60           # seconds a systemd unit must stay failed before it alerts
 REBOOT_GAP = 120         # a boot time this much later than the last one is a reboot, not clock noise
+REMIND_CHOICES = (None, 1800, 3600, 7200, 14400)   # first reminder of an unacknowledged critical alert
 
 # ntfy priorities run 1 (min) to 5 (max).
 PRIORITY = {"crit": 4, "warn": 3, "resolved": 2, "digest": 2, "info": 3}
@@ -411,6 +412,34 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("clock:") or k.split(":")[1] in devices)
         return events
 
+    def find(self, alert_id: int) -> Optional[dict]:
+        return next((a for a in self.active.values() if a.get("id") == alert_id), None)
+
+    def acknowledge(self, alert_id: int, by: Optional[str], now: float) -> Optional[dict]:
+        """Someone has seen this one: no more reminders. `by` None takes that back."""
+        alert = self.find(alert_id)
+        if alert is not None:
+            alert["acked_at"], alert["acked_by"] = (now, by) if by else (None, None)
+        return alert
+
+    def due_reminders(self, now: float, every: Optional[float]) -> List[dict]:
+        """Critical alerts nobody has acknowledged, sent again after `every`
+        seconds, then twice as long each time (1 h, 2 h, 4 h, ...): a night's
+        sleep gets a few, not dozens. Not for a muted node or service. An alert
+        never reminded about waits from the server's start, so a restart (or the
+        upgrade that brought reminders) does not remind about everything at once."""
+        if not every:
+            return []
+        due = []
+        for key, alert in self.active.items():
+            if alert.get("severity") != "crit" or alert.get("acked_at") or self.is_muted(key):
+                continue
+            count = alert.get("reminders") or 0
+            if now - (alert.get("reminded_at") or max(alert["started"], self.started_at)) >= every * 2 ** count:
+                alert["reminders"], alert["reminded_at"] = count + 1, now
+                due.append(alert)
+        return due
+
     def dismiss(self, now: float, key: str, why: str = "accepted as it is now") -> List[Event]:
         """Close one alert without a "resolved" notification (the change was accepted)."""
         events: List[Event] = []
@@ -702,10 +731,17 @@ def create_tables(cursor):
         )
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_alert_log_started ON alert_log(started)")
+    # Acknowledgements and reminders came later: older databases gain the columns.
+    existing = {row[1] for row in cursor.execute("PRAGMA table_info(alert_log)")}
+    for column, kind in LATER_COLUMNS:
+        if column not in existing:
+            cursor.execute(f"ALTER TABLE alert_log ADD COLUMN {column} {kind}")
 
 
+LATER_COLUMNS = (("acked_at", "REAL"), ("acked_by", "TEXT"), ("reminded_at", "REAL"), ("reminders", "INTEGER"))
 ALERT_FIELDS = ("id", "key", "kind", "host", "severity", "title", "message",
-                "started", "resolved", "resolved_title", "resolved_message")
+                "started", "resolved", "resolved_title", "resolved_message",
+                *(column for column, _ in LATER_COLUMNS))
 
 
 def open_alerts(db_path: str) -> List[dict]:
@@ -741,6 +777,40 @@ def log_events(db_path: str, events: List[Event], now: float):
                     (alert["resolved"], alert["resolved_title"], alert["resolved_message"], alert["id"]))
         conn.execute("DELETE FROM alert_log WHERE started < ?", (now - 90 * 86400,))
     conn.close()
+
+
+def log_ack(db_path: str, alert: dict):
+    conn = sqlite3.connect(db_path)
+    with conn:
+        conn.execute("UPDATE alert_log SET acked_at = ?, acked_by = ? WHERE id = ?",
+                     (alert.get("acked_at"), alert.get("acked_by"), alert["id"]))
+    conn.close()
+
+
+def log_reminders(db_path: str, alerts: List[dict]):
+    conn = sqlite3.connect(db_path)
+    with conn:
+        conn.executemany("UPDATE alert_log SET reminded_at = ?, reminders = ? WHERE id = ?",
+                         [(a["reminded_at"], a["reminders"], a["id"]) for a in alerts if a.get("id") is not None])
+    conn.close()
+
+
+def reminder(alert: dict, now: float) -> Tuple[str, str, str]:
+    """(title, message, tone) for a reminder of an open alert."""
+    message = f"Still open after {duration(now - alert['started'])}."
+    if alert.get("message"):
+        message += f" {alert['message']}"
+    message += "\nAcknowledge it on the Alerts page to stop these reminders."
+    return f"Still: {alert['title']}", message, "crit"
+
+
+def grouped_reminder(alerts: List[dict], now: float) -> Tuple[str, str, str]:
+    """One message for several reminders at once (a power cut takes down a lot)."""
+    lines = [f"• {a['title']} ({duration(now - a['started'])})" for a in alerts[:15]]
+    if len(alerts) > 15:
+        lines.append(f"and {len(alerts) - 15} more")
+    lines.append("Acknowledge them on the Alerts page to stop these reminders.")
+    return f"Still open: {len(alerts)} critical alerts", "\n".join(lines), "crit"
 
 
 def log_note(db_path: str, kind: str, host: Optional[str], title: str, message: str, now: float):
@@ -788,6 +858,10 @@ DEFAULT_SETTINGS = {
     "click_url": "",       # opened when a notification is tapped, e.g. http://192.168.0.107:8000/alerts.html
     "digest_hour": 9,      # local hour for the daily update summary; None turns it off
     "last_digest": "",     # date the summary last went out, so a restart does not repeat it
+    "remind_every": 3600,  # seconds before an unacknowledged critical alert is sent again; None: never
+    "weekly_day": 6,       # weekday of the weekly report (0 Monday .. 6 Sunday); None turns it off
+    "weekly_hour": 18,     # local hour it goes out
+    "last_weekly": "",
     "status": {},          # channel -> outcome of its last delivery: {"ok", "at", "error"}
 }
 
@@ -824,6 +898,9 @@ def public_settings(settings: dict) -> dict:
                      "has_token": bool(telegram["token"])},
         "click_url": settings["click_url"],
         "digest_hour": settings["digest_hour"],
+        "remind_every": settings["remind_every"],
+        "weekly_day": settings["weekly_day"],
+        "weekly_hour": settings["weekly_hour"],
         "status": settings["status"],
     }
 

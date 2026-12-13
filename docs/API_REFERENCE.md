@@ -347,6 +347,8 @@ Endpoint for client nodes to push system metrics every 5 seconds.
 ```
 Each container's `status` is docker's own Status column; `health` (`healthy`, `unhealthy`, `starting` or `null` without a health check) and `uptime` (seconds up, roughly, or `null` when not running) are read from it, and drive the container alerts. `update` is `available`, `current`, or `null` when it cannot be checked (see the agent guide); `update_note` explains. Both are absent until the agent's first check finishes, a few seconds after it starts.
 
+`reboot_required` is `{ "since": 1797000000.0, "packages": ["linux-image-6.8.0-51-generic", "libc6"] }` while the machine waits for a restart to finish installing updates (Debian and Ubuntu's `/run/reboot-required` and its `.pkgs` list; on Windows, Windows Update's pending-restart registry keys, without a time or packages), `false` when it does not, and `null` where the agent cannot tell (other Linux distributions, older agents). The server moves `since` onto its own clock. It shows on the node's card and in the weekly report; it never alerts.
+
 `failed_units` lists systemd units in the failed state, `[{ "unit": "restic-backup.service", "description": "Restic backup" }]` (empty when none), asked for once a minute; `null` from Windows and from Linux without systemd (3.3h).
 
 `sent_at` is the agent's clock when it sent the report; the server keeps `clock_offset` (seconds the agent is ahead, negative when behind) in its place (3.3g).
@@ -646,7 +648,15 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, or a note: `digest` (the daily update summary) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a) and `reboot` (a machine restarted), which are logged with severity `info` and never stay open.
+
+Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
+
+#### Acknowledging and reminders
+A critical alert nobody has acknowledged is sent again (*Still: nas is offline*) once it has been open for `remind_every` (3.7; an hour by default), then after twice as long each time: 1 h, 2 h, 4 h, 8 h… An alert that was open before the server started counts from the start. More than three due at once go out as one message (*Still open: 12 critical alerts*). Muted nodes and services get none.
+
+- **`POST /api/alerts/{id}/ack`** (admin): marks an open alert as seen, which stops its reminders. It still resolves, with its notification, as usual. Answers with the alert; `404` when no open alert has that id.
+- **`DELETE /api/alerts/{id}/ack`** (admin): takes that back.
 
 ### 3.7 Notification Settings
 - **Endpoints**: `GET /api/settings/notifications` and `PUT /api/settings/notifications`
@@ -657,10 +667,13 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   "ntfy": { "enabled": true, "url": "http://192.168.0.105:7070/homelab", "token": "tk_..." },
   "telegram": { "enabled": true, "token": "123456789:AA...", "chat_id": "123456789" },
   "click_url": "http://192.168.0.107:8000/alerts.html",
-  "digest_hour": 9
+  "digest_hour": 9,
+  "remind_every": 3600,
+  "weekly_day": 6,
+  "weekly_hour": 18
 }
 ```
-`url` is the ntfy topic URL. For either channel, an absent or `null` `token` keeps the stored one and `""` removes it. A Telegram `token` must look like one from @BotFather (`<digits>:<letters>`), and `chat_id` is a number (negative for groups), an `@channelname`, or `""`. `digest_hour` is 0-23, or `null` for no daily summary. Invalid values get `400`.
+`url` is the ntfy topic URL. For either channel, an absent or `null` `token` keeps the stored one and `""` removes it. A Telegram `token` must look like one from @BotFather (`<digits>:<letters>`), and `chat_id` is a number (negative for groups), an `@channelname`, or `""`. `digest_hour` is 0-23, or `null` for no daily summary. `remind_every` is `1800`, `3600`, `7200`, `14400` or `null` for no reminders (3.6). `weekly_day` is 0 (Monday) to 6 (Sunday), or `null` for no weekly report, and `weekly_hour` 0-23 (server time). Invalid values get `400`.
 - **Response** (both): the settings without the tokens:
 ```json
 {
@@ -668,6 +681,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   "telegram": { "chat_id": "123456789", "enabled": true, "has_token": true },
   "click_url": "...",
   "digest_hour": 9,
+  "remind_every": 3600, "weekly_day": 6, "weekly_hour": 18,
   "status": {
     "ntfy": { "ok": false, "at": 1792832764.5, "error": "ntfy is unreachable (...)" },
     "telegram": { "ok": true, "at": 1792832764.6, "error": "" }
@@ -675,6 +689,12 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
 }
 ```
 `status` holds the outcome of each channel's last delivery; a channel that has not sent anything yet is missing from it.
+
+### 3.7a Weekly Report
+Sent to every channel on `weekly_day` after `weekly_hour` (3.7), and kept in the alert log as a `weekly` note. It covers the seven days up to then: time each machine was offline (from its offline alerts, plus the 3 quiet minutes before one fires) and its restarts, services that missed probes, the alerts raised and the most frequent ones, disks filling up (3.3d), the lab's mean draw with its energy and cost at the tariff in `frontend/js/config.js` (peak and off-peak by the hour; `backend/weekly.py` holds the same figures and a test keeps them equal), and what is waiting: OS packages, images and restarts.
+
+- **`GET /api/weekly-report`** (admin): `{ "title": "Weekly report: 6 Dec to 13 Dec", "message": "Machines\n• nas: offline 1 h 3 min (once)\n..." }`, the report as it would go out now.
+- **`POST /api/weekly-report/send`** (admin): sends it now. The scheduled one still goes out on its day.
 
 ### 3.8 Send a Test Notification
 - **Endpoint**: `POST /api/notifications/test`

@@ -149,6 +149,9 @@ const CARD_TEMPLATE = `
             <span class="badge" data-r="updates" hidden>
                 <i class="fa-solid fa-circle-arrow-up"></i><span data-r="updatesCount"></span>
             </span>
+            <span class="badge badge--reboot" data-r="reboot" hidden>
+                <i class="fa-solid fa-rotate-right"></i><span>Restart</span>
+            </span>
             <span class="status" data-r="status" data-state="offline">
                 <i class="status__dot"></i><span data-r="statusText">Offline</span>
             </span>
@@ -346,6 +349,10 @@ function updateCard(device) {
         packages && plural(packages, 'OS package update'),
         images && plural(images, 'container image update'),
     ].filter(Boolean).join(', ');
+
+    const reboot = device.reboot_required;
+    ref.reboot.hidden = !reboot;
+    if (reboot) ref.reboot.title = rebootText(reboot);
 
     // Chips describe what the drawer holds; only rebuild when that changes.
     const chips = [];
@@ -989,6 +996,8 @@ function renderDrawer() {
     </div>`, device.is_vm ? 'VM, not in lab power'
         : power >= MIN_WATTS ? `${money(monthlyCost(power))}/mo` : ''));
 
+    parts.push(rebootSection(device));
+
     const ramPct = device.memory ? (device.memory.used / device.memory.total) * 100 : 0;
     parts.push(section('Compute', 'fa-microchip', `
         ${meterRow('CPU load', device.cpu_usage ?? 0,
@@ -1127,6 +1136,31 @@ function hardwareSection(device) {
     }
     return section('Watched hardware', 'fa-microchip', `<div class="hw-list">${rows.join('')}</div>`,
         problems.size ? `<span class="drive__count">${plural(problems.size, 'problem')}</span>` : 'learned from its reports');
+}
+
+/** "Needs a restart to finish installing linux-image-…, libc6 (waiting 3d 1h)". */
+function rebootText(reboot) {
+    const what = reboot.packages?.length ? reboot.packages.slice(0, 3).join(', ')
+        + (reboot.packages.length > 3 ? ` and ${reboot.packages.length - 3} more` : '') : 'an update';
+    const waiting = typeof reboot.since === 'number'
+        ? ` (waiting ${uptime(Math.max(60, Date.now() / 1000 - reboot.since))})` : '';
+    return `Needs a restart to finish installing ${what}${waiting}`;
+}
+
+function rebootSection(device) {
+    const reboot = device.reboot_required;
+    if (!reboot) return '';
+    const when = typeof reboot.since === 'number'
+        ? new Date(reboot.since * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    const list = reboot.packages?.length
+        ? `<div class="reboot__packages">${reboot.packages.map((p) => `<code>${esc(p)}</code>`).join(' ')}</div>` : '';
+    const waiting = typeof reboot.since === 'number'
+        ? ` It has been waiting ${uptime(Math.max(60, Date.now() / 1000 - reboot.since))}.` : '';
+    const text = reboot.packages?.length ? `Updates to these finish installing when it restarts.${waiting}`
+        : `An update finishes installing when it restarts.${waiting}`;
+    return section('Restart needed', 'fa-rotate-right',
+        `<p class="reboot__text">${esc(text)}</p>${list}`,
+        when ? esc(`since ${when}`) : '');
 }
 
 /**

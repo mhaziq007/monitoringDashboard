@@ -757,6 +757,69 @@ def get_failed_units(now=None):
     _units_cache["units"] = units
     return units
 
+# --- Waiting for a restart -----------------------------------------------------------
+
+REBOOT_CHECK_INTERVAL = 60
+REBOOT_MARKERS = ("/run/reboot-required", "/var/run/reboot-required")
+WINDOWS_REBOOT_KEYS = (
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",
+)
+_reboot_cache = {"at": 0.0, "value": None}
+
+def read_reboot_marker(markers=REBOOT_MARKERS, debian="/etc/debian_version"):
+    """Debian and Ubuntu leave /run/reboot-required (and a .pkgs list beside it)
+    after an update that only takes effect after a restart. Other distributions
+    do not, so there the answer is None: cannot tell."""
+    for marker in markers:
+        if os.path.exists(marker):
+            packages = []
+            try:
+                with open(marker + ".pkgs", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        name = line.strip()[:100]
+                        if name and name not in packages:
+                            packages.append(name)
+            except OSError:
+                pass
+            try:
+                since = os.path.getmtime(marker)
+            except OSError:
+                since = None
+            return {"since": since, "packages": packages[:20]}
+    return False if os.path.exists(debian) else None
+
+def read_windows_reboot_flag():
+    """Windows Update and component servicing each leave a registry key while a
+    restart is pending."""
+    import winreg
+    for path in WINDOWS_REBOOT_KEYS:
+        try:
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path))
+            return {"since": None, "packages": []}
+        except FileNotFoundError:
+            continue
+    return False
+
+def get_reboot_required(now=None):
+    """{"since", "packages"} when the machine waits for a restart to finish an
+    update, False when it does not, None when it cannot tell. Once a minute."""
+    now = time.time() if now is None else now
+    if now - _reboot_cache["at"] < REBOOT_CHECK_INTERVAL:
+        return _reboot_cache["value"]
+    _reboot_cache["at"] = now
+    value = None
+    try:
+        system = platform.system()
+        if system == "Linux":
+            value = read_reboot_marker()
+        elif system == "Windows":
+            value = read_windows_reboot_flag()
+    except Exception:
+        value = None
+    _reboot_cache["value"] = value
+    return value
+
 # How often to ask the registries whether each container's image has moved
 # on. Manifest HEAD requests do not count against Docker Hub's pull limit.
 OS_UPDATE_INTERVAL = 4 * 3600
@@ -994,6 +1057,7 @@ def gather_metrics():
         "docker_containers": docker_containers,
         "vpn_checks": state.vpn_checks,
         "failed_units": get_failed_units(),
+        "reboot_required": get_reboot_required(),
         "pending_updates": state.pending_updates,
         "update_check": update_check_status(bool(docker_containers)),
         "is_vm": state.is_vm

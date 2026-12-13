@@ -170,6 +170,30 @@
                     <select id="digest-hour"></select>
                     <p class="field__hint">Pending OS packages and container images, once a day (server time).</p>
                 </div>
+                <div class="field">
+                    <label for="remind-every">Remind about critical alerts</label>
+                    <select id="remind-every">
+                        <option value="off">Never</option>
+                        <option value="1800">After 30 minutes</option>
+                        <option value="3600">After 1 hour</option>
+                        <option value="7200">After 2 hours</option>
+                        <option value="14400">After 4 hours</option>
+                    </select>
+                    <p class="field__hint">A critical alert nobody has acknowledged is sent again, then after twice as long each time (1 h, 2 h, 4 h…). Acknowledge it below to stop them.</p>
+                </div>
+                <div class="field">
+                    <label for="weekly-day">Weekly report</label>
+                    <div class="field__row">
+                        <select id="weekly-day" aria-label="Day of the weekly report"></select>
+                        <select id="weekly-hour" aria-label="Hour of the weekly report"></select>
+                    </div>
+                    <p class="field__hint">The past seven days: downtime and restarts, services, alerts, disks filling up, power and its cost, and the updates and restarts waiting.</p>
+                    <div class="backup__actions">
+                        <button type="button" class="link-btn link-btn--quiet" id="weekly-preview">Preview</button>
+                        <button type="button" class="link-btn link-btn--quiet" id="weekly-send">Send it now</button>
+                    </div>
+                    <pre class="backup__command weekly__preview" id="weekly-preview-text" hidden></pre>
+                </div>
                 <div class="settings__actions">
                     <button type="submit" class="btn" id="notify-save">Save</button>
                 </div>
