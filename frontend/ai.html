@@ -123,26 +123,35 @@
                 <h2 class="app-box__title" id="chat-title">Chat</h2>
                 <p class="app-box__status backup__status" id="chat-status">Loading…</p>
             </div>
+            <div class="chat__tools" id="chat-tools" hidden>
+                <div class="picker" id="chat-picker">
+                    <button type="button" class="picker__btn" id="chat-model-btn" aria-haspopup="listbox" aria-expanded="false">
+                        <i class="fa-solid fa-microchip"></i><span id="chat-model-name">Choose a model</span><i class="fa-solid fa-chevron-down picker__caret"></i>
+                    </button>
+                    <div class="picker__pop" id="chat-model-pop" hidden>
+                        <input type="search" class="picker__search" id="chat-model-search" placeholder="Search the models" aria-label="Search the models" autocomplete="off">
+                        <ul class="picker__list" id="chat-model-list" role="listbox" aria-label="Models"></ul>
+                    </div>
+                </div>
+                <button type="button" class="icon-btn" id="chat-new" title="New chat" aria-label="New chat"><i class="fa-solid fa-pen-to-square"></i></button>
+            </div>
             <a class="check-block__link" id="chat-open" target="_blank" rel="noopener" hidden>Open Open WebUI</a>
         </header>
         <div class="chat" id="chat" hidden>
-            <div class="chat__bar">
-                <label class="chat__model">
-                    <span class="sr-only">Model</span>
-                    <select id="chat-model" aria-label="Model"></select>
-                </label>
-                <button type="button" class="btn btn--quiet" id="chat-new"><i class="fa-solid fa-plus"></i><span>New chat</span></button>
-            </div>
             <div class="chat__log" id="chat-log" aria-live="polite">
-                <p class="chat__empty" id="chat-empty">Ask anything. The chat goes through Open WebUI and is kept only
-                    in this tab: nothing is saved, here or there.</p>
+                <div class="chat__welcome" id="chat-empty">
+                    <span class="chat__welcome-icon"><i class="fa-solid fa-comments"></i></span>
+                    <p class="chat__welcome-title">What can I help with?</p>
+                    <p class="chat__welcome-sub">Through Open WebUI, with <b id="chat-welcome-model">the model above</b>.</p>
+                </div>
             </div>
-            <form class="chat__form" id="chat-form" autocomplete="off">
+            <form class="chat__composer" id="chat-form" autocomplete="off">
                 <label for="chat-input" class="sr-only">Message</label>
-                <textarea id="chat-input" rows="1" placeholder="Message" title="Enter sends, Shift+Enter starts a new line"></textarea>
-                <button type="submit" class="btn" id="chat-send"><i class="fa-solid fa-arrow-up"></i><span>Send</span></button>
-                <button type="button" class="btn btn--quiet" id="chat-stop" hidden><i class="fa-solid fa-stop"></i><span>Stop</span></button>
+                <textarea id="chat-input" rows="1" placeholder="Message"></textarea>
+                <button type="submit" class="chat__send" id="chat-send" title="Send" aria-label="Send"><i class="fa-solid fa-arrow-up"></i></button>
+                <button type="button" class="chat__send chat__send--stop" id="chat-stop" title="Stop" aria-label="Stop" hidden><i class="fa-solid fa-stop"></i></button>
             </form>
+            <p class="chat__hint">Enter sends, Shift+Enter starts a new line. Kept in this tab only: nothing is saved, here or in Open WebUI.</p>
         </div>
         <p class="field__hint" id="chat-viewer" hidden>The chat is for admins.</p>
     </section>

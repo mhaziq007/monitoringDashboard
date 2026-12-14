@@ -95,14 +95,6 @@
                 <h2 class="section-head__title" id="geo-title">Where they come from</h2>
                 <p class="section-head__sub" id="geo-sub">Located on this server; no address is sent anywhere</p>
             </div>
-            <div class="section-head__tools">
-                <div class="segmented" id="geo-layer">
-                    <button type="button" class="is-active" data-layer="bans">Active bans</button>
-                    <button type="button" data-layer="bans_30d">Bans, 30 days</button>
-                    <button type="button" data-layer="failures">Failed sign-ins</button>
-                    <button type="button" data-layer="signins">Sign-ins</button>
-                </div>
-            </div>
         </div>
 
         <div class="empty" id="geo-missing" hidden>
@@ -112,11 +104,25 @@
                 database (and add it to cron monthly), or install CrowdSec's GeoLite2 City database. The map appears within a minute.</p>
         </div>
 
-        <div class="alerts-layout" id="geo-body" hidden>
+        <div class="geo-layout" id="geo-body" hidden>
             <div class="panel geo-map">
                 <div id="geo-map"></div>
             </div>
             <div class="alerts-side">
+                <div class="panel">
+                    <div class="panel__head">
+                        <div>
+                            <div class="panel__title">On the map</div>
+                            <div class="panel__sub">Where each kind of address comes from</div>
+                        </div>
+                    </div>
+                    <div class="geo-layers" id="geo-layer" role="radiogroup" aria-label="On the map">
+                        <button type="button" class="is-active" data-layer="bans" role="radio" aria-checked="true"><i class="fa-solid fa-ban"></i>Active bans<span class="geo-layers__count" data-count="bans"></span></button>
+                        <button type="button" data-layer="bans_30d" role="radio" aria-checked="false"><i class="fa-solid fa-calendar"></i>Bans, 30 days<span class="geo-layers__count" data-count="bans_30d"></span></button>
+                        <button type="button" data-layer="failures" role="radio" aria-checked="false"><i class="fa-solid fa-user-xmark"></i>Failed sign-ins<span class="geo-layers__count" data-count="failures"></span></button>
+                        <button type="button" data-layer="signins" role="radio" aria-checked="false"><i class="fa-solid fa-right-to-bracket"></i>Sign-ins<span class="geo-layers__count" data-count="signins"></span></button>
+                    </div>
+                </div>
                 <div class="panel">
                     <div class="panel__head">
                         <div>
