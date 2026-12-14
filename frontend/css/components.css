@@ -2866,11 +2866,27 @@ body.is-arranging * {
 .media[data-size='l'] { grid-template-columns: minmax(0, 2.6fr) minmax(260px, 1fr); }
 .media__facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-    gap: var(--s-2) var(--s-6);
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-2);
     align-content: start;
+    container-type: inline-size;
 }
-.media__facts .store { padding-top: 0; }
+/* The library's figures fill the column's width: two by two, four across
+   where there is room (label over figure), one under another on a phone. */
+.media__facts .lib {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--s-6);
+}
+.media__facts .lib .lib__fact { padding: var(--s-2) 0 var(--s-3); }
+.media__facts .store { padding-top: var(--s-2); }
+@container (min-width: 600px) {
+    .media__facts .lib { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .media__facts .lib__fact { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
+@container (max-width: 300px) {
+    .media__facts .lib { grid-template-columns: minmax(0, 1fr); }
+}
 /* The queues take the column's whole width, tiles side by side. */
 .media__queues, .media__facts .media__notes { grid-column: 1 / -1; }
 .media__queues { margin-top: var(--s-3); }
@@ -2881,15 +2897,6 @@ body.is-arranging * {
 
 .media[data-frame='false'] { grid-template-columns: minmax(0, 1fr); }
 .media[data-empty='true'] { display: none; }
-/* No photo (a viewer, or the frame turned off): the figures run across one row. */
-.media[data-frame='false'] .media__facts { grid-template-columns: minmax(0, 1fr); }
-.media[data-frame='false'] .lib {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-    column-gap: var(--s-6);
-}
-.media[data-frame='false'] .lib__fact { padding: 0 0 var(--s-3); }
-.media[data-frame='false'] .store { padding-top: var(--s-2); }
 
 /* The photo, whole, over a blurred copy of itself: portraits and panoramas
    keep their shape and the frame never shows bars. Black in both themes. */
