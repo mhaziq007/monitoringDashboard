@@ -612,6 +612,51 @@ Keep that port off the internet: anyone who can reach it can use it.
 The GPU box needs nothing: the agent on a machine with an NVIDIA card reads
 `nvidia-smi` on its own.
 
+### 5.2c-11 Speedtest Tracker, Navidrome and Explo
+**Speedtest Tracker** (Network page): in Speedtest Tracker, open **API Tokens**
+and make a token with **results:read**; under **Settings → Speedtest Tracker**
+enter its address and the token. The tests run on Speedtest Tracker's own
+schedule. If its clock is set (`APP_TIMEZONE` or `TZ`), the times still come
+out right: the dashboard uses the UTC time in each result.
+
+**Navidrome** (Music page): make a Navidrome user for the dashboard, or an
+API key in your profile, and enter it with Navidrome's address. An admin
+user sees what everyone is playing; a normal one only their own.
+
+**Explo** (Music page): enter the address of Explo's web UI, and its login if
+it has one. The dashboard never reads Explo's settings page, which holds
+Explo's own keys.
+
+### 5.2c-12 Authelia's sign-ins (the Security page)
+Turn on Authelia's metrics, on its Tailscale address so they never reach the
+internet (they have no login), in Authelia's `configuration.yml`:
+```yaml
+telemetry:
+  metrics:
+    enabled: true
+    address: 'tcp://100.64.0.1:9959'   # phoenix's Tailscale address
+```
+Restart Authelia, then under **Settings → Authelia** enter
+`http://100.64.0.1:9959`. The metrics are counts only: no user names or
+addresses.
+
+### 5.2c-13 The status page for family and friends
+Under **Settings → Status page**, tick the services to show, turn it on and
+copy the link. Behind Authelia, let the page through without signing in,
+above the rule for the rest of the domain:
+```yaml
+- domain: dash.example.com
+  resources:
+    - '^/status\.html$'
+    - '^/css/(tokens|base|status)\.css$'
+    - '^/js/(status-page|theme-boot)\.js$'
+    - '^/favicon\.svg$'
+    - '^/api/public/status$'
+  policy: bypass
+```
+Without the secret link the page shows nothing; **Make a new link** ends the
+old one.
+
 These keep their addresses, keys and passwords in the dashboard's
 database like the others, and are never sent to a browser.
 

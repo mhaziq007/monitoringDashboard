@@ -40,6 +40,7 @@
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
             <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
+            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
             <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link is-active" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
@@ -97,6 +98,11 @@
             <a href="#omniroute">OmniRoute</a>
             <a href="#openwebui">Open WebUI</a>
             <a href="#ollama">Ollama</a>
+            <a href="#speedtest">Speedtest Tracker</a>
+            <a href="#navidrome">Navidrome</a>
+            <a href="#explo">Explo</a>
+            <a href="#authelia">Authelia</a>
+            <a href="#statuspage">Status page</a>
             <a href="#dns">DNS</a>
             <a href="#certs">Certificates</a>
             <a href="#dozzle">Dozzle</a>
@@ -947,6 +953,229 @@
                     <p class="settings__status" id="ollama-form-status" hidden></p>
                     <div class="set__actions">
                         <button type="button" class="btn btn--quiet" id="ollama-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="speedtest">
+                <header class="set__head">
+                    <h2 class="set__title" id="speedtest">Speedtest Tracker</h2>
+                    <p class="set__sub">The internet connection's download, upload and ping from Speedtest Tracker's own tests: read every 10 minutes and shown on the Network page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="speedtest-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Speedtest Tracker, open API Tokens and make a token with the <b>results:read</b> ability.</li>
+                        <li>Enter the address Speedtest Tracker listens on, and the token. The token stays in the dashboard's database.</li>
+                    </ol>
+                    <label class="check"><input type="checkbox" id="speedtest-enabled"><span>Read Speedtest Tracker</span></label>
+                    <div class="field">
+                        <label for="speedtest-url">Speedtest Tracker URL</label>
+                        <input type="url" id="speedtest-url" placeholder="http://192.168.0.10:8765">
+                    </div>
+                    <div class="field">
+                        <label for="speedtest-token">API token</label>
+                        <input type="password" id="speedtest-token" autocomplete="new-password" spellcheck="false">
+                        <p class="field__hint" id="speedtest-token-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="speedtest-slow">A test counts as slow under</label>
+                        <select id="speedtest-slow">
+                            <option value="25">25% of the usual download</option>
+                            <option value="40">40% of the usual download</option>
+                            <option value="50">50% of the usual download</option>
+                            <option value="60">60% of the usual download</option>
+                            <option value="75">75% of the usual download</option>
+                        </select>
+                        <p class="field__hint">The usual is the median of the last 30 days' tests.</p>
+                    </div>
+                    <div class="field">
+                        <label for="speedtest-alerts">Speed alerts</label>
+                        <select id="speedtest-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">The latest test failing, or coming in slow, until a test is fine again. A refused token always alerts.</p>
+                    </div>
+                    <p class="settings__status" id="speedtest-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="speedtest-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="navidrome">
+                <header class="set__head">
+                    <h2 class="set__title" id="navidrome">Navidrome</h2>
+                    <p class="set__sub">What is playing, the library and its scans, and albums added and played: shown on the Music page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="navidrome-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Make a Navidrome user for the dashboard (an admin sees what everyone is playing), or use an API key from your profile.</li>
+                        <li>Enter the address Navidrome listens on, and the login or the key. They stay in the dashboard's database.</li>
+                    </ol>
+                    <label class="check"><input type="checkbox" id="navidrome-enabled"><span>Read Navidrome</span></label>
+                    <div class="field">
+                        <label for="navidrome-url">Navidrome URL</label>
+                        <input type="url" id="navidrome-url" placeholder="http://192.168.0.10:4533">
+                    </div>
+                    <div class="field">
+                        <label for="navidrome-username">User name</label>
+                        <input type="text" id="navidrome-username" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field">
+                        <label for="navidrome-password">Password</label>
+                        <input type="password" id="navidrome-password" autocomplete="new-password">
+                        <p class="field__hint" id="navidrome-password-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="navidrome-api-key">Or an API key (used instead of the login)</label>
+                        <input type="password" id="navidrome-api-key" autocomplete="new-password" spellcheck="false">
+                        <p class="field__hint" id="navidrome-api-key-hint" hidden>Saved. Leave blank to keep it, or
+                            <button type="button" class="link-btn" id="navidrome-api-key-clear">remove it</button>.</p>
+                    </div>
+                    <div class="field">
+                        <label for="navidrome-alerts">Alerts</label>
+                        <select id="navidrome-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">A library scan that failed. A refused login always alerts.</p>
+                    </div>
+                    <div class="field">
+                        <label for="navidrome-names">What is played, and by whom, shows to</label>
+                        <select id="navidrome-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="navidrome-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="navidrome-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="explo">
+                <header class="set__head">
+                    <h2 class="set__title" id="explo">Explo</h2>
+                    <p class="set__sub">The discovery playlists Explo builds from ListenBrainz, and which tracks made it into the library: read every 10 minutes and shown on the Music page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="explo-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Enter the address of Explo's web UI.</li>
+                        <li>If Explo asks for a login, enter it too. It stays in the dashboard's database. The dashboard never reads Explo's settings, which hold its own keys.</li>
+                    </ol>
+                    <label class="check"><input type="checkbox" id="explo-enabled"><span>Read Explo</span></label>
+                    <div class="field">
+                        <label for="explo-url">Explo URL</label>
+                        <input type="url" id="explo-url" placeholder="http://192.168.0.10:8080">
+                    </div>
+                    <div class="field">
+                        <label for="explo-username">User name (if Explo asks for one)</label>
+                        <input type="text" id="explo-username" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="field">
+                        <label for="explo-password">Password</label>
+                        <input type="password" id="explo-password" autocomplete="new-password">
+                        <p class="field__hint" id="explo-password-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="explo-names">The playlists show to</label>
+                        <select id="explo-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="explo-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="explo-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="authelia">
+                <header class="set__head">
+                    <h2 class="set__title" id="authelia">Authelia</h2>
+                    <p class="set__sub">How many sign-ins succeed, fail and get banned in front of your apps: read every minute from Authelia's metrics and shown on the Security page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="authelia-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Authelia's configuration, turn on <code>telemetry.metrics.enabled</code> and set <code>telemetry.metrics.address</code> to its Tailscale address, e.g. <code>tcp://100.64.0.1:9959</code>. The metrics have no login, so keep them off the internet.</li>
+                        <li>Enter that address. The metrics hold counts only: no user names or addresses.</li>
+                    </ol>
+                    <label class="check"><input type="checkbox" id="authelia-enabled"><span>Read Authelia</span></label>
+                    <div class="field">
+                        <label for="authelia-url">Metrics URL</label>
+                        <input type="url" id="authelia-url" placeholder="http://100.64.0.1:9959">
+                    </div>
+                    <div class="field">
+                        <label for="authelia-burst">Alert at this many failed sign-ins within 15 minutes</label>
+                        <select id="authelia-burst">
+                            <option value="5">5</option>
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="50">50</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="authelia-alerts">Sign-in alerts</label>
+                        <select id="authelia-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="authelia-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="authelia-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="statuspage">
+                <header class="set__head">
+                    <h2 class="set__title" id="statuspage">Status page</h2>
+                    <p class="set__sub">A page for family and friends, without signing in: whether the services you pick are working, and how they did this week. Nothing else: no addresses, alerts or machines.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="statuspage-form" autocomplete="off">
+                    <label class="check"><input type="checkbox" id="statuspage-enabled"><span>Turn the status page on</span></label>
+                    <div class="field">
+                        <label for="statuspage-title">Title</label>
+                        <input type="text" id="statuspage-title" maxlength="60" placeholder="Our services">
+                    </div>
+                    <fieldset class="field statuspage-services">
+                        <legend>Services shown</legend>
+                        <div class="check-list" id="statuspage-services"></div>
+                        <p class="field__hint">Their names as on the Services page. Rename one there to show a friendlier name.</p>
+                    </fieldset>
+                    <div class="field" id="statuspage-link-field" hidden>
+                        <label for="statuspage-link">The link to share</label>
+                        <div class="statuspage-link">
+                            <input type="text" id="statuspage-link" readonly>
+                            <button type="button" class="btn btn--quiet" id="statuspage-copy">Copy</button>
+                        </div>
+                        <p class="field__hint">Anyone with this link sees the page. <button type="button" class="link-btn" id="statuspage-new">Make a new link</button> to stop the old one working.
+                            Behind Authelia, let <code>/status.html</code>, <code>/css/</code>, <code>/js/status-page.js</code>, <code>/js/theme-boot.js</code> and <code>/api/public/status</code> through without signing in (the Deployment Guide has the rule).</p>
+                    </div>
+                    <p class="settings__status" id="statuspage-form-status" hidden></p>
+                    <div class="set__actions">
                         <button type="submit" class="btn">Save</button>
                     </div>
                 </form>

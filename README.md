@@ -69,6 +69,12 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
     - **[OmniRoute](https://github.com/diegosouzapw/OmniRoute)**: the providers your AI gateway routes to, drawn round it and coloured active, recent, failing or idle, and its latest requests (model, tokens in / cached / out, cache hit, tokens per second); tokens per day for two weeks, split by model, with the cost; and each provider's quotas, with how much is left and when it resets (a quota nearly used is an alert, on the Alerts page only unless Settings says otherwise). Read with a read-only access token every 30 seconds. A provider failing for 15 minutes alerts. Requests are shown to admins unless Settings shares them.
     - **Chat through [Open WebUI](https://github.com/open-webui/open-webui)** (admins only): pick any model Open WebUI offers from a searchable list and talk to it, the answer streaming in, with code blocks you can copy. Nothing is saved, in the dashboard or in Open WebUI; a chat lasts as long as the tab.
     - **[Ollama](https://ollama.com)**: the models loaded now, how much of each is in the GPU's memory (and whether some spilled to the CPU), and when each unloads, beside each machine's GPU.
+  - **Music page**:
+    - **[Navidrome](https://www.navidrome.org)**: what is playing and on which player, the library's size and its scans, and the albums added, played lately and played most, with their covers. A failed scan alerts. What people play is shown to admins unless Settings shares it.
+    - **[Explo](https://github.com/LumePart/Explo)**: the discovery playlists it builds from ListenBrainz (Weekly Exploration, Daily Jams…) and those it imported, track by track, with which ones made it into the library.
+  - **Internet speed from [Speedtest Tracker](https://github.com/alexjustesen/speedtest-tracker)** (Network page): the latest test, the month's usual, and every test of the last 30 days charted, failed ones marked. A failed test, or one well under the usual, alerts.
+  - **Sign-ins at [Authelia](https://www.authelia.com)** (Security page): successes, failures and bans per hour, day or 6 hours, and second factors and passkeys, from Authelia's metrics (counts only, no names or addresses). A burst of failed sign-ins alerts.
+  - **A status page for family and friends**: a secret link, no sign-in, showing only the services you pick, up or down, and how each did this week. A new link ends the old one.
   - **VPN & Docker**: Live state detection for Tailscale, OpenVPN, and running Docker containers.
 - **⏰ Acknowledge and remind**: acknowledge an open alert on the Alerts page; a critical one nobody has acknowledged is sent again after an hour, then 2 h, 4 h… so one you slept through is not lost.
 - **📅 Weekly report**: every Sunday evening (configurable), one message with each machine's downtime and restarts, services that missed checks, the week's alerts, disks filling up, power used and its cost, and the updates and restarts waiting.
@@ -117,7 +123,7 @@ sequenceDiagram
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
-│   ├── api_*.py                  # The HTTP endpoints by area: accounts, ai, alerts, checks, backups, downloads, integrations, media, nodes
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, ai, alerts, checks, backups, downloads, integrations, media, more, nodes
 │   ├── immich.py                 # Reads Immich: library, storage, queues, the photo frame's picks
 │   ├── apiclient.py              # Shared HTTP calls to the apps the dashboard reads (no redirects, no proxy)
 │   ├── downloads.py              # Reads the Arr apps and qBittorrent: health, queues, stalled downloads
@@ -130,6 +136,11 @@ sequenceDiagram
 │   ├── omniroute.py              # Reads OmniRoute: each provider's state, the latest requests
 │   ├── openwebui.py              # Reads Open WebUI's models; streams the AI page's chat
 │   ├── ollama.py                 # Reads Ollama: the models loaded and how much is on the GPU
+│   ├── speedtest.py              # Reads Speedtest Tracker: the internet's speed, 30 days of tests
+│   ├── navidrome.py              # Reads Navidrome (Subsonic API): playing, library, albums
+│   ├── explo.py                  # Reads Explo: its discovery playlists and what reached the library
+│   ├── authelia.py               # Reads Authelia's metrics: sign-ins per minute, kept 30 days
+│   ├── statuspage.py             # The public status page: the services picked, behind a secret link
 │   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
@@ -142,6 +153,8 @@ sequenceDiagram
 │   ├── health.html               # Drive health, backups, DNS, certificates, VPN
 │   ├── network.html              # Tailscale map, the router, the devices on the network
 │   ├── ai.html                   # OmniRoute's providers and requests, the chat, the GPU and Ollama
+│   ├── music.html                # Navidrome and Explo
+│   ├── status.html               # The public status page (no sign-in; css/status.css)
 │   ├── media.html                # Immich, Jellyfin, the Arr apps and qBittorrent
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
@@ -168,6 +181,11 @@ sequenceDiagram
 │       ├── ai-page.js            # AI page: OmniRoute's provider map and requests, the GPU, Ollama
 │       ├── chat.js               # AI page: the chat through Open WebUI (admins only, kept in the tab)
 │       ├── gpu.js                # A GPU's details, for the node drawer and the AI page
+│       ├── music-page.js         # Music page: Navidrome and Explo
+│       ├── speed-panel.js        # Network page: internet speed from Speedtest Tracker
+│       ├── authelia-panel.js     # Security page: sign-ins at Authelia
+│       ├── status-page.js        # The public status page
+│       ├── statuspage-settings.js # Settings → Status page: the services, the link
 │       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
 │       ├── media-page.js         # Media page: the photo frame, Immich's library and queues, and the panels below
 │       ├── immich-settings.js    # Settings → Immich: address, API key, who sees the photos
@@ -181,7 +199,7 @@ sequenceDiagram
 │       ├── jellyfin-settings.js  # Settings → Jellyfin
 │       ├── downloads-settings.js # Settings → Downloads: the Arr apps and qBittorrent
 │       ├── backrest-settings.js  # Settings → Backrest
-│       ├── integration-settings.js # Settings → Seerr, Tdarr, NetAlertX, Router, OmniRoute, Open WebUI, Ollama
+│       ├── integration-settings.js # Settings → Seerr, Tdarr, NetAlertX, Router, OmniRoute, Open WebUI, Ollama, Speedtest Tracker, Navidrome, Explo, Authelia
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

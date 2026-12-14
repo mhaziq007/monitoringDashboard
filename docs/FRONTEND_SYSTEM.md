@@ -14,6 +14,8 @@ frontend/
 ├── health.html           # Drive health, backups, DNS, certificates, VPN
 ├── network.html          # Tailscale map, the router, the devices on the network (NetAlertX)
 ├── ai.html               # OmniRoute's providers and requests, the chat (Open WebUI), the GPU and Ollama
+├── music.html            # Navidrome (playing, library, albums) and Explo (discovery playlists)
+├── status.html           # The public status page: no sign-in, no shell; its own css/status.css
 ├── security.html         # Sessions, sign-ins, CrowdSec, audit log
 ├── settings.html         # Every form that changes a setting, one section each, with a sidebar (admins only)
 ├── manifest.webmanifest  # Add to home screen: name, start page, icons (icon-*.png)
@@ -44,6 +46,10 @@ frontend/
     ├── chat.js           # The chat: streams lines of JSON from POST /api/openwebui/chat; answers shown as
                           #   escaped text with only code blocks, `code` and **bold** given form
     ├── gpu.js            # A GPU's meters, figures and processes, for the node drawer and the AI page
+    ├── music-page.js     # Controller for music.html; covers through the server (blob-images.js)
+    ├── speed-panel.js    # Network page: Speedtest Tracker's tests, drawn as an SVG over 30 days
+    ├── authelia-panel.js # Security page: Authelia's sign-ins per hour, 6 hours or day
+    ├── status-page.js    # status.html: the link's token after the # goes in the X-Status-Token header
     ├── tailnet-graph.js  # The tailnet as a star: HTML boxes in a grid, SVG curves drawn over the gaps
                           #   after layout (ResizeObserver); below 700 px a list with coloured edges
     ├── settings-page.js  # Controller for settings.html: starts each section's settings module

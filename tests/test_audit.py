@@ -197,3 +197,15 @@ def test_old_rows_are_pruned_and_the_table_is_bounded(tmp_path, monkeypatch):
 def test_cooldown_holds_a_key_for_its_window():
     c = audit.Cooldown(60)
     assert c.ready("k", 0) and not c.ready("k", 59) and c.ready("k", 61)
+
+
+def test_every_settings_event_the_server_writes_is_known():
+    """A settings change audited under a name audit.EVENTS lacks was only
+    printed, never logged: every "<x>_changed" in the code must be listed."""
+    import pathlib
+    import re
+    backend = pathlib.Path(__file__).resolve().parent.parent / "backend"
+    used = set()
+    for path in backend.glob("*.py"):
+        used |= set(re.findall(r'"([a-z_]+_changed)"', path.read_text()))
+    assert used and used <= set(audit.EVENTS), sorted(used - set(audit.EVENTS))

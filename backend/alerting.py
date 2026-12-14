@@ -878,6 +878,104 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("omniroute:"))
         return events
 
+    def check_speedtest(self, now: float, status, slow_pct: float, mode: str = "notify") -> List[Event]:
+        """The latest speed test failed, or came in under `slow_pct` of the
+        month's median download, until a test is fine again; Speedtest
+        Tracker refusing the token."""
+        import speedtest
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "speedtest:refused", "internet", "Speedtest Tracker", status.reading, on,
+                      speedtest.REFUSED_AFTER, "Make a token with results:read in Speedtest Tracker (API Tokens) and "
+                                               "save it under Settings, Speedtest Tracker.")
+        read = on and status.reading.ok is True
+        results = (status.data or {}).get("results", []) if read else []
+        why = speedtest.problem(results, slow_pct) if results else None
+        key = "speedtest:latest"
+        self._mode(key, mode)
+        last = results[-1] if results else None
+        typical = speedtest.summary(results[:-1])["down"] if results else None
+        self._hold(
+            events, now, key, bool(read and mode != "off" and why), bool(read and results and not why), 0,
+            fire=lambda: {
+                "kind": "internet", "host": None, "severity": "warn",
+                "title": "Internet speed test failed" if why == "failed" else
+                         f"Internet slow: {last['down'] / 1e6:.0f} Mbps down",
+                "message": (f"Speedtest Tracker's latest test failed{': ' + last['error'] if last['error'] else ''}."
+                            if why == "failed" else
+                            f"The latest test measured {last['down'] / 1e6:.0f} Mbps down and "
+                            f"{(last['up'] or 0) / 1e6:.0f} Mbps up; the month's usual is {typical / 1e6:.0f} Mbps down."),
+            },
+            resolve=lambda alert: ("Internet speed is back to normal", ""),
+        )
+        if mode == "off" or not on:
+            self._drop(events, now, lambda k: k != key)
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("speedtest:"))
+        return events
+
+    def check_navidrome(self, now: float, status, mode: str = "notify") -> List[Event]:
+        """Navidrome refusing the dashboard's login; a scan that ended with an error."""
+        import navidrome
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "navidrome:refused", "music", "Navidrome", status.reading, on,
+                      navidrome.REFUSED_AFTER, "Check the user name and password (or API key) under Settings, "
+                                               "Navidrome.")
+        scan = ((status.data or {}).get("scan") or {}) if on and status.reading.ok else {}
+        key = "navidrome:scan"
+        self._mode(key, mode)
+        self._hold(
+            events, now, key, bool(mode != "off" and scan.get("error") and not scan.get("scanning")),
+            bool(scan) and not scan.get("error"), 0,
+            fire=lambda: {"kind": "music", "host": None, "severity": "warn",
+                          "title": "Navidrome's library scan failed",
+                          "message": f"{scan['error']}. New music will not show until a scan succeeds."},
+            resolve=lambda alert: ("Navidrome scans the library again", ""),
+        )
+        if mode == "off" or not on:
+            self._drop(events, now, lambda k: k != key)
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("navidrome:"))
+        return events
+
+    def check_authelia(self, now: float, status, burst: int, mode: str = "notify") -> List[Event]:
+        """`burst` or more failed first-factor sign-ins within 15 minutes,
+        until there have been fewer for 30; the metrics not readable for 10
+        minutes once they were."""
+        import authelia
+        events: List[Event] = []
+        on = status.configured
+        failed, counted = status.burst if on else (0, 0)
+        key = "authelia:burst"
+        self._mode(key, mode)
+        calm = self._calm(key, on and failed < burst, now, authelia.CLEAR_AFTER)
+        self._hold(
+            events, now, key, bool(on and mode != "off" and failed >= burst), calm or not on, 0,
+            fire=lambda: {"kind": "signin", "host": None, "severity": "warn",
+                          "title": f"Authelia: {failed} failed sign-ins in 15 minutes",
+                          "message": "Someone is trying passwords against the sign-in page. Authelia bans an "
+                                     "address after its own limit; CrowdSec may too. The Security page shows them "
+                                     "per hour."},
+            resolve=lambda alert: ("Failed Authelia sign-ins have calmed down", ""),
+        )
+        failing = status.reading.failing_since
+        self._hold(
+            events, now, "authelia:unread",
+            bool(on and status.reading.ok is False and status.totals is not None and failing
+                 and now - failing >= 600), not on or status.reading.ok is True, 0,
+            fire=lambda: {"kind": "signin", "host": None, "severity": "warn",
+                          "title": "Authelia's metrics cannot be read",
+                          "message": f"For {duration(now - failing)}: {status.reading.error}. Sign-ins are not "
+                                     "being counted."},
+            resolve=lambda alert: ("Authelia's metrics are read again", ""),
+        )
+        if mode == "off" or not on:
+            self._drop(events, now, lambda k: k != key)
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("authelia:"))
+        return events
+
     def check_openwebui(self, now: float, status, mode: str = "notify") -> List[Event]:
         """Open WebUI answering but refusing the dashboard's key."""
         import openwebui

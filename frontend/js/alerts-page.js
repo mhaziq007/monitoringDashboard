@@ -48,6 +48,9 @@ const ICONS = {
     requests: 'fa-inbox',
     transcode: 'fa-film',
     ai: 'fa-brain',
+    internet: 'fa-gauge-high',
+    music: 'fa-music',
+    signin: 'fa-key',
 };
 
 const $ = (id) => document.getElementById(id);

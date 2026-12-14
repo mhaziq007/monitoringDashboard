@@ -16,6 +16,7 @@ import { startJellyfinSettings } from './jellyfin-settings.js';
 import { startDownloadsSettings } from './downloads-settings.js';
 import { startBackrestSettings } from './backrest-settings.js';
 import { startIntegrationSettings } from './integration-settings.js';
+import { startStatusPageSettings } from './statuspage-settings.js';
 import { startNetChecksSettings } from './netchecks-panel.js';
 import { startDozzlePanel } from './dozzle-panel.js';
 import { startAgentKeyPanel } from './agent-key-panel.js';
@@ -59,6 +60,7 @@ async function start() {
     startDownloadsSettings();
     startBackrestSettings();
     startIntegrationSettings();
+    startStatusPageSettings();
     startNetChecksSettings();
     startDozzlePanel();
     startAgentKeyPanel();

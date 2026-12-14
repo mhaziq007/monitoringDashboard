@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 import main
 
 FRONTEND = pathlib.Path(__file__).resolve().parent.parent / "frontend"
-PAGES = sorted(FRONTEND.glob("*.html"))
+# The public status page (status.html) is not the app: it links no manifest,
+# which behind a sign-in proxy would ask for a sign-in.
+PAGES = sorted(p for p in FRONTEND.glob("*.html") if p.name != "status.html")
 
 
 def png_size(path):

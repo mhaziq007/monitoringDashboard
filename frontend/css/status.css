@@ -1,0 +1,42 @@
+/* The family status page (status.html): its own small sheet, so the page
+   needs nothing but tokens.css and base.css besides. */
+.status-page { min-height: 100vh; background: var(--bg); }
+.sp { width: min(100% - 32px, 640px); margin: 0 auto; padding: 56px 0 40px; }
+.sp__title { font-size: var(--t-24); font-weight: 650; letter-spacing: -0.01em; }
+.sp__summary { margin-top: 6px; font-size: var(--t-14); color: var(--fg-muted); }
+.sp__summary[data-tone='ok'] { color: var(--ok); }
+.sp__summary[data-tone='warn'] { color: var(--warn); }
+.sp__summary[data-tone='crit'] { color: var(--crit); }
+.sp__list {
+    display: grid;
+    margin: 28px 0 0;
+    padding: 0;
+    list-style: none;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+}
+.sp__item {
+    display: grid;
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    grid-template-areas: "dot name state" ". week pct";
+    gap: 6px 12px;
+    align-items: center;
+    padding: 14px 18px;
+}
+.sp__item + .sp__item { border-top: 1px solid var(--border-subtle); }
+.sp__dot { grid-area: dot; width: 9px; height: 9px; border-radius: 50%; background: var(--fg-faint); }
+.sp__item[data-state='up'] .sp__dot { background: var(--ok); }
+.sp__item[data-state='down'] .sp__dot { background: var(--crit); box-shadow: 0 0 0 4px var(--crit-line); }
+.sp__name { grid-area: name; font-weight: 600; font-size: var(--t-14); overflow-wrap: anywhere; }
+.sp__state { grid-area: state; font-size: var(--t-13); color: var(--fg-muted); }
+.sp__item[data-state='up'] .sp__state { color: var(--ok); }
+.sp__item[data-state='down'] .sp__state { color: var(--crit); font-weight: 600; }
+.sp__week { grid-area: week; display: flex; gap: 3px; }
+.sp__week i { flex: 1; max-width: 46px; height: 8px; border-radius: 2px; background: var(--surface-3); }
+.sp__week i[data-level='full'] { background: var(--ok); }
+.sp__week i[data-level='most'] { background: var(--warn); }
+.sp__week i[data-level='poor'] { background: var(--crit); }
+.sp__pct { grid-area: pct; font-size: var(--t-11); color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+.sp__missing { margin-top: 28px; color: var(--fg-muted); }
+.sp__foot { margin-top: 14px; font-size: var(--t-11); color: var(--fg-faint); text-align: center; }

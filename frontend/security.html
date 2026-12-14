@@ -40,6 +40,7 @@
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
             <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
+            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
             <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
             <a class="nav__link is-active" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
@@ -135,6 +136,39 @@
                 <p class="field__hint" id="geo-credit"></p>
             </div>
         </div>
+    </section>
+
+    <!-- Sign-ins at Authelia, from its metrics (js/authelia-panel.js). -->
+    <section data-admin aria-labelledby="au-title" id="au-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="au-title">Sign-ins at Authelia</h2>
+                <p class="section-head__sub backup__status" id="au-status">Loading…</p>
+            </div>
+            <div class="section-head__tools">
+                <div class="segmented" id="au-range">
+                    <button type="button" class="is-active" data-range="24h">24 hours</button>
+                    <button type="button" data-range="7d">7 days</button>
+                    <button type="button" data-range="30d">30 days</button>
+                </div>
+                <a class="btn btn--quiet btn--small" href="settings.html#authelia">Settings</a>
+            </div>
+        </div>
+        <div class="fleet au-stats" id="au-stats"></div>
+        <div class="panel au-chart">
+            <div class="panel__head">
+                <div>
+                    <div class="panel__title" id="au-chart-title">Sign-ins per hour</div>
+                    <div class="panel__sub">First factor (user name and password)</div>
+                </div>
+                <div class="au-legend"><span class="legend__item"><i style="background: var(--ok)"></i>Signed in</span><span class="legend__item"><i style="background: var(--crit)"></i>Failed</span><span class="legend__item"><i style="background: var(--warn)"></i>Banned</span></div>
+            </div>
+            <div class="au-bars" id="au-bars" role="img"></div>
+            <div class="cs-axis"><span id="au-axis-start"></span><span>now</span></div>
+        </div>
+        <p class="field__hint health-hint">From Authelia's metrics, every minute; each minute's count is kept for 30 days,
+            so an Authelia restart loses nothing. They hold no user names or addresses. Alerts: 10 or more failed
+            sign-ins within 15 minutes (Settings sets how many).</p>
     </section>
 
     <!-- CrowdSec's bans, read from its local API with a bouncer key (js/crowdsec-panel.js). -->
