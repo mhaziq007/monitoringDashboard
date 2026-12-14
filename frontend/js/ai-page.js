@@ -10,7 +10,8 @@ import { getJson } from './api.js';
 import { ago, bytes, esc } from './format.js';
 import { isAdmin } from './role.js';
 import { mountStar } from './tailnet-graph.js';
-import { gpuBody, gpuSlowdown, gpuVersions } from './gpu.js';
+import { GPU_CHART, GPU_LEGEND, gpuBody, gpuSlowdown, gpuVersions } from './gpu.js';
+import { createTrendChart } from './charts.js';
 import { setModels, startChat } from './chat.js';
 
 const $ = (id) => document.getElementById(id);
@@ -160,6 +161,76 @@ function renderRequests(data, now) {
         </table>`;
 }
 
+// Model colours in the tokens chart, in order; "other" is grey.
+const MODEL_COLORS = ['--m-cpu', '--m-gpu', '--m-disk', '--m-power', '--m-ram'];
+
+function renderUsage(usage) {
+    const days = usage?.days || [];
+    $('omni-usage-part').hidden = !days.length;
+    if (!days.length) return;
+    const total = days.reduce((sum, d) => sum + d.tokens, 0);
+    const cost = days.reduce((sum, d) => sum + (d.cost || 0), 0);
+    $('omni-usage-note').textContent = `${compact(total)} tokens in ${days.length} days${
+        cost >= 0.01 ? ` · $${cost.toFixed(2)}` : ''}`;
+    const peak = Math.max(1, ...days.map((d) => d.tokens));
+    const colour = (i) => `var(${MODEL_COLORS[i % MODEL_COLORS.length]})`;
+    $('omni-usage').setAttribute('aria-label', `Tokens per day for the last ${days.length} days`);
+    $('omni-usage').innerHTML = days.map((d, i) => {
+        const parts = [...usage.models.map((m, k) => [m, d.models[m] || 0, colour(k)]), ['Other', d.other, 'var(--fg-faint)']]
+            .filter(([, v]) => v > 0);
+        const when = new Date(`${d.date}T12:00:00`);
+        const title = [`${when.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: `
+            + `${compact(d.tokens)} tokens, ${n(d.requests)} request${d.requests === 1 ? '' : 's'}`,
+        ...parts.map(([m, v]) => `${m}: ${compact(v)}`)].join('\n');
+        return `
+            <div class="ai-usage__day" title="${esc(title)}">
+                <div class="ai-usage__bar" style="height:${(d.tokens / peak) * 100}%">${parts.map(([, v, c]) =>
+                    `<i style="flex:${v};background:${c}"></i>`).join('')}</div>
+                <span class="ai-usage__date">${(days.length - 1 - i) % 2 ? '' : when.getDate()}</span>
+            </div>`;
+    }).join('');
+    $('omni-usage-legend').innerHTML = [...usage.models.map((m, k) => [m, colour(k)]), ['Other', 'var(--fg-faint)']]
+        .filter(([m]) => m !== 'Other' || days.some((d) => d.other > 0))
+        .map(([m, c]) => `<li><i style="background:${c}"></i>${esc(m)}</li>`).join('');
+}
+
+function untilText(seconds) {
+    if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+    if (seconds < 86400) return `${Math.round(seconds / 3600)} h`;
+    return `${Math.round(seconds / 86400)} d`;
+}
+
+function renderQuotas(quotas, now) {
+    const list = quotas || [];
+    $('omni-quotas-part').hidden = !list.length;
+    if (!list.length) return;
+    const low = list.flatMap((q) => q.windows).filter((w) => w.left !== null && w.left < 10 && !w.unlimited).length;
+    $('omni-quotas-note').textContent = low ? `${low} nearly used` : `${plural(list.length, 'account')}`;
+    $('omni-quotas-note').dataset.tone = low ? 'warn' : '';
+    $('omni-quotas').innerHTML = list.map((q) => `
+        <div class="ai-quota">
+            <div class="ai-quota__head"><b>${esc(q.label)}${q.account ? ` ${q.account}` : ''}</b>${
+                q.plan ? `<span>${esc(q.plan)} plan</span>` : ''}</div>
+            ${q.windows.map((w) => {
+                if (w.credits) {
+                    return `<div class="ai-quota__row"><span>${esc(w.name)}</span><span class="ai-quota__val">${
+                        w.remaining != null ? `${w.remaining.toLocaleString(undefined, { maximumFractionDigits: 2 })} left` : '—'}</span></div>`;
+                }
+                const left = w.unlimited ? 100 : w.left;
+                const tone = left == null ? '' : left < 10 ? 'crit' : left < 30 ? 'warn' : 'ok';
+                const counts = w.total && !w.unlimited ? ` · ${n(Math.max(0, w.total - (w.used || 0)))} of ${n(w.total)}` : '';
+                return `
+                    <div class="ai-quota__row">
+                        <span>${esc(w.name)}</span>
+                        <span class="ai-quota__val"${tone && tone !== 'ok' ? ` data-tone="${tone}"` : ''}>${
+                            w.unlimited ? 'unlimited' : left == null ? '—' : `${Math.round(left)}% left${counts}`}</span>
+                    </div>
+                    ${w.unlimited || left == null ? '' : `<div class="meter"><i class="meter__fill" data-tone="${tone}" style="width:${left}%"></i></div>`}
+                    ${w.reset_at ? `<div class="ai-quota__reset">resets in ${untilText(w.reset_at - now)}</div>` : ''}`;
+            }).join('')}
+        </div>`).join('');
+}
+
 async function loadOmni() {
     let data;
     try {
@@ -194,6 +265,9 @@ async function loadOmni() {
         renderMap(providers, now);
         renderRequests(data, now);
     }
+    renderUsage(data.usage);
+    renderQuotas(data.quotas, now);
+    $('omni-more').hidden = $('omni-usage-part').hidden && $('omni-quotas-part').hidden;
 }
 
 // --- Open WebUI and the chat ------------------------------------------------------------
@@ -233,22 +307,63 @@ function seen(device) {
     gpuNodes.set(device.hostname, { ...device, seen_at: Date.now() / 1000 - (device.age || 0) });
 }
 
+const gpuCards = new Map();      // hostname -> { el, chart }
+const GPU_HISTORY_EVERY = 5 * 60000;
+
+function gpuCard(hostname) {
+    const el = document.createElement('article');
+    el.className = 'app-box__part ai-gpu__card';
+    el.innerHTML = `
+        <div class="ai-part-head">
+            <h3 class="app-box__subtitle">${esc(hostname)}</h3>
+            <span class="app-box__note" data-r="name"></span>
+        </div>
+        <p class="backup__status" data-tone="warn" data-r="offline" hidden></p>
+        <div data-r="body"></div>
+        <div class="mini ai-gpu__history">
+            <div class="mini__label">Last 24 hours ${GPU_LEGEND}</div>
+            <div class="trend__body mini__body">
+                <canvas class="trend__canvas"></canvas><div class="trend__tip"></div>
+            </div>
+        </div>`;
+    const chart = createTrendChart(el.querySelector('canvas'), el.querySelector('.trend__tip'), GPU_CHART);
+    const card = { el, chart };
+    gpuCards.set(hostname, card);
+    loadGpuHistory(hostname);
+    return card;
+}
+
+async function loadGpuHistory(hostname) {
+    try {
+        const data = await getJson(`/api/devices/${encodeURIComponent(hostname)}/history?range=24h`);
+        gpuCards.get(hostname)?.chart.setData(data, '24h');
+    } catch (err) {
+        console.error(`GPU history for ${hostname} failed:`, err);
+    }
+}
+
 function renderGpus() {
     loaded.gpu = true;
     const now = Date.now() / 1000;
     const list = [...gpuNodes.values()].sort((a, b) => a.hostname.localeCompare(b.hostname));
-    $('gpu-cards').innerHTML = list.map((d) => {
+    const root = $('gpu-cards');
+    for (const [host, card] of gpuCards) {
+        if (!gpuNodes.has(host)) {
+            card.el.remove();
+            gpuCards.delete(host);
+        }
+    }
+    list.forEach((d) => {
+        const card = gpuCards.get(d.hostname) || gpuCard(d.hostname);
         const offline = now - d.seen_at >= OFFLINE_AFTER;
-        return `
-            <article class="app-box__part ai-gpu__card"${offline ? ' data-offline="true"' : ''}>
-                <div class="ai-part-head">
-                    <h3 class="app-box__subtitle">${esc(d.hostname)}</h3>
-                    <span class="app-box__note">${esc([d.gpu.name, gpuVersions(d.gpu)].filter(Boolean).join(' · '))}</span>
-                </div>
-                ${offline ? `<p class="backup__status" data-tone="warn">Offline: last report ${ago(now - d.seen_at)}</p>` : ''}
-                ${gpuBody(d.gpu)}
-            </article>`;
-    }).join('');
+        const r = (name) => card.el.querySelector(`[data-r="${name}"]`);
+        card.el.dataset.offline = String(offline);
+        r('name').textContent = [d.gpu.name, gpuVersions(d.gpu)].filter(Boolean).join(' · ');
+        r('offline').hidden = !offline;
+        r('offline').textContent = offline ? `Offline: last report ${ago(now - d.seen_at)}` : '';
+        r('body').innerHTML = gpuBody(d.gpu);
+        root.append(card.el);                  // in name order
+    });
     const first = list[0];
     const status = $('gpu-status');
     if (first) {
@@ -324,6 +439,7 @@ async function start() {
     setInterval(loadOmni, 30000);
     setInterval(loadOllama, 30000);
     setInterval(loadOwui, 5 * 60000);
+    setInterval(() => gpuCards.forEach((_, host) => loadGpuHistory(host)), GPU_HISTORY_EVERY);
     connectStream({
         init: (list) => {
             gpuNodes.clear();

@@ -54,7 +54,7 @@ def test_reports_need_the_agent_key(client):
 def test_forgetting_a_node_drops_it_and_its_history(client):
     assert client.delete("/api/devices/nas").status_code == 404
     report(client, "nas")
-    db("INSERT INTO node_log VALUES ('nas', ?, 1, 2, 3, 4)", (time.time(),))
+    db("INSERT INTO node_log (hostname, timestamp, cpu, mem, net_down, net_up) VALUES ('nas', ?, 1, 2, 3, 4)", (time.time(),))
     assert client.delete("/api/devices/nas").status_code == 200
     assert "nas" not in client.get("/api/devices").json()
     assert db("SELECT COUNT(*) FROM node_log WHERE hostname = 'nas'") == [(0,)]
@@ -76,11 +76,26 @@ def test_disk_alert_settings_validate_and_persist(client):
 def test_device_history_is_bucketed_by_range(client):
     now = time.time()
     start = (int(now) // 300) * 300 - 3000           # well inside the 24 h window
-    db("INSERT INTO node_log VALUES ('nas', ?, 10, 50, 100, 10)", (start + 10,))
-    db("INSERT INTO node_log VALUES ('nas', ?, 30, 50, 300, 30)", (start + 70,))
-    db("INSERT INTO node_log VALUES ('pc', ?, 99, 99, 9, 9)", (start + 10,))
+    db("INSERT INTO node_log (hostname, timestamp, cpu, mem, net_down, net_up) VALUES ('nas', ?, 10, 50, 100, 10)", (start + 10,))
+    db("INSERT INTO node_log (hostname, timestamp, cpu, mem, net_down, net_up) VALUES ('nas', ?, 30, 50, 300, 30)", (start + 70,))
+    db("INSERT INTO node_log (hostname, timestamp, cpu, mem, net_down, net_up) VALUES ('pc', ?, 99, 99, 9, 9)", (start + 10,))
     points = client.get("/api/devices/nas/history?range=24h").json()
     assert points == [{"time": start, "cpu": 20.0, "mem": 50.0, "net_down": 200.0, "net_up": 20.0}]
+
+
+def test_device_history_carries_the_gpu_where_there_is_one(client):
+    start = (int(time.time()) // 300) * 300 - 3000
+    db("INSERT INTO node_log VALUES ('drogon', ?, 10, 50, 100, 10, 40, 70, 60)", (start + 10,))
+    db("INSERT INTO node_log VALUES ('drogon', ?, 30, 50, 300, 30, 60, 72, 64)", (start + 70,))
+    points = client.get("/api/devices/drogon/history?range=24h").json()
+    assert points == [{"time": start, "cpu": 20.0, "mem": 50.0, "net_down": 200.0, "net_up": 20.0,
+                       "gpu": 50.0, "vram": 71.0, "gpu_temp": 62.0}]
+
+
+def test_the_gpu_is_recorded_as_load_vram_share_and_temperature():
+    assert main.gpu_load({"gpu": {"utilization": 41, "mem_used": 3e9, "mem_total": 12e9, "temp": 66}}) == (41, 25.0, 66)
+    assert main.gpu_load({}) == (None, None, None)
+    assert main.gpu_load({"gpu": {"utilization": None, "mem_total": 0, "temp": True}}) == (None, None, None)
 
 
 def test_older_databases_gain_the_fleet_columns(tmp_path, monkeypatch):
@@ -96,6 +111,8 @@ def test_older_databases_gain_the_fleet_columns(tmp_path, monkeypatch):
     token = c.post("/api/auth/register", json={"username": "tester", "password": "secret-1234"}).json()["token"]
     points = c.get("/api/power-history?range=24h", headers={"Authorization": f"Bearer {token}"}).json()
     assert points[0]["power"] == 42 and points[0]["cpu"] is None and points[0]["net_up"] is None
+    cols = [r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(node_log)")]
+    assert cols[-3:] == ["gpu", "vram", "gpu_temp"]
 
 
 def test_service_uptime_has_48_slots_with_gaps(client):

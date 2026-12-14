@@ -42,16 +42,26 @@ async def get_omniroute(current_user: str = Depends(main.get_current_user)):
     admin, names = _admin(current_user), _names(current_user, settings)
     now = time.time()
     out = {"status": status.public(), "names": names, "now": now, "providers": None, "requests": None,
+           "usage": None, "quotas": None,
            "url": settings["url"] if admin and omniroute.ready(settings) else ""}
     if data:
         out["providers"] = omniroute.providers(data, now)
         if names:
             out["requests"] = [r if admin else {**r, "error": ""} for r in data["requests"]]
+    slow = status.slow if data else None
+    if slow:
+        usage = slow.get("usage")
+        if usage and not names:           # the days' totals, without which models
+            usage = {"models": [], "days": [{**d, "models": {}, "other": d["tokens"]} for d in usage["days"]]}
+        out["usage"] = usage
+        out["quotas"] = slow.get("quotas")
+        out["slow_at"] = status.slow_at
+        out["slow_errors"] = slow.get("errors", []) if admin else []
     return out
 
 
 def _omniroute_fields(payload: dict) -> dict:
-    return _fields(payload, "OmniRoute", "token", modes=("alerts",), shown=("names",))
+    return _fields(payload, "OmniRoute", "token", modes=("alerts", "quota_alerts"), shown=("names",))
 
 
 @router.get("/api/settings/omniroute")
@@ -64,7 +74,7 @@ async def set_omniroute_settings(payload: dict, request: Request, current_user: 
     """{"enabled", "url", "token", "alerts", "names"}: the fields present change."""
     return await _save(omniroute, main._omniroute_settings_lock, _omniroute_fields(payload), request, current_user,
                        "omniroute_changed", main.poll_omniroute,
-                       {"alerts": "provider alerts", "names": "who sees requests"})
+                       {"alerts": "provider alerts", "names": "who sees requests", "quota_alerts": "quota alerts"})
 
 
 @router.post("/api/omniroute/test")

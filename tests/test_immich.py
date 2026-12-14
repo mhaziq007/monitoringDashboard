@@ -38,6 +38,13 @@ class FakeImmich:
                        {"name": "smartSearch", "isPaused": False,
                         "statistics": {"active": 0, "waiting": 0, "delayed": 0, "failed": 0, "paused": 0, "completed": 3}},
                        {"name": "somethingNew", "isPaused": False, "statistics": {}}]
+        self.memory_read = True    # the key may read memories
+        self.memories = [
+            {"id": "m1", "type": "on_this_day", "data": {"year": 2023}, "assets": [asset(5), asset(6)]},
+            {"id": "m2", "type": "on_this_day", "data": {"year": 2019},
+             "assets": [asset(7), asset(8, visibility="archive")]},
+            {"id": "m3", "type": "birthday", "data": {"year": 2020, "personName": "Sam"}, "assets": [asset(9)]},
+        ]
         self.requests = []
         self.bodies = []
         fake = self
@@ -77,6 +84,10 @@ class FakeImmich:
                                             for q in fake.queues})
                 if path == "/api/search/random":
                     return self.reply(200, fake.assets)
+                if path == "/api/memories":
+                    if not fake.memory_read:
+                        return self.reply(403, {"message": "Missing required permission: memory.read"})
+                    return self.reply(200, fake.memories)
                 if path.startswith("/api/assets/") and path.endswith("/thumbnail"):
                     return self.reply(200, JPEG, "image/jpeg")
                 return self.reply(404, {"message": "Not Found"})
@@ -287,3 +298,40 @@ def test_a_queue_with_jobs_waiting_and_none_running_alerts_after_half_an_hour():
     assert kind == "resolved" and alert["resolved_title"] == "Immich: Face detection is moving again"
     assert poll(300 + immich.STUCK_AFTER, 0, 10, paused=True) == []         # paused on purpose
     assert poll(400 + 3 * immich.STUCK_AFTER, 0, 10, paused=True) == []
+
+
+# --- On this day ------------------------------------------------------------------------
+
+def test_on_this_day_comes_from_immichs_memories(c, fake):
+    configure(c, fake)
+    data = c.get("/api/immich").json()
+    asked = [p for p in fake.requests if p.startswith("/api/memories")]
+    assert len(asked) == 1 and "type=on_this_day" in asked[0] and "for=" in asked[0]
+    assert [(m["year"], [p["id"] for p in m["photos"]]) for m in data["memories"]] == [
+        (2023, [IDS[5], IDS[6]]), (2019, [IDS[7]])]          # newest first, archived and birthdays left out
+    assert data["memories"][0]["photos"][0]["place"] == "Lahore, Pakistan"
+    # Memory photos may be fetched, small or large; the rest of the library still may not.
+    small = c.get(f"/api/immich/photos/{IDS[5]}?size=thumbnail")
+    assert small.status_code == 200 and fake.requests[-1].endswith("/thumbnail?size=thumbnail")
+    assert c.get(f"/api/immich/photos/{IDS[8]}").status_code == 404
+    assert c.get(f"/api/immich/photos/{IDS[5]}?size=original").status_code == 422
+    # Read hourly, not on every poll.
+    asyncio.run(main.poll_immich())
+    assert len([p for p in fake.requests if p.startswith("/api/memories")]) == 1
+
+
+def test_on_this_day_follows_who_sees_photos_and_says_when_the_key_cannot(c, fake):
+    fake.memory_read = False
+    configure(c, fake)
+    data = c.get("/api/immich").json()
+    assert data["memories"] is None and "memory.read" in data["memories_note"]
+    assert data["library"] is not None                       # the rest still works
+    fake.memory_read = True
+    main.immich_status.memories_at = 0
+    asyncio.run(main.poll_immich())
+    v = viewer(c)
+    seen = c.get("/api/immich", headers=v).json()
+    assert seen["memories"] is None and seen["memories_note"] == ""
+    assert c.get(f"/api/immich/photos/{IDS[5]}", headers=v).status_code == 404
+    c.put("/api/settings/immich", json={"photos": "everyone"})
+    assert len(c.get("/api/immich", headers=v).json()["memories"]) == 2

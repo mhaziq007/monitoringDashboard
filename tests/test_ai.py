@@ -66,7 +66,24 @@ class Fake:
                                                             "quantization_level": "Q4_K_M"}},
                        {"name": "qwen3:32b", "size": 22_000_000_000, "size_vram": 11_000_000_000,
                         "details": {"parameter_size": "32.8B"}}]
+        self.analytics = {
+            "dailyTrend": [{"date": f"2026-12-{d:02d}", "requests": d, "promptTokens": d * 900, "completionTokens": d * 100,
+                            "totalTokens": d * 1000, "cost": d * 0.01} for d in range(1, 16)],
+            "dailyByModel": [{"date": f"2026-12-{d:02d}", "meta/muse-ember": d * 600, "llama3.2:3b": d * 300,
+                              "tiny": d * 100} for d in range(1, 16)],
+            "modelNames": ["meta/muse-ember", "llama3.2:3b", "tiny"],
+        }
+        self.limits = {"caches": {
+            "c1": {"quotas": {"daily": {"used": 46, "total": 50, "resetAt": iso(-3600)},
+                              "credits": {"isCredits": True, "remaining": 4.2}}, "plan": "free",
+                   "fetchedAt": iso(60)},
+            "c3": {"quotas": {"rpd": {"remainingPercentage": 55, "resetAt": iso(-7200)}}, "plan": None,
+                   "fetchedAt": iso(60)},
+            "c5": {"quotas": {"daily": {"used": 0, "total": 10}}, "fetchedAt": iso(60)},   # switched off
+            "gone": {"quotas": {"daily": {"used": 0, "total": 10}}, "fetchedAt": iso(60)},
+        }}
         self.chats = []
+        self.asked = []
         self.chat_reply = ["Hello", " there", "!"]
         fake = self
 
@@ -81,6 +98,7 @@ class Fake:
 
             def do_GET(self):
                 path, _, query = self.path.partition("?")
+                fake.asked.append(path)
                 if path.startswith("/omni/"):
                     if self.headers.get("Authorization") != f"Bearer {OMNI_TOKEN}":
                         return self.reply(401, {"error": {"message": "Invalid or expired access token"}})
@@ -92,6 +110,11 @@ class Fake:
                     if route == "/api/usage/call-logs":
                         assert "excludeTests=1" in query
                         return self.reply(200, fake.logs)
+                    if route == "/api/usage/analytics":
+                        assert query == "range=30d"
+                        return self.reply(200, fake.analytics)
+                    if route == "/api/usage/provider-limits":
+                        return self.reply(200, fake.limits)
                 if path == "/owui/api/version":
                     return self.reply(200, {"version": "0.9.1", "deployment_id": ""})
                 if path == "/owui/api/models":
@@ -175,6 +198,10 @@ def put(c, name, body):
     r = c.put(f"/api/settings/{name}", json=body)
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def fake_paths(fake):
+    return [p.rsplit("/", 1)[-1] for p in fake.asked]
 
 
 def setup_all(c, fake):
@@ -432,3 +459,54 @@ def test_a_gpu_slowing_from_heat_alerts_after_ten_minutes_but_a_power_cap_does_n
     assert "thermal (hardware), at 87°C" in events[0][1]["message"]
     assert [k for k, _ in engine.check_gpu_slowdown(later + 5, node(["power cap"], later + 5))] == ["resolved"]
     assert engine.check_gpu_slowdown(later, {"old": {"last_seen": later, "gpu": {"temp": 99.0}}}) == []
+
+
+
+# --- OmniRoute's token usage and quotas ------------------------------------------------------
+
+def test_tokens_per_day_split_over_the_busiest_models(c, fake, monkeypatch):
+    monkeypatch.setattr(omniroute, "USAGE_MODELS", 2)
+    setup_all(c, fake)
+    usage = c.get("/api/omniroute").json()["usage"]
+    assert usage["models"] == ["meta/muse-ember", "llama3.2:3b"]
+    assert len(usage["days"]) == omniroute.USAGE_DAYS and usage["days"][-1]["date"] == "2026-12-15"
+    last = usage["days"][-1]
+    assert last["tokens"] == 15000 and last["models"] == {"meta/muse-ember": 9000, "llama3.2:3b": 4500}
+    assert last["other"] == 1500 and last["cost"] == 0.15
+    seen = c.get("/api/omniroute", headers=viewer(c)).json()["usage"]      # totals, no model names
+    assert seen["models"] == [] and seen["days"][-1]["other"] == 15000 and "muse" not in json.dumps(seen)
+
+
+def test_quotas_per_connection_without_the_account(c, fake):
+    setup_all(c, fake)
+    quotas = c.get("/api/omniroute").json()["quotas"]
+    assert [(q["label"], q["plan"]) for q in quotas] == [("OpenRouter", "free"), ("Gemini", "")]   # lowest first
+    daily, credits = quotas[0]["windows"]
+    assert (daily["left"], daily["used"], daily["total"]) == (8.0, 46, 50) and daily["reset_at"] > time.time()
+    assert credits["credits"] and credits["left"] is None and credits["remaining"] == 4.2
+    assert quotas[1]["windows"][0]["left"] == 55
+    assert "someone@example.com" not in json.dumps(quotas)
+
+
+def test_a_quota_nearly_used_alerts_quietly_by_default_and_ends_when_it_resets(c, fake):
+    setup_all(c, fake)
+    key = "omniroute:quota:c1:daily"
+    alert = main.alert_engine.active[key]
+    assert alert["title"] == "OmniRoute: OpenRouter daily quota nearly used" and key in main.alert_engine.quiet_keys
+    assert "8% left, resets in" in alert["message"]
+    fake.limits["caches"]["c1"]["quotas"]["daily"]["used"] = 5
+    main.omniroute_status.slow_at = 0
+    asyncio.run(main.poll_omniroute())
+    assert key not in main.alert_engine.active
+    put(c, "omniroute", {"quota_alerts": "off"})
+    fake.limits["caches"]["c1"]["quotas"]["daily"]["used"] = 50
+    main.omniroute_status.slow_at = 0
+    asyncio.run(main.poll_omniroute())
+    assert key not in main.alert_engine.active
+
+
+def test_usage_and_quotas_are_read_every_ten_minutes(c, fake):
+    setup_all(c, fake)
+    asked = len([p for p in fake_paths(fake) if p == "analytics"])
+    asyncio.run(main.poll_omniroute())
+    assert len([p for p in fake_paths(fake) if p == "analytics"]) == asked

@@ -75,3 +75,22 @@ export function gpuBody(gpu) {
         ${slow ? `<p class="gpu-slow"${slow[0] ? ` data-tone="${slow[0]}"` : ''}>${esc(slow[1])}</p>` : ''}
         ${list}`;
 }
+
+/** A GPU's history chart (createTrendChart): load and VRAM in percent, the
+    temperature in °C, on one 0 to 100 scale. */
+export const GPU_CHART = {
+    series: [
+        { key: 'gpu', label: 'Load', color: '--m-gpu' },
+        { key: 'vram', label: 'VRAM', color: '--m-vram' },
+        { key: 'gpu_temp', label: 'Temp', color: '--m-power', readout: (v) => `${v.toFixed(0)}°C` },
+    ],
+    axis: (v) => `${Math.round(v)}`,
+    readout: (v) => `${v.toFixed(0)}%`,
+    minPeak: 10,
+    max: 100,
+};
+
+/** The chart's legend: what each line is. */
+export const GPU_LEGEND = '<span class="legend__item"><i style="background: var(--m-gpu)"></i>Load</span>'
+    + '<span class="legend__item"><i style="background: var(--m-vram)"></i>VRAM</span>'
+    + '<span class="legend__item"><i style="background: var(--m-power)"></i>°C</span>';

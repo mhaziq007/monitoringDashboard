@@ -432,7 +432,9 @@ alert, just not under a node.
 In Immich, open **Account settings → API keys** and make a key. An admin's key
 shows the whole library and the job queues; give it at least
 `server.storage`, `server.statistics`, `queue.read`, `asset.read`,
-`asset.view` and `asset.statistics` (or all permissions). Then, under
+`asset.view`, `asset.statistics` and `memory.read` (or all permissions).
+`memory.read` is only for "On this day": Immich's memories of that key's
+owner for today's date. Without it the rest works and the page says so. Then, under
 **Settings → Immich**, enter the address you open Immich at (e.g.
 `http://192.168.0.10:2283`), paste the key, test and save.
 

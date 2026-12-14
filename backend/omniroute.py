@@ -20,8 +20,14 @@ A provider is drawn in error when its connections are all failing or its last
 request failed; active when a request is in flight or one finished in the
 last 2 minutes; recent within the hour; idle otherwise.
 
+Every 10 minutes also: GET /api/usage/analytics?range=30d (tokens per day,
+and per model) and GET /api/usage/provider-limits (each connection's quota
+windows: how much is left and when it resets).
+
 Told: a provider in error for 15 minutes (one alert each, until it has worked
-again for 10), and OmniRoute refusing the token. Down is its service probe's job.
+again for 10), a quota window under 10% left (until it is back over 20% or
+resets; "quota_alerts", the Alerts page only by default), and OmniRoute
+refusing the token. Down is its service probe's job.
 """
 
 from datetime import datetime, timezone
@@ -30,6 +36,11 @@ from typing import Dict, List, Optional
 from apiclient import ApiError, Reading, as_int, call, load_settings, save_settings  # noqa: F401
 
 POLL_EVERY = 30
+SLOW_EVERY = 600           # token usage and quotas: every 10 minutes
+USAGE_DAYS = 14            # days of tokens per day kept
+USAGE_MODELS = 5           # models named in the chart; the rest are "other"
+QUOTA_LOW = 10             # % left of a quota window that counts as running out
+QUOTA_CLEAR = 20           # % left at which that ends
 REFUSED_AFTER = 600
 FAILING_AFTER = 900
 CLEAR_AFTER = 600
@@ -40,7 +51,8 @@ REQUESTS_SHOWN = 20
 PROVIDERS_SHOWN = 24
 
 SETTINGS_KEY = "omniroute"
-DEFAULT_SETTINGS = {"enabled": False, "url": "", "token": "", "alerts": "notify", "names": "admins"}
+DEFAULT_SETTINGS = {"enabled": False, "url": "", "token": "", "alerts": "notify", "names": "admins",
+                    "quota_alerts": "quiet"}
 
 CONNECTED = {"active", "success", "unknown"}
 ERRORED = {"error", "expired", "unavailable", "prefix_shadowed"}
@@ -70,7 +82,7 @@ def write_settings(db_path: str, settings: dict):
 
 def public_settings(settings: dict) -> dict:
     return {"enabled": settings["enabled"], "url": settings["url"], "has_token": bool(settings["token"]),
-            "alerts": settings["alerts"], "names": settings["names"]}
+            "alerts": settings["alerts"], "names": settings["names"], "quota_alerts": settings["quota_alerts"]}
 
 
 def ready(settings: dict) -> bool:
@@ -173,10 +185,13 @@ def fetch(url: str, token: str) -> dict:
     logs = logs if isinstance(logs, list) else []
 
     connections: Dict[str, List[dict]] = {}
+    owners: Dict[str, str] = {}          # connection id -> provider, for the quotas
     for c in conns["connections"]:
         if isinstance(c, dict) and _pid(c.get("provider")):
             connections.setdefault(_pid(c.get("provider")), []).append(
                 {k: c.get(k) for k in ("isActive", "testStatus", "rateLimitedUntil")})
+            if c.get("id") is not None and c.get("isActive") is not False:
+                owners[str(c["id"])[:80]] = _pid(c.get("provider"))
     requests = [r for r in (parse_request(x) for x in logs if isinstance(x, dict)) if r][:REQUESTS_SHOWN]
     stats = {}
     for name, m in metrics.items():
@@ -187,9 +202,116 @@ def fetch(url: str, token: str) -> dict:
                 "last_error_at": _when(m.get("lastErrorAt")), "last_status": as_int(m.get("lastStatus")),
                 "last_error_status": as_int(m.get("lastErrorStatus")),
             }
-    return {"connections": connections, "stats": stats, "requests": requests,
+    return {"connections": connections, "stats": stats, "requests": requests, "owners": owners,
             "in_flight": sorted({r["provider"] for r in requests if r["state"] == "active"}),
             "labels": {r["provider"]: r["provider_label"] for r in requests}}
+
+
+# --- Token usage and quotas, every 10 minutes ----------------------------------------
+
+def parse_usage(data) -> dict:
+    """GET /api/usage/analytics?range=30d: dailyTrend [{date, requests,
+    promptTokens, completionTokens, totalTokens, cost}] and dailyByModel
+    [{date, <model>: tokens, ...}]. The last USAGE_DAYS days, each with its
+    tokens split over the busiest models and "other"."""
+    if not isinstance(data, dict) or not isinstance(data.get("dailyTrend"), list):
+        raise ApiError("OmniRoute's answer was not its usage analytics", refused=True)
+    trend = [d for d in data["dailyTrend"] if isinstance(d, dict) and isinstance(d.get("date"), str)]
+    trend = sorted(trend, key=lambda d: d["date"])[-USAGE_DAYS:]
+    by_model = {d["date"]: d for d in data.get("dailyByModel") or [] if isinstance(d, dict) and "date" in d}
+    totals: Dict[str, float] = {}
+    for d in trend:
+        for model, tokens in by_model.get(d["date"], {}).items():
+            if model != "date" and _num(tokens):
+                totals[model] = totals.get(model, 0) + tokens
+    top = [m for m, _ in sorted(totals.items(), key=lambda kv: -kv[1])[:USAGE_MODELS]]
+    days = []
+    for d in trend:
+        row = by_model.get(d["date"], {})
+        split = {m: int(_num(row.get(m)) or 0) for m in top}
+        total = int(_num(d.get("totalTokens")) or 0)
+        days.append({"date": d["date"][:10], "requests": int(_num(d.get("requests")) or 0), "tokens": total,
+                     "in": int(_num(d.get("promptTokens")) or 0), "out": int(_num(d.get("completionTokens")) or 0),
+                     "cost": round(_num(d.get("cost")) or 0, 4),
+                     "models": split, "other": max(0, total - sum(split.values()))})
+    return {"days": days, "models": [m[:120] for m in top]}
+
+
+def _pct_left(q: dict) -> Optional[float]:
+    """As OmniRoute's getQuotaRemainingPercentage: unlimited is 100, else the
+    reported share left, else worked out from used and total."""
+    if q.get("unlimited") is True:
+        return 100.0
+    if _num(q.get("remainingPercentage")) is not None:
+        return max(0.0, min(100.0, _num(q["remainingPercentage"])))
+    used, total = _num(q.get("used")), _num(q.get("total"))
+    if not total:
+        return None
+    return max(0.0, min(100.0, round((total - (used or 0)) / total * 100, 1)))
+
+
+def parse_quotas(data, owners: Dict[str, str], now: float) -> List[dict]:
+    """GET /api/usage/provider-limits: {"caches": {connection id: {quotas:
+    {window: {used, total, remaining, remainingPercentage, resetAt,
+    unlimited}}, plan, fetchedAt, message}}}. One entry per connection
+    switched on, its provider named, its account not."""
+    caches = data.get("caches") if isinstance(data, dict) and isinstance(data.get("caches"), dict) else {}
+    out, seen = [], {}
+    for cid, entry in caches.items():
+        provider = owners.get(str(cid))
+        if not provider or not isinstance(entry, dict) or not isinstance(entry.get("quotas"), dict):
+            continue
+        seen[provider] = seen.get(provider, 0) + 1
+        windows = []
+        for name, q in list(entry["quotas"].items())[:12]:
+            if not isinstance(q, dict):
+                continue
+            reset = q.get("resetAt")
+            reset = _when(reset) if isinstance(reset, str) else (_num(reset) or 0) / 1000 or None
+            credits = q.get("isCredits") is True
+            windows.append({
+                "name": str(q.get("displayName") or name)[:60], "key": str(name)[:60],
+                "left": None if credits else _pct_left(q), "unlimited": q.get("unlimited") is True,
+                "used": _num(q.get("used")), "total": _num(q.get("total")),
+                "remaining": _num(q.get("remaining")), "credits": credits,
+                "reset_at": reset if reset and reset > now else None,
+            })
+        if windows:
+            plan = entry.get("plan")
+            plan = plan if isinstance(plan, str) else (plan.get("name") if isinstance(plan, dict) else "")
+            out.append({"id": str(cid)[:80], "provider": provider, "label": label(provider),
+                        "account": seen[provider], "plan": str(plan or "")[:40], "windows": windows,
+                        "fetched_at": _when(entry.get("fetchedAt"))})
+    multi = {p for p, n in seen.items() if n > 1}
+    for q in out:                    # "OpenRouter 2" only when there is more than one account
+        if q["provider"] not in multi:
+            q["account"] = None
+    return sorted(out, key=lambda q: (min((w["left"] for w in q["windows"] if w["left"] is not None),
+                                          default=100), q["label"]))
+
+
+def fetch_slow(url: str, token: str, owners: Dict[str, str], now: float) -> dict:
+    headers = {"Authorization": f"Bearer {token}"}
+    out = {"usage": None, "quotas": None, "errors": []}
+    try:
+        out["usage"] = parse_usage(call("OmniRoute", url, "/api/usage/analytics?range=30d", headers, timeout=30))
+    except ApiError as e:
+        out["errors"].append(f"usage: {e}")
+    try:
+        out["quotas"] = parse_quotas(call("OmniRoute", url, "/api/usage/provider-limits", headers), owners, now)
+    except ApiError as e:
+        out["errors"].append(f"quotas: {e}")
+    return out
+
+
+def low_quotas(quotas: Optional[List[dict]]) -> Dict[str, tuple]:
+    """Quota windows nearly used up: key -> (quota, window)."""
+    found = {}
+    for q in quotas or []:
+        for w in q["windows"]:
+            if w["left"] is not None and not w["unlimited"]:
+                found[f"{q['id']}:{w['key']}"] = (q, w)
+    return found
 
 
 def providers(data: dict, now: float) -> List[dict]:
@@ -233,11 +355,16 @@ class Status:
         self.configured = False
         self.reading = Reading()
         self.failing_since: Dict[str, float] = {}     # provider -> since when it is in error
+        self.slow: Optional[dict] = None              # usage and quotas (fetch_slow)
+        self.slow_at = 0.0
 
     def read(self, data: dict, now: float):
         self.reading.succeeded(data, now)
         failing = {p["id"] for p in providers(data, now) if p["state"] == "error"}
         self.failing_since = {p: self.failing_since.get(p, now) for p in failing}
+
+    def slow_due(self, now: float) -> bool:
+        return now - self.slow_at >= SLOW_EVERY
 
     @property
     def data(self) -> Optional[dict]:

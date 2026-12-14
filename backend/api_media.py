@@ -39,6 +39,9 @@ async def get_immich(current_user: str = Depends(main.get_current_user)):
         # Queues with jobs waiting and none running for as long as the alert waits.
         "stuck": [q["name"] for q in immich.stuck_queues(main.immich_status, time.time(), immich.STUCK_AFTER)],
         "photos": photos_allowed(current_user, settings),
+        # "On this day", to the same accounts as the photo frame.
+        "memories": main.immich_status.memories if photos_allowed(current_user, settings) else None,
+        "memories_note": main.immich_status.memories_error if admin else "",
         # Only admins are told where Immich is, for "Open in Immich".
         "url": settings["url"] if admin and immich.ready(settings) else "",
     }
@@ -61,21 +64,24 @@ async def next_photos(count: int = Query(6, ge=1, le=12), current_user: str = De
 
 
 @router.get("/api/immich/photos/{asset_id}")
-async def photo(asset_id: str, current_user: str = Depends(main.get_current_user)):
-    """A photo handed out by /api/immich/photos, as Immich's screen-sized
-    preview. Any other id is refused, so this cannot browse the library."""
+async def photo(asset_id: str, size: str = Query("preview", pattern="^(preview|thumbnail)$"),
+                current_user: str = Depends(main.get_current_user)):
+    """A photo handed out by /api/immich/photos or in today's memories, as
+    Immich's screen-sized preview (or its thumbnail). Any other id is refused,
+    so this cannot browse the library."""
     settings = await asyncio.to_thread(immich.read_settings, main.DB_PATH)
     status = main.immich_status
     if not photos_allowed(current_user, settings) or not immich.UUID.match(asset_id) \
             or not status.may_serve(asset_id):
         raise HTTPException(status_code=404, detail="No such photo")
-    image = status.cached_image(asset_id)
+    cached = f"{asset_id}:{size}"
+    image = status.cached_image(cached)
     if image is None:
         try:
-            image = await asyncio.to_thread(immich.fetch_preview, settings["url"], settings["key"], asset_id)
+            image = await asyncio.to_thread(immich.fetch_preview, settings["url"], settings["key"], asset_id, size)
         except immich.ImmichError as e:
             raise HTTPException(status_code=502, detail=f"Immich: {e}")
-        status.keep_image(asset_id, image)
+        status.keep_image(cached, image)
     data, kind = image
     return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=3600"})
 

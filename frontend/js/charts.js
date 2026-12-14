@@ -129,7 +129,7 @@ const GAP_STEPS = 2.5;
  * opts.series   [{ key, label, color }]: one line per entry, read from each
  *               point's `key`; a missing value breaks the line like a gap
  * opts.axis     value -> left-gutter label
- * opts.readout  value -> tooltip text
+ * opts.readout  value -> tooltip text (a series' own `readout` wins)
  * opts.minPeak  smallest top of the auto-scaled axis, so a quiet series is
  *               not magnified into noise
  * opts.max      the axis never goes above this (100 for percentages)
@@ -330,9 +330,11 @@ export function createTrendChart(canvas, tip, opts) {
         const p = points[index];
         const present = series.filter((s) => valueOf(p, s) !== null);
         // One series needs no key; with several, a swatch names each value.
+        // A series may carry its own readout (a temperature beside percentages).
+        const read = (s) => (s.readout || readout)(valueOf(p, s));
         const rows = series.length === 1
-            ? present.map((s) => `<b>${readout(valueOf(p, s))}</b>`)
-            : present.map((s) => `<i style="background:${cssVar(s.color)}"></i>${s.label} <b>${readout(valueOf(p, s))}</b>`);
+            ? present.map((s) => `<b>${read(s)}</b>`)
+            : present.map((s) => `<i style="background:${cssVar(s.color)}"></i>${s.label} <b>${read(s)}</b>`);
         tip.innerHTML = `${rows.join('<br>') || '<b>No data</b>'}<br><span>${fullLabel(p.time, range)}</span>`;
 
         const top = Math.max(0, ...present.map((s) => valueOf(p, s)));

@@ -8,7 +8,9 @@ Immich's address or key. Only photos this server has just picked at random
 can be fetched that way, so the endpoint cannot be used to browse the library.
 
 Random photos are asked for with Immich 3's search filter, on the timeline
-only: archived, hidden and locked photos never come up. The job queues need
+only: archived, hidden and locked photos never come up. "On this day" comes
+from Immich's own memories (GET /memories?for=<today>), hourly, and needs
+the key's memory.read permission; without it the rest still works. The job queues need
 an admin's key (GET /queues, or /jobs on older servers); with a key that
 cannot read them the page shows the rest and says so.
 
@@ -35,6 +37,9 @@ POOL_FRESH = 1800          # a pool older than this is refilled
 SERVED_KEEP = 200          # photo ids handed out recently, the only ones the image endpoint serves
 IMAGE_MAX = 12 * 1024 * 1024
 IMAGE_CACHE = 16           # previews kept in memory, so several tabs do not ask Immich again
+MEMORIES_EVERY = 3600      # "On this day" is read hourly (and when the date changes)
+MEMORY_PHOTOS = 8          # photos shown from each memory
+MEMORIES_SHOWN = 6         # memories (years) shown
 
 VISIBILITY = ("admins", "everyone", "off")   # who sees the photo frame
 DEFAULT_SETTINGS = {"enabled": False, "url": "", "key": "", "photos": "admins"}
@@ -249,10 +254,39 @@ def random_photos(url: str, key: str, count: int = POOL_SIZE) -> List[dict]:
     return photos
 
 
-def fetch_preview(url: str, key: str, asset_id: str):
+def fetch_memories(url: str, key: str, day: str) -> List[dict]:
+    """Immich's "On this day" for `day` (YYYY-MM-DD): GET /memories?for=<day>
+    &type=on_this_day, each with data.year and its assets. Needs the key's
+    memory.read permission; the memories are the key owner's."""
+    found = _call(url, key, f"/memories?for={day}&type=on_this_day")
+    out = []
+    for m in found if isinstance(found, list) else []:
+        if not isinstance(m, dict) or m.get("type") != "on_this_day" or m.get("deletedAt"):
+            continue
+        year = _int((m.get("data") or {}).get("year")) if isinstance(m.get("data"), dict) else None
+        photos = []
+        for a in m.get("assets") or []:
+            if not isinstance(a, dict) or not UUID.match(str(a.get("id") or "")) or a.get("isTrashed"):
+                continue
+            if a.get("visibility") not in (None, "timeline") or a.get("type") not in ("IMAGE", "VIDEO"):
+                continue
+            exif = a.get("exifInfo") or {}
+            taken = exif.get("dateTimeOriginal") or a.get("localDateTime") or a.get("fileCreatedAt")
+            photos.append({"id": a["id"], "taken": taken if isinstance(taken, str) else None,
+                           "place": ", ".join(str(p) for p in (exif.get("city"), exif.get("country"))
+                                              if isinstance(p, str) and p)[:120],
+                           "video": a.get("type") == "VIDEO",
+                           "width": _int(a.get("width")), "height": _int(a.get("height"))})
+        if year and photos:
+            out.append({"year": year, "count": len(photos), "photos": photos[:MEMORY_PHOTOS]})
+    return sorted(out, key=lambda m: -m["year"])[:MEMORIES_SHOWN]
+
+
+def fetch_preview(url: str, key: str, asset_id: str, size: str = "preview"):
     """(bytes, content type) of Immich's preview of a photo, a JPEG or WebP
-    sized for a screen."""
-    data, kind = _call(url, key, f"/assets/{asset_id}/thumbnail?size=preview", binary=True, limit=IMAGE_MAX)
+    sized for a screen (or its small thumbnail)."""
+    size = size if size in ("preview", "thumbnail") else "preview"
+    data, kind = _call(url, key, f"/assets/{asset_id}/thumbnail?size={size}", binary=True, limit=IMAGE_MAX)
     kind = kind.split(";")[0].strip().lower()
     if kind not in ("image/jpeg", "image/webp", "image/png", "image/avif"):
         raise ImmichError(f"Immich sent {kind or 'something'} instead of an image")
@@ -278,6 +312,10 @@ class Status:
         self.pool_at = 0.0
         self.served: "OrderedDict[str, dict]" = OrderedDict()
         self.images: "OrderedDict[str, tuple]" = OrderedDict()
+        self.memories: Optional[List[dict]] = None
+        self.memories_day = ""
+        self.memories_at = 0.0
+        self.memories_error = ""
 
     def succeeded(self, overview: dict, now: float):
         self.ok, self.error, self.refused, self.checked, self.failing_since = True, "", False, now, None
@@ -313,8 +351,13 @@ class Status:
             self.served.popitem(last=False)
         return picked
 
+    def memories_due(self, day: str, now: float) -> bool:
+        return day != self.memories_day or now - self.memories_at >= MEMORIES_EVERY
+
     def may_serve(self, asset_id: str) -> bool:
-        return asset_id in self.served
+        """Only photos just picked for the frame, or in today's memories."""
+        return asset_id in self.served or any(
+            p["id"] == asset_id for m in self.memories or [] for p in m["photos"])
 
     def cached_image(self, asset_id: str):
         image = self.images.get(asset_id)

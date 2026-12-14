@@ -254,6 +254,8 @@ power_history: List[dict] = []
 # existed, so older databases gain the columns on startup; their earlier rows
 # read as NULL, which the charts draw as a gap.
 FLEET_COLUMNS = ("cpu", "mem", "net_down", "net_up")
+# A node's GPU in its own history: load %, VRAM in use %, temperature. Empty without one.
+GPU_COLUMNS = ("gpu", "vram", "gpu_temp")
 MAX_POWER_HISTORY = 360  # 6 hours of 1-minute intervals
 
 # Services monitoring list
@@ -308,6 +310,10 @@ def init_db():
         for column in FLEET_COLUMNS:
             if column not in existing:
                 cursor.execute(f"ALTER TABLE power_log ADD COLUMN {column} REAL")
+        existing = {row[1] for row in cursor.execute("PRAGMA table_info(node_log)")}
+        for column in GPU_COLUMNS:
+            if column not in existing:
+                cursor.execute(f"ALTER TABLE node_log ADD COLUMN {column} REAL")
 
         # Last report of every node. Without it a restart forgot any node that
         # was offline at the time, and blanked the rest until they reported.
@@ -671,6 +677,14 @@ async def ping_background_loop():
         # Sleep for 10 seconds before next ping sweep
         await asyncio.sleep(10.0)
 
+def gpu_load(device: dict) -> tuple:
+    """(load %, VRAM in use %, temperature) of a node's GPU, Nones without one."""
+    gpu = device.get("gpu") if isinstance(device.get("gpu"), dict) else {}
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    used, total = num(gpu.get("mem_used")), num(gpu.get("mem_total"))
+    return (num(gpu.get("utilization")), 100.0 * used / total if used is not None and total else None,
+            num(gpu.get("temp")))
+
 def fleet_load(active: List[dict]) -> dict:
     """Average CPU, share of memory in use and total network throughput.
 
@@ -717,7 +731,7 @@ async def record_power_history_loop():
             
             load = fleet_load(active)
             # A fleet of one gives a node's own figures.
-            node_rows = [(d.get("hostname"), current_time, *(fleet_load([d])[c] for c in FLEET_COLUMNS))
+            node_rows = [(d.get("hostname"), current_time, *(fleet_load([d])[c] for c in FLEET_COLUMNS), *gpu_load(d))
                          for d in active]
             power_history.append({
                 "time": current_time,
@@ -738,7 +752,8 @@ async def record_power_history_loop():
                         (current_time, total_power, *(load[c] for c in FLEET_COLUMNS)))
                     
                     cursor.executemany(
-                        f"INSERT INTO node_log (hostname, timestamp, {', '.join(FLEET_COLUMNS)}) VALUES (?, ?, ?, ?, ?, ?)",
+                        f"INSERT INTO node_log (hostname, timestamp, {', '.join(FLEET_COLUMNS + GPU_COLUMNS)}) "
+                        f"VALUES ({', '.join('?' * (2 + len(FLEET_COLUMNS + GPU_COLUMNS)))})",
                         node_rows)
 
                     # Delete values older than 30 days (30 * 24 * 3600 seconds)
@@ -1103,6 +1118,18 @@ async def poll_immich():
                 immich_status.failed(e, now)
             except Exception as e:
                 immich_status.failed(immich.ImmichError(f"unexpected error: {e}"), now)
+            day = time.strftime("%Y-%m-%d", time.localtime(now))
+            if immich_status.ok and immich_status.memories_due(day, now):
+                immich_status.memories_day, immich_status.memories_at = day, now
+                try:
+                    immich_status.memories = await asyncio.to_thread(
+                        immich.fetch_memories, settings["url"], settings["key"], day)
+                    immich_status.memories_error = ""
+                except immich.ImmichError as e:
+                    immich_status.memories = None
+                    immich_status.memories_error = (
+                        "give the API key the memory.read permission to see On this day"
+                        if e.status == 403 else str(e))
         await handle_alert_events(alert_engine.check_immich(now, immich_status, immich.REFUSED_AFTER,
                                                             immich.STUCK_AFTER))
 
@@ -1322,8 +1349,17 @@ async def poll_omniroute():
             omniroute_status.reset()
         else:
             omniroute_status.configured = True
-            await _read(omniroute_status, omniroute.fetch, settings["url"], settings["token"])
-        await handle_alert_events(alert_engine.check_omniroute(time.time(), omniroute_status, settings["alerts"]))
+            data = await _read(omniroute_status, omniroute.fetch, settings["url"], settings["token"])
+            now = time.time()
+            if data is not None and omniroute_status.slow_due(now):
+                omniroute_status.slow_at = now
+                try:
+                    omniroute_status.slow = await asyncio.to_thread(
+                        omniroute.fetch_slow, settings["url"], settings["token"], data["owners"], now)
+                except Exception as e:
+                    print(f"OmniRoute usage and quotas: {e}")
+        await handle_alert_events(alert_engine.check_omniroute(time.time(), omniroute_status, settings["alerts"],
+                                                               settings["quota_alerts"]))
 
 omniroute_loop = _loop(poll_omniroute, omniroute.POLL_EVERY, "OmniRoute")
 

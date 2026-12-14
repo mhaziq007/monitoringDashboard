@@ -105,6 +105,13 @@ def size(n: float) -> str:
     return f"{n:.1f} TB"
 
 
+def quota_name(quota: dict, window: dict) -> str:
+    """"OpenRouter 2 daily": the provider, its account number when it has
+    several, and the quota window."""
+    account = f" {quota['account']}" if quota.get("account") else ""
+    return f"{quota['label']}{account} {window['name']}"
+
+
 class AlertEngine:
     """Decides when alerts fire and resolve. Holds no I/O, so it is easy to test."""
 
@@ -805,7 +812,7 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("tdarr:"))
         return events
 
-    def check_omniroute(self, now: float, status, mode: str = "notify") -> List[Event]:
+    def check_omniroute(self, now: float, status, mode: str = "notify", quota_mode: str = "quiet") -> List[Event]:
         """A provider OmniRoute routes to failing for 15 minutes (its
         connections all erroring, or its latest request failing), one alert
         each until it has worked again for 10; OmniRoute refusing the token.
@@ -843,6 +850,30 @@ class AlertEngine:
             )
         if mode == "off" or not on:
             self._drop(events, now, lambda k: not k.startswith("omniroute:failing:"))
+
+        # A quota window nearly used up, until it is back over QUOTA_CLEAR or resets.
+        quotas = (status.slow or {}).get("quotas") if read else None
+        windows = omniroute.low_quotas(quotas)
+        for key in set(f"omniroute:quota:{k}" for k in windows) | {k for k in self.active
+                                                                  if k.startswith("omniroute:quota:")}:
+            found = windows.get(key[len("omniroute:quota:"):])
+            self._mode(key, quota_mode)
+            left = found[1]["left"] if found else None
+            self._hold(
+                events, now, key,
+                bool(quotas is not None and quota_mode != "off" and left is not None and left < omniroute.QUOTA_LOW),
+                quotas is not None and (left is None or left >= omniroute.QUOTA_CLEAR), 0,
+                fire=lambda q=found: {
+                    "kind": "ai", "host": None, "severity": "warn",
+                    "title": f"OmniRoute: {quota_name(q[0], q[1])} quota nearly used",
+                    "message": f"{q[1]['left']:.0f}% left"
+                               + (f", resets in {duration(q[1]['reset_at'] - now)}" if q[1]["reset_at"] else "")
+                               + ". OmniRoute moves to other providers once it runs out.",
+                },
+                resolve=lambda alert: ("OmniRoute quota has room again", ""),
+            )
+        if quota_mode == "off":
+            self._drop(events, now, lambda k: not k.startswith("omniroute:quota:"))
         if not on:
             self._drop(events, now, lambda k: not k.startswith("omniroute:"))
         return events

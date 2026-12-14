@@ -16,7 +16,7 @@ import {
     loadTone, tempTone, latencyTone, deviceIcon,
 } from './format.js';
 import { forecastLine, driveRow } from './drives.js';
-import { gpuBody, gpuVersions } from './gpu.js';
+import { GPU_CHART, GPU_LEGEND, gpuBody, gpuVersions } from './gpu.js';
 import { isAdmin } from './role.js';
 
 /* --- State -------------------------------------------------------------- */
@@ -99,14 +99,17 @@ const LOAD_CHARTS = {
         readout: speed,
         minPeak: 1024,
     },
+    gpu: GPU_CHART,
 };
 
 /** Charts for one node's own history, on the given canvas/tooltip pairs. */
-const nodeCharts = (cpu, mem, net) => [
+const nodeCharts = (cpu, mem, net, gpu) => [
     createTrendChart(cpu[0], cpu[1], LOAD_CHARTS.cpu),
     createTrendChart(mem[0], mem[1], LOAD_CHARTS.mem),
     createTrendChart(net[0], net[1], LOAD_CHARTS.net),
+    createTrendChart(gpu[0], gpu[1], LOAD_CHARTS.gpu),
 ];
+
 
 // last_seen is stamped by the server's clock, so comparing it with this
 // browser's clock shifted the offline window by however far the two disagreed.
@@ -237,6 +240,12 @@ const CARD_TEMPLATE = `
                 <div class="mini__label">Network <span class="legend__item"><i style="background: var(--m-down)"></i>Down</span><span class="legend__item"><i style="background: var(--m-up)"></i>Up</span></div>
                 <div class="trend__body mini__body">
                     <canvas class="trend__canvas" data-r="histNet"></canvas><div class="trend__tip" data-r="histNetTip"></div>
+                </div>
+            </div>
+            <div class="mini" data-r="histGpuBox" hidden>
+                <div class="mini__label">GPU ${GPU_LEGEND}</div>
+                <div class="trend__body mini__body">
+                    <canvas class="trend__canvas" data-r="histGpu"></canvas><div class="trend__tip" data-r="histGpuTip"></div>
                 </div>
             </div>
         </div>
@@ -1529,14 +1538,21 @@ async function loadNodeHistory(hostname) {
 function drawNodeHistory(hostname) {
     const data = nodeHistory.get(hostname) || [];
     const entry = cards.get(hostname);
+    // The GPU chart, for a node with a GPU now or one in the range shown.
+    const gpu = Boolean(nodes.get(hostname)?.gpu) || data.some((p) => typeof p.gpu === 'number');
     if (entry && withHistory(sizes[hostname])) {
+        entry.ref.histGpuBox.hidden = !gpu;
         entry.charts ||= nodeCharts(
             [entry.ref.histCpu, entry.ref.histCpuTip],
             [entry.ref.histMem, entry.ref.histMemTip],
-            [entry.ref.histNet, entry.ref.histNetTip]);
+            [entry.ref.histNet, entry.ref.histNetTip],
+            [entry.ref.histGpu, entry.ref.histGpuTip]);
         entry.charts.forEach((chart) => chart.setData(data, range));
     }
-    if (openHost === hostname) drawerCharts.forEach((chart) => chart.setData(data, range));
+    if (openHost === hostname) {
+        document.getElementById('drawer-gpu-box').hidden = !gpu;
+        drawerCharts.forEach((chart) => chart.setData(data, range));
+    }
 }
 
 /** Draw what is cached straight away, then fetch the latest. */
@@ -1646,7 +1662,8 @@ async function start() {
     drawerCharts = nodeCharts(
         ['drawer-cpu-canvas', 'drawer-cpu-tip'].map((id) => document.getElementById(id)),
         ['drawer-mem-canvas', 'drawer-mem-tip'].map((id) => document.getElementById(id)),
-        ['drawer-net-canvas', 'drawer-net-tip'].map((id) => document.getElementById(id)));
+        ['drawer-net-canvas', 'drawer-net-tip'].map((id) => document.getElementById(id)),
+        ['drawer-gpu-canvas', 'drawer-gpu-tip'].map((id) => document.getElementById(id)));
     charts = [
         chart('trend', {
             series: [{ key: 'power', label: 'Power', color: '--m-power' }],
