@@ -1,6 +1,6 @@
 /* "Where they come from" on the Security page: one layer of addresses (bans,
-   failed sign-ins, sign-ins) on a world map, with the top countries beside it
-   as a table. Admins only. */
+   failed sign-ins, sign-ins) on a world map; beside it, the layers with how
+   many each holds, and the top countries. Admins only. */
 
 import { getJson } from './api.js';
 import { esc } from './format.js';
@@ -42,6 +42,18 @@ function renderTable(data) {
     $('geo-countries-sub').textContent = parts.join(' · ');
 }
 
+/** How many each layer holds, beside its name in the list. */
+async function loadCounts() {
+    const layers = Object.keys(NOUNS).filter((l) => l !== layer);
+    const found = await Promise.all(layers.map((l) => getJson(`/api/geo?layer=${l}`).catch(() => null)));
+    layers.forEach((l, i) => setCount(l, found[i]));
+}
+
+function setCount(name, data) {
+    const el = document.querySelector(`[data-count="${name}"]`);
+    if (el) el.textContent = data && data.database ? Number(data.total || 0).toLocaleString() : '';
+}
+
 async function load() {
     let data;
     try {
@@ -50,6 +62,7 @@ async function load() {
         console.error('Map request failed:', err);
         return;
     }
+    setCount(layer, data);
     $('geo-missing').hidden = Boolean(data.database);
     $('geo-body').hidden = !data.database;
     if (!data.database) return;
@@ -75,9 +88,12 @@ export function startGeo() {
         const btn = event.target.closest('button');
         if (!btn || btn.dataset.layer === layer) return;
         layer = btn.dataset.layer;
-        document.querySelectorAll('#geo-layer button').forEach((b) => b.classList.toggle('is-active', b === btn));
+        document.querySelectorAll('#geo-layer button').forEach((b) => {
+            b.classList.toggle('is-active', b === btn);
+            b.setAttribute('aria-checked', String(b === btn));
+        });
         load();
     });
-    load();
-    setInterval(load, 60000);
+    load().then(loadCounts);
+    setInterval(() => load().then(loadCounts), 60000);
 }

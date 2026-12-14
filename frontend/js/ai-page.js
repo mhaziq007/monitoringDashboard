@@ -216,6 +216,7 @@ async function loadOwui() {
         data.version ? `Open WebUI ${data.version} · ${plural(data.count, 'model')}` : 'Open WebUI', 'ok',
         data.version !== null);
     $('chat').hidden = !data.chat;
+    $('chat-tools').hidden = !data.chat;
     $('chat-viewer').hidden = data.chat || isAdmin();
     if (data.chat && data.models) setModels(data.models);
 }
