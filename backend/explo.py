@@ -170,7 +170,12 @@ def parse_tracks(data) -> List[dict]:
 def fetch(settings: dict, session: Session) -> dict:
     playlists = []
     for pid, name in PLAYLISTS:
-        tracks = parse_tracks(session.get(settings, f"/api/ui/playlists?type={pid}"))
+        try:
+            tracks = parse_tracks(session.get(settings, f"/api/ui/playlists?type={pid}"))
+        except ApiError as e:
+            if e.status not in (400, 404):
+                raise
+            continue                          # an Explo too old for this playlist: "unknown playlist type"
         if tracks:
             playlists.append({"id": pid, "name": name, "custom": False, "tracks": tracks})
     custom = session.get(settings, "/api/ui/custom-playlists")

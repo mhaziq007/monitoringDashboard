@@ -125,6 +125,8 @@ class Fake:
                                 {"rank": 1, "title": "Found", "artist": "New Band", "release": "LP",
                                  "coverPath": "/api/covers/abc.jpg", "inLibrary": True},
                                 {"rank": 2, "title": "Missed", "artist": "Other", "release": "EP", "inLibrary": False}]})
+                        if q["type"] == "fresh-releases":      # older Explo releases lack it
+                            return self.reply(400, b"unknown playlist type\n", "text/plain")
                         if q["type"] == "x1":
                             return self.reply(200, {"tracks": [{"rank": 1, "title": "Imported", "artist": "A"}]})
                         return self.reply(200, {"tracks": []})
