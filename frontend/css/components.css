@@ -1165,6 +1165,17 @@ body.is-arranging * {
     color: var(--fg-faint);
 }
 
+/* A container: its name on the first line, image, usage and logs below. */
+.ctr__top, .ctr__sub {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-width: 0;
+}
+.ctr__top .ctr__name { flex: 1; min-width: 0; font-weight: 550; }
+.ctr__sub { margin-top: 1px; }
+.ctr__sub .ctr__image { flex: 1; min-width: 0; }
+
 .ctr__update {
     display: inline-flex;
     align-items: center;
@@ -3238,3 +3249,40 @@ body.is-arranging * {
     .arr-row > input { grid-column: 1 / -1; }
     .arr-row__kind { grid-row: 1; }
 }
+
+/* Short lists inside a tile: devices (Health page, js/network-panel.js),
+   requests and failed files (Media page, js/library-panel.js). The .qb__strip
+   facts row and the .torrent meter rows are shared with them too. */
+.rows { margin: var(--s-2) 0 0; padding: 0; list-style: none; font-size: var(--t-13); }
+.rows li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: var(--s-3);
+    padding: 5px 0;
+    border-top: 1px solid var(--border-subtle);
+}
+.rows li:first-child { border-top: 0; }
+.rows__main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.rows__sub {
+    grid-column: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+}
+.rows__sub:empty { display: none; }
+.rows__meta {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    font-size: var(--t-11);
+    color: var(--fg-subtle);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.rows li[data-off] .rows__main { color: var(--fg-muted); }
+#tdarr-workers:not(:empty) { margin-bottom: var(--s-3); }
+.tdarr__failed .rows__main { font-weight: 450; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-12); }

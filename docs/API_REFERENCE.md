@@ -638,6 +638,121 @@ one per plan); a scheduled plan with no good backup for longer than the setting
 - **`POST /api/backrest/test`** (admin): `{ "url": "...", "username": "...", "password": "..." }`, blank for the saved ones: `{ "ok": true, "plans": 4, "failing": 1 }`, or `502` with the reason.
 
 
+### 3.3e-6 Seerr
+Every 5 minutes the server asks Seerr (or Overseerr/Jellyseerr, the same API)
+with the `X-Api-Key` header for `/api/v1/status`, `/api/v1/request/count` and
+the pending, processing and failed requests (`/api/v1/request?filter=…`),
+and looks up each title once (`/api/v1/movie/{tmdbId}`, `/api/v1/tv/{tmdbId}`).
+
+Alerts (`kind: "requests"`, `warn`), each ending once clear for half an hour:
+`seerr:pending` (requests waiting for approval over an hour), `seerr:stuck`
+(approved, media not arrived after `stuck_days`), `seerr:failed`. `alerts`
+makes them `notify`, `quiet` (Alerts page only) or `off`. Seerr refusing the
+key for 10 minutes always alerts (`seerr:refused`).
+
+- **`GET /api/seerr`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "names": true, "now": 1796897030.2, "stuck_days": 3, "version": "2.7.3", "url": "http://192.168.0.10:5055",
+    "counts": { "total": 9, "movie": 6, "tv": 3, "pending": 1, "approved": 2, "declined": 0, "processing": 2, "available": 6, "completed": 6 },
+    "waiting_total": 2, "failed_total": 0, "stuck_count": 1,
+    "pending": [{ "id": 1, "type": "movie", "tmdb": 603, "is4k": false, "title": "The Matrix (1999)", "status": "pending",
+                  "media_status": "pending", "requested_by": "dana", "created": 1796889822.0, "updated": 1796889822.0, "seasons": [] }],
+    "stuck": [], "failed": [], "waiting": [] }
+  ```
+  `pending`, `stuck`, `failed` and `waiting` (approved, not arrived; oldest first) are given only when `names` is true: to admins, or to everyone when the setting `names` is `everyone`. `url` is given to admins only.
+- **`GET /api/settings/seerr`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:5055", "has_key": true, "stuck_days": 3, "alerts": "notify", "names": "admins" }`.
+- **`PUT /api/settings/seerr`** (admin): the fields present change; a `key` left out, `null` or blank is kept. `stuck_days` is 1 to 60. Reads Seerr at once; audit event `seerr_changed`.
+- **`POST /api/seerr/test`** (admin): `{ "url": "...", "key": "..." }`, blank for the saved ones: `{ "ok": true, "version": "2.7.3", "pending": 1 }`, or `502` with the reason.
+
+### 3.3e-7 Tdarr
+Every 2 minutes the server asks Tdarr's server (port 8265; the `X-Api-Key`
+header only when a key is saved) for its statistics (`POST /api/v2/cruddb`,
+`StatisticsJSONDB`), its nodes and workers (`GET /api/v2/get-nodes`) and the
+latest failed transcodes (`POST /api/v2/client/status-tables`, `table3`).
+
+Alerts (`kind: "transcode"`, `warn`): `tdarr:idle`, files waiting for half an
+hour with no worker running and no node paused (or no node connected), ending
+10 minutes after work resumes; Tdarr refusing for 10 minutes (`tdarr:refused`).
+More failed files than at the last read is a note, "Tdarr: 3 more files failed".
+`alerts` (`notify`, `quiet`, `off`) covers both.
+
+- **`GET /api/tdarr`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "names": true, "now": 1796897030.2, "idle_since": null, "url": "http://192.168.0.10:8265",
+    "data": { "files": 400, "transcode_queue": 12, "transcoded": 300, "transcode_failed": 2,
+              "health_queue": 0, "healthy": 280, "health_failed": 0, "saved": 42500000000,
+              "nodes": [{ "name": "norbert1", "paused": false, "workers": [
+                  { "type": "transcodegpu", "file": "Show.S01E01.mkv", "percent": 41.2, "eta": "0:12:00", "fps": 88, "status": "Processing" }] }],
+              "failed_files": ["Broken.mkv"] } }
+  ```
+  `saved` is in bytes (Tdarr's `sizeDiff`, which it keeps in GB). File names (without their folders) are blank and `failed_files` empty unless `names` is true.
+- **`GET /api/settings/tdarr`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:8265", "has_key": false, "alerts": "notify", "names": "admins" }`.
+- **`PUT /api/settings/tdarr`** (admin): the fields present change; a `key` left out or `null` is kept, `""` removes it. Audit event `tdarr_changed`.
+- **`POST /api/tdarr/test`** (admin): `{ "ok": true, "nodes": 2, "queued": 12 }`, or `502` with the reason.
+
+### 3.3e-8 The Router (OpenWrt)
+Every minute the server signs in to the router's ubus over HTTP (`POST /ubus`,
+JSON-RPC, `session login`) with a login made for it, keeps the session and
+signs in again when it expires. It calls `system board`, `system info`,
+`network.interface dump` and, for traffic, `network.device status` on the WAN
+device; the login's ACL must allow these (see the deployment guide). Without
+`network.device` the rest still shows.
+
+Alerts (`kind: "router"`): `router:wan`, the WAN interface down for 2 minutes
+(`crit`), until it is up; the router refusing the login or a call for 10
+minutes (`router:refused`, `warn`). Notes, with `notes` set to `notify`,
+`quiet` or `off`: "Public IP address changed" (with the old and new address)
+and "<hostname> restarted" (its uptime went down). The last address and uptime
+are kept in the database, so a restart of the dashboard is not news.
+
+- **`GET /api/router`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 }, "now": 1796897030.2,
+    "url": "http://192.168.1.1",
+    "data": { "model": "GL.iNet GL-MT6000", "hostname": "gate", "release": "OpenWrt 24.10.0", "uptime": 86400,
+              "load": [0.5, 0.25, 0.12], "memory": { "total": 1000000000, "available": 700000000 },
+              "wan": { "name": "wan", "up": true, "uptime": 3600, "proto": "dhcp", "down_since": null,
+                       "ipv4": ["81.2.69.142"], "ipv6": [], "public": "81.2.69.142", "behind_nat": false },
+              "rates": { "rx": 51200.0, "tx": 8000.0 } } }
+  ```
+  `ipv4`, `ipv6`, `public`, `behind_nat` and `url` are given to admins only. `rates` (bytes a second) is `null` until two reads. `behind_nat` means the WAN address is private or carrier-grade NAT (100.64.0.0/10).
+- **`GET /api/settings/router`** (admin): `{ "enabled": true, "url": "http://192.168.1.1", "username": "dashboard", "has_password": true, "wan": "wan", "notes": "notify" }`.
+- **`PUT /api/settings/router`** (admin): the fields present change; a `password` left out is kept. `wan` is the interface's name (letters, digits, `_ - .`). A change signs in afresh. Audit event `router_changed`.
+- **`POST /api/router/test`** (admin): `{ "url", "username", "password", "wan" }`, blank for the saved ones: `{ "ok": true, "model": "…", "release": "…", "wan_up": true, "traffic": true }`, or `502` with the reason (a wrong password, a call the ACL does not allow, or no interface of that name, listing the ones there are).
+
+### 3.3e-9 NetAlertX
+Every 2 minutes the server asks NetAlertX's API server (NetAlertX 25 or later;
+port 20212 by default, `GRAPHQL_PORT`) for `GET /devices` with
+`Authorization: Bearer <API_TOKEN>`.
+
+- A device whose MAC address the dashboard has not seen before is a note
+  (`kind: "network"`), one per device or one for several at once. The first
+  read learns what is there and tells nothing; the MACs seen are kept in the
+  database. Made-up (locally administered) MACs are skipped unless
+  `skip_random` is false. `new_devices` is `notify`, `quiet` or `off`.
+- A device NetAlertX itself counts as down (its "Alert Down" on, not seen in
+  the last scan, not sleeping or archived) for 5 minutes alerts
+  (`netalertx:down:<mac>`, `warn`), ending once it has been back 10 minutes.
+  `down` is `notify`, `quiet` or `off`. NetAlertX refusing the token for 10
+  minutes always alerts (`netalertx:refused`).
+
+- **`GET /api/netalertx`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "names": true, "now": 1796897030.2, "url": "http://192.168.0.10:20212",
+    "counts": { "total": 31, "online": 24, "offline": 7, "new": 2, "favorites": 3, "archived": 4, "down": 1 },
+    "down": [{ "mac": "00:11:22:00:00:09", "name": "Living room speaker", "label": "Living room speaker", "vendor": "Sonos",
+               "ip": "192.168.1.55", "type": "Speaker", "first_seen": "2026-12-01 10:00:00", "last_seen": "2026-12-14 09:00:00",
+               "online": false, "favorite": false, "random": false, "since": 1796896722.0 }],
+    "new": [], "newest": [] }
+  ```
+  `down`, `new` (not yet confirmed in NetAlertX) and `newest` (by first seen, 12) are given only when `names` is true. NetAlertX's times are in its own time zone, as it writes them.
+- **`GET /api/settings/netalertx`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:20212", "has_token": true, "new_devices": "notify", "skip_random": true, "down": "notify", "names": "admins" }`.
+- **`PUT /api/settings/netalertx`** (admin): the fields present change; a `token` left out is kept. Audit event `netalertx_changed`.
+- **`POST /api/netalertx/test`** (admin): `{ "ok": true, "devices": 31, "online": 24 }`, or `502` with the reason (a `404` says to use the API server's port).
+
 ### 3.3f Check for Updates Now
 Asks every node to check its OS packages and container images at once, rather
 than waiting for its next scheduled check. The request goes back to each agent
@@ -839,7 +954,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted) and `oom` (a container ran out of memory), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `requests` (Seerr), `transcode` (Tdarr), `router`, `network` (NetAlertX), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted), `oom` (a container ran out of memory) and the notes of `network`, `router` and `transcode` (a new device, a new public address or a router restart, more failed files), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 

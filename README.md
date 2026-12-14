@@ -55,6 +55,10 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
   - **Downloads** (Media page): each Arr app's health checks and the queue items that need attention (Sonarr, Radarr, Lidarr, Readarr, Whisparr, Prowlarr, Bazarr), and qBittorrent's speeds, connection and downloads. Alerts on a health warning that lasts, an import stuck for an hour, a download stalled for hours (6 by default), or qBittorrent losing its connection.
   - **Jellyfin** (Media page): who is playing what, whether it plays directly or transcodes (with or without hardware, and why), and what was added recently.
   - **Backups from [Backrest](https://github.com/garethgeorge/backrest)** (Health page): each plan's last backup, last good one, next run and the last 30 days, alerting on a failed backup or a plan with no good backup for 36 hours.
+  - **Requests from Seerr** (Media page): requests waiting for approval, approved ones that have not arrived after a few days (3 by default), and failed ones, each one alert that can be quiet or off.
+  - **Transcodes from Tdarr** (Media page): the transcode and health-check queues, the workers running, files that failed and the space saved. Alerts when files wait half an hour with no worker running (a paused node does not count); a note when more files fail.
+  - **The router** (Health page, OpenWrt): whether the internet connection is up, the public address, traffic, load, memory and uptime, through a read-only login. Alerts when the WAN is down for 2 minutes; notes when the public address changes or the router restarts.
+  - **Devices on the network from [NetAlertX](https://github.com/jokob-sk/NetAlertX)** (Health page): how many devices are online, which are new and which are down. A device joining for the first time is a note; a device set to "Alert Down" in NetAlertX alerts after 5 minutes away. Names and addresses are shown to admins unless Settings shares them.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **Network checks** (Health page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
@@ -109,12 +113,16 @@ sequenceDiagram
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
-│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, downloads, media, nodes
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, downloads, integrations, media, nodes
 │   ├── immich.py                 # Reads Immich: library, storage, queues, the photo frame's picks
 │   ├── apiclient.py              # Shared HTTP calls to the apps the dashboard reads (no redirects, no proxy)
 │   ├── downloads.py              # Reads the Arr apps and qBittorrent: health, queues, stalled downloads
 │   ├── jellyfin.py               # Reads Jellyfin: now playing, transcodes, recently added
 │   ├── backrest.py               # Reads Backrest: each plan's backups
+│   ├── seerr.py                  # Reads Seerr: requests waiting, not arrived, failed
+│   ├── tdarr.py                  # Reads Tdarr: queues, workers, failed files
+│   ├── router.py                 # Reads an OpenWrt router over ubus: WAN, address, load, memory
+│   ├── netalertx.py              # Reads NetAlertX: the devices on the network
 │   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
@@ -153,11 +161,14 @@ sequenceDiagram
 │       ├── jellyfin-panel.js     # Media page: what is playing and recently added
 │       ├── downloads-panel.js    # Media page: qBittorrent and the Arr apps
 │       ├── backrest-panel.js     # Health page: Backrest's plans
+│       ├── network-panel.js      # Health page: the router and NetAlertX's devices
+│       ├── library-panel.js      # Media page: Seerr's requests and Tdarr's transcodes
 │       ├── blob-images.js        # Images fetched with the sign-in token and shown as blob: URLs
 │       ├── settings-form.js      # Shared helpers for the Settings forms
 │       ├── jellyfin-settings.js  # Settings → Jellyfin
 │       ├── downloads-settings.js # Settings → Downloads: the Arr apps and qBittorrent
 │       ├── backrest-settings.js  # Settings → Backrest
+│       ├── integration-settings.js # Settings → Seerr, Tdarr, NetAlertX and Router
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

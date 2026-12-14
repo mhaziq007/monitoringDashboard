@@ -1,6 +1,6 @@
 """One way to ask another app's HTTP API, for the integrations that read
 apps on the LAN with a key the admin saved under Settings (downloads.py,
-jellyfin.py, backrest.py).
+jellyfin.py, backrest.py, netalertx.py, router.py, seerr.py, tdarr.py).
 
 Never through a proxy and never following a redirect: a redirect usually
 means a login page (Authelia) in front of the app, and following it could
@@ -143,3 +143,31 @@ class Reading:
 
     def public(self) -> dict:
         return {"ok": self.ok, "error": self.error, "checked": self.checked}
+
+
+# --- Settings kept as one JSON value in the settings table ---------------------------
+
+# What an integration's alerts do: sent to the notification channels, kept to the
+# Alerts page, or not raised at all.
+ALERT_MODES = ("notify", "quiet", "off")
+SHOWN_TO = ("admins", "everyone")
+
+
+def load_settings(db_path: str, key: str, defaults: dict) -> dict:
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    finally:
+        conn.close()
+    return {**defaults, **(json.loads(row[0]) if row else {})}
+
+
+def save_settings(db_path: str, key: str, value):
+    import sqlite3
+    conn = sqlite3.connect(db_path)
+    try:
+        with conn:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+    finally:
+        conn.close()

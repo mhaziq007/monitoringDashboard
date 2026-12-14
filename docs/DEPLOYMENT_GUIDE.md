@@ -505,6 +505,91 @@ key or password to a browser. As with Immich, point each at the app directly
 over the LAN or tailnet, not through Authelia or another login page in front of
 it: the dashboard would get the login page (the test says so).
 
+### 5.2c-6 Seerr (the Media page)
+In Seerr, open **Settings → General** and copy the **API Key**. Under
+**Settings → Seerr**, enter the address you open Seerr at (e.g.
+`http://192.168.0.10:5055`) and the key, then **Test the connection**.
+Overseerr and Jellyseerr work the same way. **An approved request counts as
+stuck when it has not arrived after** sets the stuck alert (3 days by default);
+**Request alerts** can be made quiet (Alerts page only) or off. Titles and who
+asked are shown to admins unless you share them with everyone.
+
+### 5.2c-7 Tdarr (the Media page)
+Under **Settings → Tdarr**, enter the address of Tdarr's **server** (port
+8265 by default, e.g. `http://192.168.0.10:8265`), not a node's. An API key is
+needed only when Tdarr's authentication is turned on: make one in Tdarr and
+enter it. The test says how many nodes are connected and how many files wait.
+
+### 5.2c-8 OpenWrt router (the Health page)
+The dashboard reads the router through ubus over HTTP, the same way LuCI does
+(`rpcd` and `uhttpd-mod-ubus` come with LuCI). Give it a login of its own that
+can only read; don't use root. On the router, over SSH:
+
+1. Create the read-only access list `/usr/share/rpcd/acl.d/dashboard.json`:
+   ```json
+   {
+     "dashboard": {
+       "description": "Wyrmwatch: read-only status",
+       "read": {
+         "ubus": {
+           "system": ["board", "info"],
+           "network.interface": ["dump"],
+           "network.device": ["status"]
+         }
+       }
+     }
+   }
+   ```
+   `network.device status` gives the traffic figures; leave it out and the rest
+   still shows.
+2. Add the login, with its password stored as a hash:
+   ```bash
+   uci add rpcd login
+   ```
+   ```bash
+   uci set rpcd.@login[-1].username='dashboard'
+   ```
+   ```bash
+   uci set rpcd.@login[-1].password="$(uhttpd -m 'a long random password')"
+   ```
+   ```bash
+   uci add_list rpcd.@login[-1].read='dashboard'
+   ```
+   ```bash
+   uci commit rpcd && /etc/init.d/rpcd restart
+   ```
+3. Under **Settings → Router**, enter the router's address (e.g.
+   `http://192.168.1.1`), the login `dashboard` and that password. **WAN
+   interface** is the interface's name under *Network → Interfaces* (`wan` on
+   most routers, `wwan` for a Wi-Fi uplink); a wrong name makes the test list
+   the names there are.
+
+Use the router's `http://` address on the LAN: the dashboard checks HTTPS
+certificates, and the router's own one is self-signed. The WAN down for 2
+minutes alerts; a new public address and a restart are notes (**Public
+address changes and restarts** makes them quiet or off). The public address is
+shown to admins only.
+
+### 5.2c-9 NetAlertX (the Health page)
+The dashboard reads NetAlertX's API server, which NetAlertX 25 and later run
+beside the web pages: same host, port **20212** by default (`GRAPHQL_PORT`).
+In NetAlertX, open **Settings → System** and copy **API_TOKEN**. Under
+**Settings → NetAlertX**, enter `http://<host>:20212` and the token. If the
+test says "no /devices here", the address is the web page's port (20211) or
+NetAlertX is older than 25.
+
+The first read learns every device already there and tells you nothing; from
+then on a device joining for the first time is a note. Phones and laptops make
+up a MAC address for each network, so those are skipped unless you untick
+**Skip devices with a made-up MAC address**. To hear when an important device
+drops off (the NAS, a camera, the printer), turn on **Alert Down** for it in
+NetAlertX: after 5 minutes away the dashboard alerts, and it ends once the
+device has been back for 10. Device names and addresses are shown to admins
+unless you share them with everyone.
+
+These four keep their addresses, keys and passwords in the dashboard's
+database like the others, and are never sent to a browser.
+
 ### 5.2d Heartbeat (who watches the dashboard)
 The dashboard cannot tell you it is down, so let an outside service do it.
 On [healthchecks.io](https://healthchecks.io) (the free plan is enough), add a

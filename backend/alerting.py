@@ -628,6 +628,157 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("backrest:"))
         return events
 
+    def check_netalertx(self, now: float, status, mode: str = "notify") -> List[Event]:
+        """A device set to "Alert down" in NetAlertX that has been off the network
+        for 5 minutes (on top of NetAlertX's own scan), until it has been back 10;
+        NetAlertX refusing the token. `status` is a netalertx.Status; `mode` is
+        "notify", "quiet" or "off". New devices are notes (main.py)."""
+        import netalertx as nx
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "netalertx:refused", "network", "NetAlertX", status.reading, on,
+                      nx.REFUSED_AFTER, "Check NetAlertX's API_TOKEN (Settings, System) under Settings, NetAlertX.")
+        read = on and status.reading.ok is True
+        devices = {d["mac"]: d for d in status.devices} if read else {}
+        open_now = [k.split(":", 2)[2] for k in self.active if k.startswith("netalertx:down:")]
+        for mac in dict.fromkeys(list(status.down_since) + open_now):
+            d = devices.get(mac)
+            key = f"netalertx:down:{mac}"
+            self._mode(key, mode)
+            since = status.down_since.get(mac)
+            tripped = read and mode != "off" and since is not None and now - since >= nx.DOWN_AFTER
+            calm = self._calm(key, read and d is not None and not nx.down(d), now, nx.BACK_AFTER)
+            self._hold(
+                events, now, key, tripped, calm, 0,
+                fire=lambda d=d, since=since: {
+                    "kind": "network", "host": None, "severity": "warn",
+                    "title": f"{nx.label(d)} is offline",
+                    "message": f"Not on the network for {duration(now - since)}"
+                               + (f"; NetAlertX last saw it {d['last_seen']}" if d["last_seen"] else "")
+                               + (f" at {d['ip']}" if d["ip"] else "") + ". Its \"Alert down\" is on in NetAlertX.",
+                },
+                resolve=lambda alert, d=d: (f"{nx.label(d) if d else alert['title'][:-len(' is offline')]} "
+                                            "is back online", ""),
+            )
+        if read:
+            self._drop(events, now, lambda k: not k.startswith("netalertx:down:") or (
+                mode != "off" and (d := devices.get(k.split(":", 2)[2])) is not None
+                and d["alert_down"] and not d["archived"]))
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("netalertx:"))
+        return events
+
+    def check_router(self, now: float, status) -> List[Event]:
+        """The router's WAN down for 2 minutes, until it is up; the router
+        refusing the login or a call. Address changes and restarts are notes
+        (main.py). `status` is a router.Status."""
+        import router
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "router:refused", "router", "The router", status.reading, on,
+                      router.REFUSED_AFTER, "Check the user name, password and the login's ACL under Settings, Router.")
+        read = on and status.reading.ok is True
+        data = status.data if read else None
+        since = status.wan_down_since
+        self._hold(
+            events, now, "router:wan", bool(read and since is not None and now - since >= router.WAN_DOWN_AFTER),
+            bool(data and data["wan"]["up"]), 0,
+            fire=lambda: {
+                "kind": "router", "host": None, "severity": "crit",
+                "title": "Internet is down: the router's WAN is down",
+                "message": f"The {data['wan']['name']} interface ({data['wan']['proto'] or 'unknown'}) has been down "
+                           f"for {duration(now - since)}. The router itself still answers, so look at the modem "
+                           "or the provider.",
+            },
+            resolve=lambda alert: ("Internet is back: the router's WAN is up", ""),
+        )
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("router:"))
+        return events
+
+    def check_seerr(self, now: float, status, stuck_days: float, mode: str = "notify") -> List[Event]:
+        """Requests waiting for approval over an hour, approved ones not arrived
+        after `stuck_days`, failed ones; each one alert, ending once clear for
+        half an hour. Seerr refusing the key. `status` is a seerr.Status."""
+        import seerr
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "seerr:refused", "requests", "Seerr", status.reading, on, seerr.REFUSED_AFTER,
+                      "Make a new API key in Seerr (Settings, General) and save it under Settings, Seerr.")
+        read = on and status.reading.ok is True
+        data = status.data if read else {}
+
+        def titles(found):
+            shown = [r["title"] + (f" (by {r['requested_by']})" if r["requested_by"] else "") for r in found[:4]]
+            return "; ".join(shown) + (f"; and {len(found) - 4} more" if len(found) > 4 else "")
+
+        def plural(n, word):
+            return f"{n} {word}{'s' if n != 1 else ''}"
+        rules = [
+            ("pending", seerr.waiting_approval(data, now) if read else [], bool(data.get("pending")),
+             lambda f: (f"Seerr: {plural(len(f), 'request')} waiting for approval",
+                        f"{titles(f)}. Waiting over an hour; approve or decline them in Seerr.")),
+            ("stuck", seerr.stuck(data, now, stuck_days) if read else [], bool(seerr.stuck(data, now, stuck_days)),
+             lambda f: (f"Seerr: {plural(len(f), 'request')} approved over {stuck_days} days ago "
+                        f"{'have' if len(f) != 1 else 'has'} not arrived",
+                        f"{titles(f)}. Look at the Arr app's queue and indexers, or search again.")),
+            ("failed", data.get("failed") or [] if read else [], bool(data.get("failed")),
+             lambda f: (f"Seerr: {plural(data.get('failed_total') or len(f), 'request')} failed",
+                        f"{titles(f)}. Seerr could not hand them to Sonarr or Radarr; retry them in Seerr.")),
+        ]
+        for name, found, present, words in rules:
+            key = f"seerr:{name}"
+            self._mode(key, mode)
+            calm = self._calm(key, read and not present, now, seerr.CLEAR_AFTER)
+            title, message = words(found) if found else ("", "")
+            self._hold(
+                events, now, key, bool(read and mode != "off" and found), calm, 0,
+                fire=lambda title=title, message=message: {
+                    "kind": "requests", "host": None, "severity": "warn", "title": title, "message": message},
+                resolve=lambda alert, name=name: ({"pending": "Seerr: no requests waiting for approval",
+                                                   "stuck": "Seerr: approved requests have arrived",
+                                                   "failed": "Seerr: no failed requests"}[name], ""),
+            )
+        if mode == "off":
+            self._drop(events, now, lambda k: k not in ("seerr:pending", "seerr:stuck", "seerr:failed"))
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("seerr:"))
+        return events
+
+    def check_tdarr(self, now: float, status, mode: str = "notify") -> List[Event]:
+        """Files waiting with no worker running for half an hour (no node
+        paused on purpose), until work resumes; Tdarr refusing the key. Failed
+        files are notes (main.py). `status` is a tdarr.Status."""
+        import tdarr
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "tdarr:refused", "transcode", "Tdarr", status.reading, on, tdarr.REFUSED_AFTER,
+                      "Check the API key under Settings, Tdarr.")
+        read = on and status.reading.ok is True
+        data = status.data if read else None
+        since = status.idle_since
+        key = "tdarr:idle"
+        self._mode(key, mode)
+        calm = self._calm(key, bool(data) and not tdarr.idle(data), now, tdarr.CLEAR_AFTER)
+        self._hold(
+            events, now, key, bool(read and mode != "off" and since is not None and now - since >= tdarr.IDLE_AFTER),
+            calm, 0,
+            fire=lambda: {
+                "kind": "transcode", "host": None, "severity": "warn",
+                "title": "Tdarr: no node is connected" if not data["nodes"]
+                         else f"Tdarr: {tdarr.queued(data)} files waiting, no worker running",
+                "message": f"{tdarr.queued(data)} files have waited {duration(now - since)} with nothing working on "
+                           "them. " + ("Start a Tdarr node." if not data["nodes"]
+                                       else "Check the nodes' worker limits and that their libraries are mounted."),
+            },
+            resolve=lambda alert: ("Tdarr is working through its queue again", ""),
+        )
+        if mode == "off":
+            self._drop(events, now, lambda k: k != key)
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("tdarr:"))
+        return events
+
     def check_jellyfin(self, now: float, status, refused_after: float) -> List[Event]:
         """Jellyfin answering but refusing the key. Down is its service probe's job."""
         events: List[Event] = []

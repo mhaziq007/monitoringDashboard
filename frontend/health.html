@@ -64,7 +64,7 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Health</h1>
-            <p class="page-head__sub">How the machines reach each other, and what the drive, backup, DNS, certificate and VPN checks find.</p>
+            <p class="page-head__sub">How the machines reach each other, the router and the devices on the network, and what the drive, backup, DNS, certificate and VPN checks find.</p>
         </div>
     </div>
 
@@ -100,6 +100,34 @@
             <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
         </div>
         <div class="ctr-list health-tiles" id="drives-list"></div>
+    </section>
+
+    <section class="health-block" aria-labelledby="router-title" id="router-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="router-title">Router</h2>
+                <p class="section-head__sub backup__status" id="router-status">Loading…</p>
+            </div>
+            <a class="check-block__link" href="settings.html#router" data-admin>Settings</a>
+        </div>
+        <div class="qb__strip" id="router-strip"></div>
+        <p class="field__hint health-hint">From the router, every minute. Alerts: the WAN down for 2 minutes. Notes:
+            the public address changes, the router restarts.</p>
+    </section>
+
+    <section class="health-block" aria-labelledby="nax-title" id="nax-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="nax-title">Devices on the network</h2>
+                <p class="section-head__sub backup__status" id="nax-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="nax-open" target="_blank" rel="noopener" hidden>Open NetAlertX</a>
+        </div>
+        <div class="qb__strip" id="nax-strip"></div>
+        <div class="arr" id="nax-lists"></div>
+        <p class="field__hint" id="nax-names" hidden>Device names and addresses are shown to admins.</p>
+        <p class="field__hint health-hint" id="nax-hint">From NetAlertX, every 2 minutes. Alerts: a device set to
+            "Alert Down" off the network for 5 minutes. A device seen for the first time is a note.</p>
     </section>
 
     <section class="health-block" aria-labelledby="backups-title" id="backups-block" hidden>
