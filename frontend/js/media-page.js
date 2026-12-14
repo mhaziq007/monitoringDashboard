@@ -1,7 +1,8 @@
 /* Media page: Immich's photo frame, library, storage and job queues; what
    Jellyfin is playing and what was added (jellyfin-panel.js); the Arr apps and
-   qBittorrent (downloads-panel.js). Server: backend/api_media.py and
-   api_downloads.py; settings: settings.html. */
+   qBittorrent (downloads-panel.js); Seerr's requests and Tdarr's transcodes
+   (library-panel.js). Server: backend/api_media.py, api_downloads.py and
+   api_integrations.py; settings: settings.html. */
 
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
@@ -10,6 +11,7 @@ import { api, getJson } from './api.js';
 import { esc, ago, bytes } from './format.js';
 import { startJellyfinPanel } from './jellyfin-panel.js';
 import { startDownloadsPanel } from './downloads-panel.js';
+import { startLibraryPanels } from './library-panel.js';
 
 const $ = (id) => document.getElementById(id);
 const PHOTO_EVERY = 30000;
@@ -232,7 +234,7 @@ const frame = {
 };
 
 /** The "nothing is connected" line shows once every part has answered no. */
-const parts = { immich: null, jellyfin: null, downloads: null };
+const parts = { immich: null, jellyfin: null, downloads: null, seerr: null, tdarr: null };
 function connected(part, on) {
     parts[part] = on;
     $('media-empty').hidden = !Object.values(parts).every((v) => v === false);
@@ -245,6 +247,7 @@ async function start() {
     frame.mount();
     startJellyfinPanel((on) => connected('jellyfin', on));
     startDownloadsPanel((on) => connected('downloads', on));
+    startLibraryPanels(connected);
     await read();
     setInterval(read, READ_EVERY);
 }

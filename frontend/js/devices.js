@@ -978,19 +978,25 @@ function containersSection(device) {
         const sub = outdated ? `${c.image} · ${c.update_note}` : c.image;
         const nearLimit = c.mem_limit && c.mem / c.mem_limit >= 0.9;
         const usage = usageText(c);
+        // Running and not unhealthy: the green dot says it, and the name gets the room.
+        const plain = c.state?.toLowerCase() === 'running' && c.health !== 'unhealthy';
         return `
             <div class="ctr" data-state="${esc((c.state || '').toLowerCase())}" data-health="${esc(c.health || '')}"
                 title="${esc([c.status, c.update_note].filter(Boolean).join(' · '))}">
                 <span class="ctr__dot"></span>
                 <span class="ctr__main">
-                    <span class="ctr__name">${esc(c.name)}</span>
-                    ${sub ? `<span class="ctr__image">${esc(sub)}</span>` : ''}
+                    <span class="ctr__top">
+                        <span class="ctr__name">${esc(c.name)}</span>
+                        ${outdated ? '<span class="ctr__update"><i class="fa-solid fa-circle-arrow-up"></i>Update</span>' : ''}
+                        ${plain ? '' : `<span class="ctr__state">${esc(c.state)}${c.health === 'unhealthy' ? ' · unhealthy' : ''}</span>`}
+                    </span>
+                    <span class="ctr__sub">
+                        <span class="ctr__image">${esc(sub || '')}</span>
+                        ${usage ? `<span class="ctr__usage"${nearLimit ? ' data-tone="warn"' : ''}
+                            title="CPU in % of one core · memory${c.mem_limit ? ' / its limit' : ''}">${esc(usage)}</span>` : ''}
+                        ${dozzleLink(device, c.name)}
+                    </span>
                 </span>
-                ${outdated ? '<span class="ctr__update"><i class="fa-solid fa-circle-arrow-up"></i>Update</span>' : ''}
-                ${usage ? `<span class="ctr__usage"${nearLimit ? ' data-tone="warn"' : ''}
-                    title="CPU in % of one core · memory${c.mem_limit ? ' / its limit' : ''}">${esc(usage)}</span>` : ''}
-                ${dozzleLink(device, c.name)}
-                <span class="ctr__state">${esc(c.state)}${c.health === 'unhealthy' ? ' · unhealthy' : ''}</span>
             </div>`;
     }).join('');
     const sorter = measured ? `<div class="ctr-sort" role="group" aria-label="Sort containers">${

@@ -64,13 +64,13 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Media</h1>
-            <p class="page-head__sub">Photos, what is playing, and what is downloading.</p>
+            <p class="page-head__sub">Photos, what is playing, downloading, requested and transcoding.</p>
         </div>
         <a class="check-block__link" href="settings.html#immich" data-admin>Settings</a>
     </div>
 
     <p class="media-empty" id="media-empty" hidden>Nothing is connected yet.
-        <span data-admin>Connect Immich, Jellyfin, the Arr apps or qBittorrent under <a href="settings.html#immich">Settings</a>.</span></p>
+        <span data-admin>Connect Immich, Jellyfin, the Arr apps, qBittorrent, Seerr or Tdarr under <a href="settings.html#immich">Settings</a>.</span></p>
 
     <section class="health-block" aria-labelledby="im-title" id="im-block" hidden>
         <div class="section-head">
@@ -130,6 +130,32 @@
             <p class="field__hint" id="qb-more" hidden></p>
         </div>
         <div class="arr" id="arr"></div>
+    </section>
+
+    <section class="health-block" aria-labelledby="seerr-title" id="seerr-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="seerr-title">Requests</h2>
+                <p class="section-head__sub backup__status" id="seerr-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="seerr-open" target="_blank" rel="noopener" hidden>Open Seerr</a>
+        </div>
+        <div class="qb__strip" id="seerr-strip"></div>
+        <div class="arr" id="seerr-lists"></div>
+        <p class="field__hint" id="seerr-hint" hidden></p>
+    </section>
+
+    <section class="health-block" aria-labelledby="tdarr-title" id="tdarr-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="tdarr-title">Transcodes</h2>
+                <p class="section-head__sub backup__status" id="tdarr-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="tdarr-open" target="_blank" rel="noopener" hidden>Open Tdarr</a>
+        </div>
+        <div class="qb__strip" id="tdarr-strip"></div>
+        <div class="qb__list" id="tdarr-workers"></div>
+        <div class="arr tdarr__failed" id="tdarr-failed"></div>
     </section>
 
     <section class="health-block" aria-labelledby="jf-recent-title" id="jf-recent-block" hidden>

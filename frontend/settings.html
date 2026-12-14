@@ -87,7 +87,11 @@
             <a href="#immich">Immich</a>
             <a href="#jellyfin">Jellyfin</a>
             <a href="#downloads">Downloads</a>
+            <a href="#seerr">Seerr</a>
+            <a href="#tdarr">Tdarr</a>
             <a href="#backrest">Backrest</a>
+            <a href="#netalertx">NetAlertX</a>
+            <a href="#router">Router</a>
             <a href="#dns">DNS</a>
             <a href="#certs">Certificates</a>
             <a href="#dozzle">Dozzle</a>
@@ -580,6 +584,234 @@
                     <p class="settings__status" id="backrest-form-status" hidden></p>
                     <div class="set__actions">
                         <button type="button" class="btn btn--quiet" id="backrest-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="seerr">
+                <header class="set__head">
+                    <h2 class="set__title" id="seerr">Seerr</h2>
+                    <p class="set__sub">Requests waiting for approval, approved but not arrived, and failed: read every 5 minutes and shown on the Media page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="seerr-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Seerr, open Settings, General and copy the API key.</li>
+                        <li>Enter the address you open Seerr at, and the key. The key stays in the dashboard's database.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="seerr-enabled">
+                        <span>Read Seerr</span>
+                    </label>
+                    <div class="field">
+                        <label for="seerr-url">Seerr URL</label>
+                        <input type="url" id="seerr-url" placeholder="http://192.168.0.10:5055">
+                    </div>
+                    <div class="field">
+                        <label for="seerr-key">API key</label>
+                        <input type="password" id="seerr-key" autocomplete="new-password" spellcheck="false">
+                        <p class="field__hint" id="seerr-key-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="seerr-stuck">An approved request counts as stuck when it has not arrived after</label>
+                        <select id="seerr-stuck">
+                            <option value="1">1 day</option>
+                            <option value="2">2 days</option>
+                            <option value="3">3 days</option>
+                            <option value="5">5 days</option>
+                            <option value="7">7 days</option>
+                            <option value="14">14 days</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label for="seerr-alerts">Request alerts</label>
+                        <select id="seerr-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">Requests waiting for approval over an hour, stuck ones and failed ones; each is one alert. A refused key always alerts.</p>
+                    </div>
+                    <div class="field">
+                        <label for="seerr-names">Titles and who asked show to</label>
+                        <select id="seerr-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="seerr-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="seerr-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="tdarr">
+                <header class="set__head">
+                    <h2 class="set__title" id="tdarr">Tdarr</h2>
+                    <p class="set__sub">The transcode and health-check queues, failed files, space saved and the workers running: read every 2 minutes and shown on the Media page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="tdarr-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Enter the address of Tdarr's server, port 8265 by default.</li>
+                        <li>Only if Tdarr's authentication is on: make an API key in Tdarr and enter it here.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="tdarr-enabled">
+                        <span>Read Tdarr</span>
+                    </label>
+                    <div class="field">
+                        <label for="tdarr-url">Tdarr URL</label>
+                        <input type="url" id="tdarr-url" placeholder="http://192.168.0.10:8265">
+                    </div>
+                    <div class="field">
+                        <label for="tdarr-key">API key (optional)</label>
+                        <input type="password" id="tdarr-key" autocomplete="new-password" spellcheck="false">
+                        <p class="field__hint" id="tdarr-key-hint" hidden>Saved. Leave blank to keep it, or
+                            <button type="button" class="link-btn" id="tdarr-key-clear">remove it</button>.</p>
+                    </div>
+                    <div class="field">
+                        <label for="tdarr-alerts">Transcode alerts</label>
+                        <select id="tdarr-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">Files waiting with no worker running for half an hour (a paused node does not count), and a note when more files fail.</p>
+                    </div>
+                    <div class="field">
+                        <label for="tdarr-names">File names show to</label>
+                        <select id="tdarr-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="tdarr-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="tdarr-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="netalertx">
+                <header class="set__head">
+                    <h2 class="set__title" id="netalertx">NetAlertX</h2>
+                    <p class="set__sub">The devices on your network: new ones, and important ones going offline. Read every 2 minutes and shown on the Health page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="netalertx-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In NetAlertX, open Settings, System and copy <code>API_TOKEN</code>.</li>
+                        <li>Enter the address of NetAlertX's API server: the same host, port 20212 by default (<code>GRAPHQL_PORT</code>). It needs NetAlertX 25 or later.</li>
+                        <li>For a device you want to hear about when it drops off, turn on "Alert Down" for it in NetAlertX.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="netalertx-enabled">
+                        <span>Read NetAlertX</span>
+                    </label>
+                    <div class="field">
+                        <label for="netalertx-url">NetAlertX API URL</label>
+                        <input type="url" id="netalertx-url" placeholder="http://192.168.0.10:20212">
+                    </div>
+                    <div class="field">
+                        <label for="netalertx-token">API token</label>
+                        <input type="password" id="netalertx-token" autocomplete="new-password" spellcheck="false">
+                        <p class="field__hint" id="netalertx-token-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="netalertx-new">A device joins the network for the first time</label>
+                        <select id="netalertx-new">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">A note, not an alert: nothing to resolve. The first read learns what is already there and tells nothing.</p>
+                    </div>
+                    <label class="check">
+                        <input type="checkbox" id="netalertx-random">
+                        <span>Skip devices with a made-up MAC address</span>
+                    </label>
+                    <p class="field__hint">Phones and laptops make one up for each network they join, and some make a new one every so often.</p>
+                    <div class="field">
+                        <label for="netalertx-down">A device set to "Alert Down" goes offline</label>
+                        <select id="netalertx-down">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">After 5 minutes off the network; it ends once the device has been back for 10.</p>
+                    </div>
+                    <div class="field">
+                        <label for="netalertx-names">Device names and addresses show to</label>
+                        <select id="netalertx-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                    </div>
+                    <p class="settings__status" id="netalertx-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="netalertx-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="router">
+                <header class="set__head">
+                    <h2 class="set__title" id="router">Router</h2>
+                    <p class="set__sub">An OpenWrt router: the internet connection, public address, uptime, load and memory. Read every minute and shown on the Health page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="router-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>On the router, add a read-only login for the dashboard (see "OpenWrt router" in the deployment guide). Don't use root.</li>
+                        <li>Enter the router's address and that login. The password stays in the dashboard's database.</li>
+                        <li>Alerts: the WAN down for 2 minutes. Notes: the public address changes, the router restarts.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="router-enabled">
+                        <span>Read the router</span>
+                    </label>
+                    <div class="field">
+                        <label for="router-url">Router URL</label>
+                        <input type="url" id="router-url" placeholder="http://192.168.1.1">
+                    </div>
+                    <div class="set__pair">
+                        <div class="field">
+                            <label for="router-username">Login</label>
+                            <input type="text" id="router-username" autocomplete="off" spellcheck="false" placeholder="dashboard">
+                        </div>
+                        <div class="field">
+                            <label for="router-password">Password</label>
+                            <input type="password" id="router-password" autocomplete="new-password">
+                            <p class="field__hint" id="router-password-hint" hidden>Saved. Leave blank to keep it.</p>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="router-wan">WAN interface</label>
+                        <input type="text" id="router-wan" spellcheck="false" placeholder="wan">
+                        <p class="field__hint">Its name under Network, Interfaces: usually wan; wwan for a Wi-Fi uplink.</p>
+                    </div>
+                    <div class="field">
+                        <label for="router-notes">Public address changes and restarts</label>
+                        <select id="router-notes">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">Notes. The WAN going down always alerts.</p>
+                    </div>
+                    <p class="settings__status" id="router-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="router-test">Test the connection</button>
                         <button type="submit" class="btn">Save</button>
                     </div>
                 </form>

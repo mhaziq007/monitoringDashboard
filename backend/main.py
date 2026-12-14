@@ -36,6 +36,11 @@ import immich
 import downloads
 import jellyfin
 import backrest
+import netalertx
+import router
+import seerr
+import tdarr
+import apiclient
 import sessions as session_store
 
 # HOMELAB_DB_PATH points the code at another copy: scripts/restore.sh opens
@@ -1139,6 +1144,166 @@ async def backrest_loop():
             print(f"Error in Backrest loop: {e}")
         await asyncio.sleep(backrest.POLL_EVERY)
 
+# --- Notes from the integrations ----------------------------------------------------------
+
+async def note(kind: str, title: str, message: str, mode: str = "notify"):
+    """Something that happened, not a state: logged on the Alerts page and,
+    unless `mode` is "quiet", sent. "off" drops it."""
+    if mode == "off":
+        return
+    await asyncio.to_thread(alerting.log_note, DB_PATH, kind, None, title, message, time.time())
+    if mode == "notify":
+        await deliver(title, message, "info")
+    await broadcast("alerts", alert_engine.snapshot())   # the Alerts page reloads its history
+
+
+async def _read(status, fetch, *args):
+    """Run `fetch` in a thread; record what it read or why it could not."""
+    now = time.time()
+    try:
+        data = await asyncio.to_thread(fetch, *args)
+    except apiclient.ApiError as e:
+        status.reading.failed(e, now)
+        return None
+    except Exception as e:
+        status.reading.failed(apiclient.ApiError(f"unexpected error: {e}"), now)
+        return None
+    if hasattr(status, "read"):
+        status.read(data, now)
+    else:
+        status.reading.succeeded(data, now)
+    return data
+
+def _loop(poll, every: float, name: str):
+    async def loop():
+        while True:
+            try:
+                await poll()
+            except Exception as e:
+                print(f"Error in {name} loop: {e}")
+            await asyncio.sleep(every)
+    return loop
+
+# --- NetAlertX (netalertx.py) -----------------------------------------------------------
+
+netalertx_status = netalertx.Status()
+_netalertx_settings_lock = asyncio.Lock()
+_netalertx_poll_lock = asyncio.Lock()
+
+async def poll_netalertx():
+    """The devices on the network; a note for each never seen before."""
+    async with _netalertx_poll_lock:
+        settings = await asyncio.to_thread(netalertx.read_settings, DB_PATH)
+        if not netalertx.ready(settings):
+            netalertx_status.reset()
+        else:
+            netalertx_status.configured = True
+            devices = await _read(netalertx_status, netalertx.fetch_devices, settings["url"], settings["token"])
+            if devices is not None:
+                await _note_new_devices(settings, devices)
+        await handle_alert_events(alert_engine.check_netalertx(time.time(), netalertx_status, settings["down"]))
+
+async def _note_new_devices(settings: dict, devices: list):
+    status = netalertx_status
+    if status.known is None:
+        status.known = await asyncio.to_thread(netalertx.read_known, DB_PATH)
+    macs = {d["mac"] for d in devices}
+    if status.known is None:          # the first read ever: learn what is there, tell nothing
+        status.known = macs
+        await asyncio.to_thread(netalertx.write_known, DB_PATH, macs)
+        return
+    found = netalertx.newcomers(devices, status.known, settings["skip_random"])
+    if macs - status.known:
+        status.known |= macs
+        await asyncio.to_thread(netalertx.write_known, DB_PATH, status.known)
+    if found:
+        await note("network", *netalertx.describe_new(found), mode=settings["new_devices"])
+
+netalertx_loop = _loop(poll_netalertx, netalertx.POLL_EVERY, "NetAlertX")
+
+# --- The router (router.py) ---------------------------------------------------------------
+
+router_status = router.Status()
+_router_settings_lock = asyncio.Lock()
+_router_poll_lock = asyncio.Lock()
+
+async def poll_router():
+    """The router's WAN, address and uptime; notes when the address changes or it restarts."""
+    async with _router_poll_lock:
+        settings = await asyncio.to_thread(router.read_settings, DB_PATH)
+        if not router.ready(settings):
+            router_status.reset()
+        else:
+            router_status.configured = True
+            data = await _read(router_status, router.fetch_router, settings, router_status.session)
+            if data is not None:
+                await _router_notes(settings, data)
+        await handle_alert_events(alert_engine.check_router(time.time(), router_status))
+
+async def _router_notes(settings: dict, data: dict):
+    last = await asyncio.to_thread(router.read_last, DB_PATH)
+    ip, up = data["wan"]["public"], data["uptime"]
+    if last.get("ip") and ip and ip != last["ip"]:
+        await note("router", "Public IP address changed",
+                   f"The router's WAN address is now {ip} (it was {last['ip']})."
+                   + (" It is a private or carrier-grade NAT address: something else in front of the router "
+                      "has the public one." if data["wan"]["behind_nat"] else ""), mode=settings["notes"])
+    if isinstance(last.get("uptime"), int) and up is not None and up < last["uptime"]:
+        await note("router", f"{data['hostname'] or 'The router'} restarted",
+                   f"Up {alerting.duration(up)}; before that it had been up {alerting.duration(last['uptime'])}.",
+                   mode=settings["notes"])
+    await asyncio.to_thread(router.write_last, DB_PATH, {"ip": ip or last.get("ip"), "uptime": up})
+
+router_loop = _loop(poll_router, router.POLL_EVERY, "router")
+
+# --- Seerr (seerr.py) -------------------------------------------------------------------
+
+seerr_status = seerr.Status()
+_seerr_settings_lock = asyncio.Lock()
+_seerr_poll_lock = asyncio.Lock()
+
+async def poll_seerr():
+    """Requests waiting, stuck or failed, and their alert rules."""
+    async with _seerr_poll_lock:
+        settings = await asyncio.to_thread(seerr.read_settings, DB_PATH)
+        if not seerr.ready(settings):
+            seerr_status.reset()
+        else:
+            seerr_status.configured = True
+            await _read(seerr_status, seerr.fetch, settings["url"], settings["key"], seerr_status.titles)
+        await handle_alert_events(alert_engine.check_seerr(time.time(), seerr_status, settings["stuck_days"],
+                                                           settings["alerts"]))
+
+seerr_loop = _loop(poll_seerr, seerr.POLL_EVERY, "Seerr")
+
+# --- Tdarr (tdarr.py) ---------------------------------------------------------------------
+
+tdarr_status = tdarr.Status()
+_tdarr_settings_lock = asyncio.Lock()
+_tdarr_poll_lock = asyncio.Lock()
+
+async def poll_tdarr():
+    """Queues, workers and failures; a note when more files fail."""
+    async with _tdarr_poll_lock:
+        settings = await asyncio.to_thread(tdarr.read_settings, DB_PATH)
+        if not tdarr.ready(settings):
+            tdarr_status.reset()
+        else:
+            tdarr_status.configured = True
+            data = await _read(tdarr_status, tdarr.fetch, settings["url"], settings["key"])
+            if data is not None:
+                failed, seen = tdarr.failed(data), tdarr_status.failed_seen
+                if seen is not None and failed > seen:
+                    more = failed - seen
+                    latest = ", ".join(data["failed_files"][:3])
+                    await note("transcode", f"Tdarr: {more} more file{'s' if more != 1 else ''} failed",
+                               f"{failed} failed in all." + (f" Latest: {latest}." if latest else "")
+                               + " See Tdarr's Error/Cancelled tab.", mode=settings["alerts"])
+                tdarr_status.failed_seen = failed
+        await handle_alert_events(alert_engine.check_tdarr(time.time(), tdarr_status, settings["alerts"]))
+
+tdarr_loop = _loop(poll_tdarr, tdarr.POLL_EVERY, "Tdarr")
+
 # --- Jellyfin (jellyfin.py) -------------------------------------------------------------
 
 jellyfin_status = jellyfin.Status()
@@ -1375,6 +1540,10 @@ async def startup_event():
     asyncio.create_task(downloads_loop())
     asyncio.create_task(jellyfin_loop())
     asyncio.create_task(backrest_loop())
+    asyncio.create_task(netalertx_loop())
+    asyncio.create_task(router_loop())
+    asyncio.create_task(seerr_loop())
+    asyncio.create_task(tdarr_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
@@ -1472,8 +1641,10 @@ import api_backups  # noqa: E402
 import api_nodes  # noqa: E402
 import api_media  # noqa: E402
 import api_downloads  # noqa: E402
+import api_integrations  # noqa: E402
 
-for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media, api_downloads):
+for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media, api_downloads,
+              api_integrations):
     app.include_router(_area.router)
 
 # Mount frontend static files

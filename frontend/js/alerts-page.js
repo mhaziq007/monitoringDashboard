@@ -43,6 +43,10 @@ const ICONS = {
     downloads: 'fa-download',
     jellyfin: 'fa-play',
     backup: 'fa-box-archive',
+    network: 'fa-ethernet',
+    router: 'fa-route',
+    requests: 'fa-inbox',
+    transcode: 'fa-film',
 };
 
 const $ = (id) => document.getElementById(id);
