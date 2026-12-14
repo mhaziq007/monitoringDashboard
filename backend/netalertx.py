@@ -1,5 +1,5 @@
 """NetAlertX: the devices on the network, read every 2 minutes from NetAlertX's
-API server and shown on the Health page.
+API server and shown on the Network page.
 
 NetAlertX's API server listens on its own port (GRAPHQL_PORT, 20212 by
 default) and takes its API_TOKEN as "Authorization: Bearer". GET /devices
@@ -15,6 +15,8 @@ until it is back). The first read only learns what is already there. The
 token stays in the database.
 """
 
+import time
+from datetime import datetime
 from typing import Dict, List, Optional, Set
 
 from apiclient import ApiError, Reading, as_int, call, load_settings, save_settings  # noqa: F401
@@ -25,12 +27,28 @@ DOWN_AFTER = 300           # offline this long (on top of NetAlertX's own scan) 
 BACK_AFTER = 600           # and back this long before it resolves, so a flapping device is quiet
 NEW_GROUPED_OVER = 3       # more new devices at once than this make one note
 LISTED = 12                # newest devices shown
+RECENT_DAYS = 7            # first seen this recently: "joined this week"
 
 SETTINGS_KEY = "netalertx"
 KNOWN_KEY = "netalertx_known"    # the MACs seen so far, so a restart does not announce them again
 DEFAULT_SETTINGS = {"enabled": False, "url": "", "token": "", "new_devices": "notify", "skip_random": True,
                     "down": "notify", "names": "admins"}
 UNNAMED = {"", "(unknown)", "(name not found)", "(name not found", "null", "none"}
+
+
+def _unnamed(text: str) -> bool:
+    """NetAlertX's placeholders, "(unknown)" and "(Unknown: locally administered)" among them."""
+    low = text.lower()
+    return low in UNNAMED or low.startswith("(unknown") or low.startswith("(name not found")
+
+
+def _epoch(text: str) -> Optional[float]:
+    """NetAlertX's "2026-12-14 09:30:00", in its own time zone: read as this
+    machine's local time, which NetAlertX on the same LAN shares."""
+    try:
+        return datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return None
 
 
 # --- Settings -------------------------------------------------------------------
@@ -85,15 +103,17 @@ def parse_device(d: dict) -> Optional[dict]:
     if not mac:
         return None
     name = _text(d.get("devName"))
-    if name.lower() in UNNAMED:
+    if _unnamed(name):
         name = ""
     vendor = _text(d.get("devVendor"))
-    if vendor.lower() in UNNAMED:
+    if _unnamed(vendor):
         vendor = ""
     return {
         "mac": mac, "name": name, "vendor": vendor, "ip": _text(d.get("devLastIP"), 45),
         "type": _text(d.get("devType"), 40),
         "first_seen": _text(d.get("devFirstConnection"), 32), "last_seen": _text(d.get("devLastConnection"), 32),
+        "first_at": _epoch(_text(d.get("devFirstConnection"), 32)),
+        "last_at": _epoch(_text(d.get("devLastConnection"), 32)),
         "online": _flag(d.get("devPresentLastScan")),
         "new": _flag(d.get("devIsNew")), "favorite": _flag(d.get("devFavorite")),
         "alert_down": _flag(d.get("devAlertDown")), "archived": _flag(d.get("devIsArchived")),
@@ -132,9 +152,17 @@ def counts(devices: List[dict]) -> Dict[str, int]:
     return {
         "total": len(active), "online": sum(d["online"] for d in active),
         "offline": sum(not d["online"] for d in active), "new": sum(d["new"] for d in active),
+        "recent": sum(recent(d) for d in active),
         "favorites": sum(d["favorite"] for d in active), "archived": len(devices) - len(active),
         "down": sum(down(d) for d in active),
     }
+
+
+def recent(device: dict, now: Optional[float] = None) -> bool:
+    """First seen in the last week. NetAlertX's own "new" lasts until someone
+    confirms the device there, which on many networks is never."""
+    first = device.get("first_at")
+    return first is not None and (now or time.time()) - first < RECENT_DAYS * 86400
 
 
 def down(device: dict) -> bool:

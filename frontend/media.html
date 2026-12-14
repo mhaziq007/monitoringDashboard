@@ -38,6 +38,7 @@
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
+            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link is-active" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
@@ -72,13 +73,19 @@
     <p class="media-empty" id="media-empty" hidden>Nothing is connected yet.
         <span data-admin>Connect Immich, Jellyfin, the Arr apps, qBittorrent, Seerr or Tdarr under <a href="settings.html#immich">Settings</a>.</span></p>
 
-    <section class="health-block" aria-labelledby="im-title" id="im-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="im-title">Photos</h2>
-                <p class="section-head__sub backup__status" id="im-status">Loading…</p>
+    <section class="app-box" aria-labelledby="im-title" id="im-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-images"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="im-title">Immich</h2>
+                <p class="app-box__status backup__status" id="im-status">Loading…</p>
             </div>
-        </div>
+            <div class="segmented app-box__tool" id="frame-size" role="group" aria-label="Photo size" hidden>
+                <button type="button" data-size="s" title="Small photo">S</button>
+                <button type="button" data-size="m" title="Medium photo">M</button>
+                <button type="button" data-size="l" title="Large photo">L</button>
+            </div>
+        </header>
         <div class="media" id="media">
             <figure class="frame" id="frame" hidden>
                 <div class="frame__stage" id="frame-stage"></div>
@@ -101,29 +108,43 @@
                     <div class="store__head"><span>Storage</span><span id="store-figure"></span></div>
                     <div class="meter meter--lg"><span class="meter__fill" id="store-fill"></span></div>
                 </div>
+                <div class="media__queues" id="q-block" hidden>
+                    <div class="store__head"><span>Job queues</span><span class="backup__status" id="q-status"></span></div>
+                    <div class="queues" id="queues"></div>
+                    <p class="field__hint" id="q-idle"></p>
+                </div>
                 <ul class="media__notes" id="im-notes"></ul>
             </section>
         </div>
     </section>
 
-    <section class="health-block" aria-labelledby="jf-title" id="jf-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="jf-title">Playing now</h2>
-                <p class="section-head__sub backup__status" id="jf-status">Loading…</p>
+    <section class="app-box" aria-labelledby="jf-title" id="jf-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-play"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="jf-title">Jellyfin</h2>
+                <p class="app-box__status backup__status" id="jf-status">Loading…</p>
             </div>
             <a class="check-block__link" id="jf-open" target="_blank" rel="noopener" hidden>Open Jellyfin</a>
+        </header>
+        <div class="app-box__part" id="jf-now" hidden>
+            <h3 class="app-box__subtitle">Playing now</h3>
+            <div class="playing" id="jf-playing"></div>
         </div>
-        <div class="playing" id="jf-playing"></div>
+        <div class="app-box__part" id="jf-recent-block" hidden>
+            <h3 class="app-box__subtitle"><span id="jf-recent-title">Recently added</span><span class="app-box__note" id="jf-counts"></span></h3>
+            <div class="posters" id="jf-recent"></div>
+        </div>
     </section>
 
-    <section class="health-block" aria-labelledby="dl-title" id="dl-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="dl-title">Downloads</h2>
-                <p class="section-head__sub backup__status" id="dl-status">Loading…</p>
+    <section class="app-box" aria-labelledby="dl-title" id="dl-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-download"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="dl-title">Downloads</h2>
+                <p class="app-box__status backup__status" id="dl-status">Loading…</p>
             </div>
-        </div>
+        </header>
         <div class="qb" id="qb" hidden>
             <div class="qb__strip" id="qb-strip"></div>
             <div class="qb__list" id="qb-list"></div>
@@ -132,51 +153,32 @@
         <div class="arr" id="arr"></div>
     </section>
 
-    <section class="health-block" aria-labelledby="seerr-title" id="seerr-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="seerr-title">Requests</h2>
-                <p class="section-head__sub backup__status" id="seerr-status">Loading…</p>
+    <section class="app-box" aria-labelledby="seerr-title" id="seerr-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-inbox"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="seerr-title">Requests</h2>
+                <p class="app-box__status backup__status" id="seerr-status">Loading…</p>
             </div>
             <a class="check-block__link" id="seerr-open" target="_blank" rel="noopener" hidden>Open Seerr</a>
-        </div>
+        </header>
         <div class="qb__strip" id="seerr-strip"></div>
         <div class="arr" id="seerr-lists"></div>
         <p class="field__hint" id="seerr-hint" hidden></p>
     </section>
 
-    <section class="health-block" aria-labelledby="tdarr-title" id="tdarr-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="tdarr-title">Transcodes</h2>
-                <p class="section-head__sub backup__status" id="tdarr-status">Loading…</p>
+    <section class="app-box" aria-labelledby="tdarr-title" id="tdarr-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-film"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="tdarr-title">Transcodes</h2>
+                <p class="app-box__status backup__status" id="tdarr-status">Loading…</p>
             </div>
             <a class="check-block__link" id="tdarr-open" target="_blank" rel="noopener" hidden>Open Tdarr</a>
-        </div>
+        </header>
         <div class="qb__strip" id="tdarr-strip"></div>
         <div class="qb__list" id="tdarr-workers"></div>
-        <div class="arr tdarr__failed" id="tdarr-failed"></div>
-    </section>
-
-    <section class="health-block" aria-labelledby="jf-recent-title" id="jf-recent-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="jf-recent-title">Recently added</h2>
-                <p class="section-head__sub backup__status" id="jf-counts"></p>
-            </div>
-        </div>
-        <div class="posters" id="jf-recent"></div>
-    </section>
-
-    <section class="health-block" aria-labelledby="q-title" id="q-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="q-title">Immich job queues</h2>
-                <p class="section-head__sub backup__status" id="q-status"></p>
-            </div>
-        </div>
-        <div class="queues" id="queues"></div>
-        <p class="field__hint health-hint" id="q-idle"></p>
+        <div class="tdarr__failed" id="tdarr-failed"></div>
     </section>
 </main>
 

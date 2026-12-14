@@ -55,7 +55,10 @@ export function drawSparkline(canvas, history, colorToken) {
     const { ctx, width, height } = box;
     const color = cssVar(colorToken);
     const step = width / (history.length - 1);
-    const y = (value) => height - 1.5 - (Math.max(0, Math.min(100, value)) / 100) * (height - 3);
+    // Scaled to the recent peak (at least 10%), so a quiet machine's line
+    // still moves under its meter instead of lying flat along the bottom.
+    const top = Math.min(100, Math.max(10, Math.ceil(Math.max(...history) / 10) * 10));
+    const y = (value) => height - 1.5 - (Math.max(0, Math.min(top, value)) / top) * (height - 3);
 
     ctx.beginPath();
     history.forEach((value, i) => {

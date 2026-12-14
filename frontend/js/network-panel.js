@@ -1,4 +1,4 @@
-/* The router and the devices on the network, on the Health page. Addresses
+/* The router and the devices on the network, on the Network page. Addresses
    reach admins only; device names reach viewers only when Settings allows.
    Server: backend/api_integrations.py (router.py, netalertx.py). */
 
@@ -77,28 +77,22 @@ async function readRouter() {
 
 // --- NetAlertX ------------------------------------------------------------------
 
-/** NetAlertX writes "2026-12-14 09:30:00" in its own time zone: read as local. */
-function since(text, now) {
-    const t = Date.parse((text || '').replace(' ', 'T'));
-    return Number.isNaN(t) ? '' : ago(now - t / 1000);
-}
-
-function deviceRow(d, now, meta) {
-    // An unnamed device goes by its maker; its address is on the line below.
+/** A device on one line: a dot for online, offline or down, its name (an
+    unnamed one goes by its maker or address), address and maker below. */
+function deviceRow(d, now, state) {
     const name = d.name || (d.vendor ? `${d.vendor} device` : d.ip || d.mac);
-    const where = [d.ip, d.name ? d.vendor : ''].filter(Boolean).join(' · ');
-    return `<li${d.online ? '' : ' data-off'}>
-        <span class="rows__main" title="${esc(d.mac)}">${esc(name)}</span>
-        <span class="rows__sub">${esc(where)}</span>
-        <span class="rows__meta">${meta(d, now)}</span>
+    const where = [d.ip !== name ? d.ip : '', d.name ? d.vendor : ''].filter(Boolean).join(' · ');
+    let meta = '';
+    if (state === 'down') meta = d.since ? `down ${ago(now - d.since).replace(' ago', '')}` : 'down';
+    else if (d.recent) meta = `<span class="dev__new">joined ${ago(now - d.first_at)}</span>`;
+    else if (state === 'offline' && d.last_at) meta = `seen ${ago(now - d.last_at)}`;
+    return `<li class="dev" data-state="${state}" title="${esc(d.mac)}${d.first_at
+        ? ` · first seen ${new Date(d.first_at * 1000).toLocaleDateString()}` : ''}">
+        <span class="dev__dot"></span>
+        <span class="dev__name">${esc(name)}</span>
+        <span class="dev__meta">${meta}</span>
+        <span class="dev__sub">${esc(where)}</span>
     </li>`;
-}
-
-function tile(title, state, tone, rows) {
-    return `<article class="arr__app" data-tone="${tone}">
-        <header class="arr__head"><span class="arr__name">${title}</span><span class="arr__state">${state}</span></header>
-        <ul class="rows">${rows}</ul>
-    </article>`;
 }
 
 async function readDevices() {
@@ -122,27 +116,30 @@ async function readDevices() {
     if (c) {
         facts.push(fact(`<b>${n(c.online)}</b> online`, 'ok'), fact(`<b>${n(c.offline)}</b> offline`));
         if (c.down) facts.push(fact(`<i class="fa-solid fa-triangle-exclamation"></i><b>${n(c.down)}</b> down`, 'warn'));
-        if (c.new) facts.push(fact(`<b>${n(c.new)}</b> new`));
+        if (c.recent) facts.push(fact(`<b>${n(c.recent)}</b> joined this week`));
         if (c.archived) facts.push(fact(`${n(c.archived)} archived`));
     }
     $('nax-strip').innerHTML = facts.join('');
+
     const now = r.now;
-    const tiles = [];
-    if (r.names && r.down?.length) {
-        tiles.push(tile('Down', plural(r.down.length, 'device'), 'warn', r.down.map((d) => deviceRow(d, now,
-            (x) => (x.since ? `off ${ago(now - x.since).replace(' ago', '')}` : `seen ${since(x.last_seen, now)}`))).join('')));
+    const list = $('nax-lists');
+    if (r.names && r.devices) {
+        const down = new Set((r.down || []).map((d) => d.mac));
+        const since = Object.fromEntries((r.down || []).map((d) => [d.mac, d.since]));
+        const group = (title, devices) => (devices.length
+            ? `<li class="dev-group">${title} <span>${n(devices.length)}</span></li>${devices.map((d) => deviceRow(
+                { ...d, since: since[d.mac] }, now, down.has(d.mac) ? 'down' : d.online ? 'online' : 'offline')).join('')}`
+            : '');
+        const online = r.devices.filter((d) => d.online);
+        const offline = r.devices.filter((d) => !d.online);
+        // Down first among the offline ones: those are the ones that matter.
+        offline.sort((a, b) => down.has(b.mac) - down.has(a.mac));
+        list.innerHTML = `<ul class="devs">${group('Online', online)}${group('Offline', offline)}</ul>`;
+    } else {
+        list.innerHTML = '';
     }
-    if (r.names && r.new?.length) {
-        tiles.push(tile('New', 'not yet confirmed in NetAlertX', '', r.new.map((d) => deviceRow(d, now,
-            (x) => `first seen ${since(x.first_seen, now)}`)).join('')));
-    }
-    if (r.names && r.newest?.length) {
-        tiles.push(tile('Newest', 'by first seen', '', r.newest.map((d) => deviceRow(d, now,
-            (x) => since(x.first_seen, now))).join('')));
-    }
+    list.hidden = !list.innerHTML;
     $('nax-names').hidden = r.names || !c;
-    $('nax-lists').innerHTML = tiles.join('');
-    $('nax-lists').hidden = !tiles.length;
 }
 
 export function startNetworkPanels() {

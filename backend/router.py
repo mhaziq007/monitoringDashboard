@@ -1,5 +1,5 @@
 """The OpenWrt router: its internet (WAN) link, public address, uptime, load
-and memory, read every minute over ubus and shown on the Health page.
+and memory, read every minute over ubus and shown on the Network page.
 
 OpenWrt answers JSON-RPC on /ubus (uhttpd-mod-ubus, there with LuCI). A login
 from /etc/config/rpcd gets a session: ["000...0", "session", "login",

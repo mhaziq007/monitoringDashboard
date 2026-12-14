@@ -93,11 +93,35 @@ function renderQueues(queues, stuck) {
             <div class="queue__counts">${parts.join(' · ') || '&nbsp;'}</div>
         </div>`;
     }).join('');
-    $('q-idle').textContent = idle.length
-        ? `${busy.length ? 'Idle' : 'All idle'}: ${idle.map((q) => q.label).join(', ')}.` : '';
+    const idleLine = $('q-idle');
+    idleLine.textContent = !idle.length ? '' : busy.length ? `${idle.length} more idle` : `All ${idle.length} idle`;
+    idleLine.title = idle.map((q) => q.label).join(', ');
 }
 
 let photosWanted = null;
+
+// --- Photo size -----------------------------------------------------------------
+
+const PHOTO_SIZES = ['s', 'm', 'l'];
+
+function setPhotoSize(size) {
+    const chosen = PHOTO_SIZES.includes(size) ? size : 'm';
+    $('media').dataset.size = chosen;
+    for (const btn of $('frame-size').querySelectorAll('button')) {
+        const on = btn.dataset.size === chosen;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-pressed', String(on));
+    }
+    localStorage.setItem('photoSize', chosen);
+}
+
+function mountPhotoSize() {
+    setPhotoSize(localStorage.getItem('photoSize'));
+    $('frame-size').addEventListener('click', (event) => {
+        const btn = event.target.closest('button[data-size]');
+        if (btn) setPhotoSize(btn.dataset.size);
+    });
+}
 
 async function read() {
     let data;
@@ -140,6 +164,7 @@ const frame = {
 
     toggle(on) {
         $('frame').hidden = !on;
+        $('frame-size').hidden = !on;
         $('media').dataset.frame = String(on);
         clearTimeout(this.timer);
         if (on) this.next();
@@ -245,6 +270,7 @@ async function start() {
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
     frame.mount();
+    mountPhotoSize();
     startJellyfinPanel((on) => connected('jellyfin', on));
     startDownloadsPanel((on) => connected('downloads', on));
     startLibraryPanels(connected);

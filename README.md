@@ -41,24 +41,24 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
 - **📊 30-Day SQLite History & Downsampling**: Lab-wide power consumption is logged every minute with automatic 30-day retention pruning. Features fast mathematical integer-bucketing downsampling (`6H`, `24H`, `7D`, `30D`).
 - **🖥️ Deep Hardware Instrumentation**:
   - **CPU & RAM**: Marketing model retrieval, core count breakdown, and live utilization bars with real-time Canvas sparklines.
-  - **Power Draw (Watts)**: Real-time CPU and GPU wattage tracking (via Linux RAPL / hwmon, Windows Performance Counters, or TDP load interpolation) with estimated monthly running electricity costs.
+  - **Power Draw (Watts)**: Real-time CPU and GPU wattage tracking (via Linux RAPL / hwmon, Windows Performance Counters, or TDP load interpolation) with the monthly running cost: the headline is the last 24 hours' average, with what the lab draws right now beside it.
   - **Storage & I/O**: Multi-disk partition scanning with individual utilization meters and live read/write throughput speeds ($\text{MB/s}$).
   - **Watched hardware**: each machine's memory, CPU threads, GPU and mounts are learned from its reports, with an alert when one goes missing (a dead memory stick, a disk that did not mount, a GPU gone after a driver update). Also an alert when a machine's clock drifts, and a note when one restarts.
   - **Restart needed**: a machine waiting for a restart to finish an update (a new kernel, libc) shows it on its card, with the packages, and in the weekly report.
   - **Containers**: each one's CPU and memory in the node's details, sortable, with an alert when one nears its memory limit and a note when one is killed for running out of memory; Docker's disk use (images, volumes, build cache) and what could be freed; and a **Logs** link to [Dozzle](https://dozzle.dev) for each.
-  - **Tailscale map** (Health page): the tailnet drawn from the dashboard's own machine, whose agent pings every other machine every 5 minutes: each line says direct on the LAN, direct over the internet, relayed (and where), or not answering, with the round trip. Alerts 14 days before a key expires (and when it has), when a node is logged out, and when a machine that was reached directly goes through a relay.
+  - **Tailscale map** (Network page): the tailnet drawn from the dashboard's own machine, whose agent pings every other machine every 5 minutes: each line says direct on the LAN, direct over the internet, relayed (and where), or not answering, with the round trip. Alerts 14 days before a key expires (and when it has), when a node is logged out, and when a machine that was reached directly goes through a relay.
   - **Failed systemd services**: each Linux agent reports units in the failed state; one failed for a minute alerts ("griffin: restic-backup.service failed") and shows in the node's details, where a unit that is expected to fail can be ignored.
   - **Check for updates now**: one button on the Devices page asks every machine to check its OS packages and container images at once, and shows when each has answered.
   - **Disk-full forecast**: each disk is sampled hourly; from a week's trend it says "full in about 16 days (+3 GB/day)", and alerts a week ahead.
   - **Drive health from [Scrutiny](https://github.com/AnalogJ/scrutiny)**: each drive's SMART verdict under its node and on the Health page (connect it under Settings), with an alert when one fails. Read-only; Scrutiny keeps doing the collecting.
-  - **Immich** (Media page): a frame of random photos from your timeline, a new one every 30 seconds with where and when it was taken, beside the library's size, its storage and what its job queues are working on. Connect it under Settings with an API key; the address and key stay in the dashboard's database, never in a file. Alerts when Immich refuses the key, or a queue has jobs waiting and none running for half an hour.
+  - **Immich** (Media page): a frame of random photos from your timeline, a new one every 30 seconds with where and when it was taken, in three sizes (S, M, L), beside the library's size, its storage and what its job queues are working on. Connect it under Settings with an API key; the address and key stay in the dashboard's database, never in a file. Alerts when Immich refuses the key, or a queue has jobs waiting and none running for half an hour.
   - **Downloads** (Media page): each Arr app's health checks and the queue items that need attention (Sonarr, Radarr, Lidarr, Readarr, Whisparr, Prowlarr, Bazarr), and qBittorrent's speeds, connection and downloads. Alerts on a health warning that lasts, an import stuck for an hour, a download stalled for hours (6 by default), or qBittorrent losing its connection.
-  - **Jellyfin** (Media page): who is playing what, whether it plays directly or transcodes (with or without hardware, and why), and what was added recently.
+  - **Jellyfin** (Media page, in its own box after Immich): who is playing what, whether it plays directly or transcodes (with or without hardware, and why), and what was added recently.
   - **Backups from [Backrest](https://github.com/garethgeorge/backrest)** (Health page): each plan's last backup, last good one, next run and the last 30 days, alerting on a failed backup or a plan with no good backup for 36 hours.
   - **Requests from Seerr** (Media page): requests waiting for approval, approved ones that have not arrived after a few days (3 by default), and failed ones, each one alert that can be quiet or off.
   - **Transcodes from Tdarr** (Media page): the transcode and health-check queues, the workers running, files that failed and the space saved. Alerts when files wait half an hour with no worker running (a paused node does not count); a note when more files fail.
-  - **The router** (Health page, OpenWrt): whether the internet connection is up, the public address, traffic, load, memory and uptime, through a read-only login. Alerts when the WAN is down for 2 minutes; notes when the public address changes or the router restarts.
-  - **Devices on the network from [NetAlertX](https://github.com/jokob-sk/NetAlertX)** (Health page): how many devices are online, which are new and which are down. A device joining for the first time is a note; a device set to "Alert Down" in NetAlertX alerts after 5 minutes away. Names and addresses are shown to admins unless Settings shares them.
+  - **The router** (Network page, OpenWrt): whether the internet connection is up, the public address, traffic, load, memory and uptime, through a read-only login. Alerts when the WAN is down for 2 minutes; notes when the public address changes or the router restarts.
+  - **Devices on the network from [NetAlertX](https://github.com/jokob-sk/NetAlertX)** (Network page): every device, online ones first, which joined this week and which are down. A device joining for the first time is a note; a device set to "Alert Down" in NetAlertX alerts after 5 minutes away. Names and addresses are shown to admins unless Settings shares them.
   - **Network & Bandwidth**: Live download/upload transfer rates.
   - **Network checks** (Health page):
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
@@ -132,7 +132,8 @@ sequenceDiagram
 │   ├── index.html                # Devices and hardware monitoring view
 │   ├── services.html             # Self-hosted services health view
 │   ├── alerts.html               # Open alerts and their history
-│   ├── health.html               # Tailscale map, drive health, backups, DNS, certificates, VPN
+│   ├── health.html               # Drive health, backups, DNS, certificates, VPN
+│   ├── network.html              # Tailscale map, the router, the devices on the network
 │   ├── media.html                # Immich, Jellyfin, the Arr apps and qBittorrent
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
@@ -154,14 +155,15 @@ sequenceDiagram
 │       ├── devices.js            # Devices page controller & alert hysteresis
 │       ├── services-page.js      # Services page controller & latency calculator
 │       ├── alerts-page.js        # Alerts page: active and history lists
-│       ├── health-page.js        # Health page: the tailnet map, drives, DNS, certificates, VPN
+│       ├── health-page.js        # Health page: drives, backups, DNS, certificates, VPN
+│       ├── network-page.js       # Network page: the tailnet map, the router, NetAlertX
 │       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
 │       ├── media-page.js         # Media page: the photo frame, Immich's library and queues, and the panels below
 │       ├── immich-settings.js    # Settings → Immich: address, API key, who sees the photos
 │       ├── jellyfin-panel.js     # Media page: what is playing and recently added
 │       ├── downloads-panel.js    # Media page: qBittorrent and the Arr apps
 │       ├── backrest-panel.js     # Health page: Backrest's plans
-│       ├── network-panel.js      # Health page: the router and NetAlertX's devices
+│       ├── network-panel.js      # Network page: the router and NetAlertX's devices
 │       ├── library-panel.js      # Media page: Seerr's requests and Tdarr's transcodes
 │       ├── blob-images.js        # Images fetched with the sign-in token and shown as blob: URLs
 │       ├── settings-form.js      # Shared helpers for the Settings forms
@@ -296,7 +298,7 @@ Both unpack it, run SQLite's integrity check and open it with the dashboard's ow
 - **Alert Thresholds & Electricity Tariff**: Edit `frontend/js/config.js` to customize CPU/GPU trip points and recovery points, and `TARIFF` for your time-of-use electricity prices (peak and off-peak $/kWh as printed on the bill, peak hours and months, and GST). The running cost uses this month's peak/off-peak blend.
 - **Virtual Machines**: VMs are detected automatically and left out of the lab power and running cost, since their power is either already in the host's reading or (for cloud instances) not on your bill. Override with `HOMELAB_IS_VM=yes|no` in the agent environment, or `--vm yes|no` / `-Vm yes|no` on the install scripts.
 - **Arranging Cards**: Drag a node card by its grip handle to rearrange the board (or focus the grip and use the arrow keys). The order is remembered per browser; new nodes join at the end. Cards pack into the space beside taller ones instead of leaving gaps.
-- **Card Sizes**: The size button on each node card cycles **normal → large → compact**. A large card spans two columns and shows the node's history charts, disks, network, GPU and containers inline; a compact one keeps only its meters. Sizes are remembered per browser.
+- **Card Sizes**: The size button on each node card opens a menu of four sizes: **compact** (meters only), **normal** (meters and tiles), **with charts** (one column, plus the node's history charts) and **large** (two columns, with the charts, disks, network, GPU and containers inline). Sizes are remembered per browser. **Details** opens the drawer, at least half the window wide, with its sections side by side.
 - **Muting a Node**: Before working on a node, open it and pick **1 hour**, **4 hours** or **Until back online** at the top of its details. While it is muted, nothing new is sent for that node or for the services on it (matched by the address in their URL), and its card shows a muted badge; alerts already open can still resolve. *Until back online* lasts until the node has gone down and reported again, plus 10 minutes for its containers and services to start (24 hours at most). When a mute ends, anything still wrong alerts as usual.
 - **Disk Alerts**: Each disk alerts at 90% by default. In a node's Storage section (drawer or large card), the **Alert at** selector sets that disk to 80%, 95%, 98% or Off, e.g. for a media drive that is meant to fill up. The setting is stored on the server and applies in every browser, and each disk's meter colours against its own threshold.
 - **Monitored Services**: Edit `backend/services.json` to add or remove self-hosted web applications. To keep your own URLs (domain names, tailnet hosts) out of git, put the list in `backend/services.local.json` instead: it is git-ignored and, when present, used in place of `services.json`.

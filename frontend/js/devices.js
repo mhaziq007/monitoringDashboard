@@ -24,7 +24,7 @@ const nodes = new Map();   // hostname -> latest device payload (+ history, aler
 const cards = new Map();   // hostname -> { el, ref }
 let order = readOrder();     // hostnames in the order the user arranged them
 let dragging = null;         // the card being dragged, while a drag is in progress
-let sizes = readSizes();     // hostname -> 'large' | 'compact'; absent means normal
+let sizes = readSizes();     // hostname -> 'compact' | 'charts' | 'large'; absent means normal
 let openHost = null;
 let drawerCharts = [];
 const nodeHistory = new Map();   // hostname -> that node's samples for the selected range
@@ -72,14 +72,18 @@ function readSizes() {
     }
 }
 
-// Clicking the size button steps through these. A large card spans two
-// columns and shows what the drawer would, so a node you watch closely
-// needs no clicking; a compact one keeps just its meters.
+// The size button opens a menu of these, smallest first. "With charts" adds
+// the node's CPU, memory and network history in its own column; a large card
+// spans two columns and shows what the drawer would, so a node you watch
+// closely needs no clicking; a compact one keeps just its meters.
 const SIZES = {
-    normal:  { next: 'large',   icon: 'fa-maximize', title: 'Larger: show details on the card' },
-    large:   { next: 'compact', icon: 'fa-minimize', title: 'Compact: meters only' },
-    compact: { next: 'normal',  icon: 'fa-expand',   title: 'Normal size' },
+    compact: { icon: 'fa-compress', label: 'Compact', hint: 'Meters only' },
+    normal:  { icon: 'fa-expand', label: 'Normal', hint: 'Meters and tiles' },
+    charts:  { icon: 'fa-chart-line', label: 'With charts', hint: 'Adds the history charts' },
+    large:   { icon: 'fa-maximize', label: 'Large', hint: 'Two columns, everything' },
 };
+/** Sizes whose card draws the node's own history charts. */
+const withHistory = (size) => size === 'charts' || size === 'large';
 
 const PERCENT_CHART = { axis: (v) => `${Math.round(v)}%`, readout: (v) => `${v.toFixed(0)}%`, minPeak: 10, max: 100 };
 const LOAD_CHARTS = {
@@ -259,8 +263,9 @@ function buildCard(device) {
     ref.grip.addEventListener('keydown', (event) => nudgeCard(event, el));
     ref.size.addEventListener('click', (event) => {
         event.stopPropagation();
-        resizeCard(device.hostname);
+        openSizeMenu(device.hostname, ref.size);
     });
+    ref.size.addEventListener('keydown', (event) => event.stopPropagation());
     // A large card already shows the drawer's content; reading or hovering
     // its charts should not open the drawer on top of it.
     ref.extra.addEventListener('click', (event) => event.stopPropagation());
@@ -292,8 +297,9 @@ function updateCard(device) {
     const size = sizes[device.hostname] || 'normal';
     el.dataset.size = size;
     ref.size.firstElementChild.className = `fa-solid ${SIZES[size].icon}`;
-    ref.size.title = SIZES[size].title;
-    ref.size.setAttribute('aria-label', SIZES[size].title);
+    ref.size.title = `Card size: ${SIZES[size].label}`;
+    ref.size.setAttribute('aria-label', ref.size.title);
+    ref.size.setAttribute('aria-haspopup', 'menu');
 
     ref.status.dataset.state = online ? 'online' : 'offline';
     ref.statusText.textContent = online ? 'Online' : 'Offline';
@@ -410,8 +416,63 @@ function updateCard(device) {
     }
 }
 
-function resizeCard(hostname) {
-    const next = SIZES[sizes[hostname] || 'normal'].next;
+/** The size menu under a card's size button; one open at a time. */
+let sizeMenu = null;
+
+function closeSizeMenu(focusButton = false) {
+    if (!sizeMenu) return;
+    const { menu, button } = sizeMenu;
+    sizeMenu = null;
+    menu.remove();
+    button.setAttribute('aria-expanded', 'false');
+    if (focusButton) button.focus();
+}
+
+function openSizeMenu(hostname, button) {
+    const again = sizeMenu?.button === button;
+    closeSizeMenu();
+    if (again) return;
+    const current = sizes[hostname] || 'normal';
+    const menu = document.createElement('div');
+    menu.className = 'size-menu';
+    menu.setAttribute('role', 'menu');
+    menu.innerHTML = Object.entries(SIZES).map(([key, s]) => `
+        <button type="button" role="menuitemradio" aria-checked="${key === current}" data-size="${key}">
+            <i class="fa-solid ${s.icon}"></i><span><b>${s.label}</b><small>${s.hint}</small></span>
+        </button>`).join('');
+    menu.addEventListener('click', (event) => {
+        event.stopPropagation();
+        const choice = event.target.closest('button[data-size]');
+        if (!choice) return;
+        closeSizeMenu(true);
+        resizeCard(hostname, choice.dataset.size);
+    });
+    menu.addEventListener('keydown', (event) => {
+        event.stopPropagation();
+        const items = [...menu.querySelectorAll('button')];
+        const at = items.indexOf(document.activeElement);
+        if (event.key === 'Escape') closeSizeMenu(true);
+        else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            items[(at + (event.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+        }
+    });
+    // Fixed to the window, so the card's overflow cannot clip it.
+    const box = button.getBoundingClientRect();
+    menu.style.top = `${box.bottom + 6}px`;
+    menu.style.right = `${Math.max(8, window.innerWidth - box.right)}px`;
+    document.body.append(menu);
+    button.setAttribute('aria-expanded', 'true');
+    sizeMenu = { menu, button };
+    (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button')).focus();
+}
+
+document.addEventListener('click', () => closeSizeMenu());
+window.addEventListener('resize', () => closeSizeMenu());
+window.addEventListener('scroll', () => closeSizeMenu(), { passive: true });
+
+function resizeCard(hostname, next) {
+    if ((sizes[hostname] || 'normal') === next) return;
     if (next === 'normal') delete sizes[hostname];
     else sizes[hostname] = next;
     localStorage.setItem('nodeSizes', JSON.stringify(sizes));
@@ -419,7 +480,10 @@ function resizeCard(hostname) {
     const entry = cards.get(hostname);
     entry.detailsHtml = '';
     updateCard(nodes.get(hostname));
-    if (next === 'large') showNodeHistory(hostname);
+    if (withHistory(next)) {
+        // After layout, so the charts measure the card's new width.
+        requestAnimationFrame(() => showNodeHistory(hostname));
+    }
     // The sparkline canvas changes width with the card.
     const device = nodes.get(hostname);
     if (device.cpuHistory?.length > 1) drawSparkline(entry.ref.cpuSpark, device.cpuHistory, '--m-cpu');
@@ -764,14 +828,16 @@ function updateFleet() {
     set('stat-power-foot', `${drawing} node${drawing === 1 ? '' : 's'} drawing`
         + (vms ? ` · ${vms} VM${vms === 1 ? '' : 's'} excluded` : ''));
 
-    set('stat-cost', money(monthlyCost(power)));
+    // The headline is the last 24 hours' average, which holds still; what the
+    // lab draws this moment moves with every report, so it goes underneath.
     const peakMonth = TARIFF.peakMonths.includes(new Date().getMonth() + 1);
-    set('stat-cost-foot', `per month · $${effectiveRate().toFixed(2)}/kWh `
-        + (peakMonth ? 'peak/off-peak blend' : 'off-peak'));
+    const rate = `$${effectiveRate().toFixed(2)}/kWh ${peakMonth ? 'peak/off-peak blend' : 'off-peak'}`;
     const average = labPower?.avg_24h;
-    set('stat-cost-avg', (average === null || average === undefined)
-        ? '24h average —'
-        : `24h avg ${money(monthlyCost(average))}/mo · ${labPower.samples_24h} readings`);
+    const known = average !== null && average !== undefined;
+    set('stat-cost', money(monthlyCost(known ? average : power)));
+    set('stat-cost-foot', known ? `per month · 24h average · ${rate}` : `per month · ${rate}`);
+    set('stat-cost-avg', `Right now ${money(monthlyCost(power))}/mo`
+        + (known ? ` · from ${labPower.samples_24h} readings` : ''));
 
     const load = fleetLoad(live);
     const pct = (value) => (value === null ? '—' : `${value.toFixed(0)}<small>%</small>`);
@@ -1448,7 +1514,7 @@ function networkSection(device) {
 
 /** Hosts whose history is on screen: large cards and the open drawer. */
 const historyHosts = () => new Set([
-    ...[...nodes.keys()].filter((host) => sizes[host] === 'large'),
+    ...[...nodes.keys()].filter((host) => withHistory(sizes[host])),
     ...(openHost ? [openHost] : []),
 ]);
 
@@ -1468,7 +1534,7 @@ async function loadNodeHistory(hostname) {
 function drawNodeHistory(hostname) {
     const data = nodeHistory.get(hostname) || [];
     const entry = cards.get(hostname);
-    if (entry && sizes[hostname] === 'large') {
+    if (entry && withHistory(sizes[hostname])) {
         entry.charts ||= nodeCharts(
             [entry.ref.histCpu, entry.ref.histCpuTip],
             [entry.ref.histMem, entry.ref.histMemTip],
