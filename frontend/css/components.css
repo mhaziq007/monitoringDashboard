@@ -4102,3 +4102,20 @@ body.is-arranging * {
 .check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--s-2) var(--s-4); }
 .statuspage-link { display: flex; gap: var(--s-2); }
 .statuspage-link input { flex: 1; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-12); }
+
+/* A GPU's details: meters beside its figures where there is room (the full
+   width of a large card or the drawer), stacked where there is not; the
+   processes in columns under both. */
+.gpu {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    gap: var(--s-3) var(--s-5);
+    align-items: start;
+}
+.gpu__meters { display: grid; gap: var(--s-2); }
+.gpu__meters .gpu-slow { margin-top: 0; }
+.gpu__facts { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
+.gpu-procs { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); column-gap: var(--s-2); }
+.node__details > section:has(.gpu),
+.drawer__sections > section:has(.gpu) { grid-column: 1 / -1; }
+.ai-gpu .gpu .kv { margin-top: 0; }
