@@ -4,7 +4,7 @@ minutes and shown on the Network page.
 
 Speedtest Tracker's API takes a token made under its API Tokens page, with
 the "results:read" ability, in Authorization: Bearer (routes/api/v1). Read:
-GET /api/v1/results?sort=-created_at&page[size]=N&filter[start_at]=>=<date>:
+GET /api/v1/results?sort=-created_at&page[size]=N&page[number]=P&filter[start_at]=>=<date>:
 {"data": [{id, status, ping (ms), download and upload (bytes per second),
 healthy, created_at, data: {Ookla's result}}]}. created_at is in Speedtest
 Tracker's own time zone (APP_TIMEZONE, else TZ, else UTC), so the exact
@@ -15,6 +15,12 @@ external address it reports.
 Told: the latest test failed, or came in under `slow_pct` of the last 30
 days' median download (an alert until a test is back over it), and Speedtest
 Tracker refusing the token.
+
+The largest page Speedtest Tracker allows is its API_MAX_RESULTS (500 in
+current versions, less in older ones or where it was set lower); a bigger
+page[size] is answered 422. So pages of PAGE_SIZES are tried in turn, the
+size that worked is remembered per URL, and pages are read until 30 days
+are covered.
 """
 
 import statistics
@@ -26,7 +32,9 @@ from apiclient import ApiError, Reading, as_int, call, load_settings, save_setti
 POLL_EVERY = 600
 REFUSED_AFTER = 600
 DAYS = 30
-PAGE = 500
+PAGE_SIZES = (500, 100, 25)
+MAX_PAGES = 60             # 30 days of hourly tests at 25 a page is 29
+_page_size = {}            # URL -> the page size it accepted
 SETTINGS_KEY = "speedtest"
 DEFAULT_SETTINGS = {"enabled": False, "url": "", "token": "", "slow_pct": 50, "alerts": "notify"}
 SLOW_CHOICES = (25, 40, 50, 60, 75)
@@ -92,16 +100,41 @@ def parse_result(r: dict) -> Optional[dict]:
     }
 
 
+def _read_pages(url: str, token: str, since: str, size: int) -> List[dict]:
+    items: List[dict] = []
+    for number in range(1, MAX_PAGES + 1):
+        data = call("Speedtest Tracker", url,
+                    f"/api/v1/results?sort=-created_at&page%5Bsize%5D={size}&page%5Bnumber%5D={number}"
+                    f"&filter%5Bstart_at%5D=%3E%3D{since}",
+                    {"Authorization": f"Bearer {token}"})
+        if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+            raise ApiError("Speedtest Tracker's answer was not its results: is this the right URL?", refused=True)
+        items += [x for x in data["data"] if isinstance(x, dict)]
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        last = meta.get("last_page")
+        if len(data["data"]) < size or (isinstance(last, int) and number >= last):
+            break
+    return items
+
+
 def fetch(url: str, token: str, now: float) -> dict:
     since = datetime.fromtimestamp(now - DAYS * 86400, timezone.utc).strftime("%Y-%m-%d")
-    data = call("Speedtest Tracker", url,
-                f"/api/v1/results?sort=-created_at&page%5Bsize%5D={PAGE}&filter%5Bstart_at%5D=%3E%3D{since}",
-                {"Authorization": f"Bearer {token}"})
-    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
-        raise ApiError("Speedtest Tracker's answer was not its results: is this the right URL?", refused=True)
-    results = sorted((r for r in (parse_result(x) for x in data["data"] if isinstance(x, dict)) if r),
-                     key=lambda r: r["at"])
-    return {"results": results}
+    sizes = [s for s in PAGE_SIZES if s <= _page_size.get(url, PAGE_SIZES[0])]
+    for size in sizes:
+        try:
+            items = _read_pages(url, token, since, size)
+        except ApiError as e:
+            if e.status == 422 and size != sizes[-1]:
+                continue      # a page bigger than its API_MAX_RESULTS: try a smaller one
+            raise
+        _page_size[url] = size
+        break
+    seen, results = set(), []
+    for r in (parse_result(x) for x in items):
+        if r and r["id"] not in seen:     # a test finishing between pages can repeat one
+            seen.add(r["id"])
+            results.append(r)
+    return {"results": sorted(results, key=lambda r: r["at"])}
 
 
 def summary(results: List[dict]) -> dict:

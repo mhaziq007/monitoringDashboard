@@ -55,6 +55,7 @@ class Fake:
 
     def __init__(self):
         self.results = [result(i, 300 + i, 48 - i) for i in range(10)]
+        self.max_page = 500      # Speedtest Tracker's API_MAX_RESULTS
         self.nd_playing = [{"id": "s1", "title": "Song", "artist": "Band", "album": "Record", "coverArt": "al-1",
                             "duration": 200, "username": "amna", "playerName": "Feishin", "minutesAgo": 0,
                             "positionMs": 61000, "state": "playing", "year": 2020}]
@@ -85,7 +86,13 @@ class Fake:
                     if self.headers.get("Authorization") != f"Bearer {ST_TOKEN}":
                         return self.reply(401, {"message": "Unauthenticated."})
                     assert q["sort"] == "-created_at" and q["filter[start_at]"].startswith(">=")
-                    return self.reply(200, {"data": list(reversed(fake.results)), "meta": {}})
+                    size, number = int(q["page[size]"]), int(q.get("page[number]", 1))
+                    if size > fake.max_page:
+                        return self.reply(422, {"message": "Validation failed."})
+                    newest = list(reversed(fake.results))
+                    last = max(1, -(-len(newest) // size))
+                    return self.reply(200, {"data": newest[(number - 1) * size:number * size],
+                                            "meta": {"last_page": last}})
                 if path.startswith("/nd/rest/"):
                     ok = (q.get("u") == ND_USER and q.get("t") == hashlib.md5((ND_PASS + q.get("s", "")).encode()).hexdigest()
                           and q.get("f") == "json")
@@ -353,3 +360,14 @@ def test_the_status_page_needs_its_link_and_shows_only_what_was_picked(c, monkey
     assert anon.get("/api/public/status", headers={"X-Status-Token": token}).status_code == 404
     assert c.put("/api/settings/statuspage", json={"services": ["Nope"]}).status_code == 400
     assert "Family" not in json.dumps(c.get("/api/audit").json())                 # the link is not logged
+
+
+def test_speedtest_pages_down_when_its_page_limit_is_lower(c, fake, monkeypatch):
+    """Older Speedtest Tracker, or API_MAX_RESULTS set low: 422 for a big
+    page, so smaller pages are read, as many as 30 days take."""
+    monkeypatch.setattr(speedtest, "_page_size", {})
+    fake.max_page = 25
+    fake.results = [result(i, 300 + i, 48 - i * 0.1) for i in range(60)]
+    data = speedtest.fetch(fake.url + "/st", ST_TOKEN, time.time())
+    assert len(data["results"]) == 60 and len({r["id"] for r in data["results"]}) == 60
+    assert speedtest._page_size[fake.url + "/st"] == 25
