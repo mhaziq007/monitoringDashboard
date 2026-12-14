@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0d">
+<script src="js/theme-boot.js"></script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!-- Add to home screen. use-credentials: behind a sign-in proxy (Authelia) the
+     manifest is fetched with the proxy's cookie, as the pages are. -->
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="Wyrmwatch">
+<title>Music · Wyrmwatch</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/components.css">
+</head>
+<body>
+
+<header class="topbar">
+    <div class="topbar__inner shell">
+        <a class="brand" href="index.html">
+            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
+            <span class="brand__name">Wyrm<span>watch</span></span>
+        </a>
+
+        <nav class="nav" aria-label="Sections">
+            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
+            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
+            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
+            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
+            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
+            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
+            <a class="nav__link is-active" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
+            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
+            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
+            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
+        </nav>
+
+        <div class="topbar__right">
+            <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
+                <i class="fa-solid fa-circle-half-stroke"></i>
+            </button>
+            <div class="link-state" id="link-state" data-state="idle">
+                <span class="link-state__dot"></span><span class="link-state__label">Connecting</span>
+            </div>
+            <button class="icon-btn" id="account-btn" type="button" title="Account" aria-label="Account">
+                <i class="fa-solid fa-user-gear"></i>
+            </button>
+            <button class="icon-btn icon-btn--danger" id="logout-btn" type="button" title="Sign out" aria-label="Sign out">
+                <i class="fa-solid fa-right-from-bracket"></i>
+            </button>
+        </div>
+    </div>
+</header>
+
+<main class="shell">
+    <div class="page-head">
+        <div>
+            <h1 class="page-head__title">Music</h1>
+            <p class="page-head__sub">What is playing in Navidrome, what was added and played, and what Explo found to try next.</p>
+        </div>
+        <a class="check-block__link" href="settings.html#navidrome" data-admin>Settings</a>
+    </div>
+
+    <div class="empty" id="music-empty" hidden>
+        <span class="empty__icon"><i class="fa-solid fa-music"></i></span>
+        <p class="empty__title">Nothing connected yet</p>
+        <p class="empty__sub">Connect Navidrome or Explo under <a href="settings.html#navidrome">Settings</a>.</p>
+    </div>
+
+    <section class="app-box" aria-labelledby="nd-title" id="nd-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-music"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="nd-title">Navidrome</h2>
+                <p class="app-box__status backup__status" id="nd-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="nd-open" target="_blank" rel="noopener" hidden>Open Navidrome</a>
+        </header>
+        <div class="qb__strip" id="nd-strip"></div>
+        <div class="app-box__part" id="nd-now-part" hidden>
+            <h3 class="app-box__subtitle">Playing now</h3>
+            <div class="tracks-now" id="nd-now"></div>
+        </div>
+        <div class="app-box__part" id="nd-new-part" hidden>
+            <h3 class="app-box__subtitle">Recently added</h3>
+            <div class="albums" id="nd-new"></div>
+        </div>
+        <div class="music-cols" id="nd-cols" hidden>
+            <div class="app-box__part">
+                <h3 class="app-box__subtitle">Played lately</h3>
+                <ul class="album-rows" id="nd-recent"></ul>
+            </div>
+            <div class="app-box__part">
+                <h3 class="app-box__subtitle">Played most</h3>
+                <ul class="album-rows" id="nd-frequent"></ul>
+            </div>
+        </div>
+        <p class="field__hint" id="nd-names" hidden>What is played, by whom, and the album lists are shown to admins.</p>
+        <p class="field__hint health-hint">What is playing every 30 seconds; the album lists every 10 minutes. Alerts:
+            Navidrome refusing the login, a library scan that failed.</p>
+    </section>
+
+    <section class="app-box" aria-labelledby="ex-title" id="ex-block" hidden>
+        <header class="app-box__head">
+            <span class="app-box__icon"><i class="fa-solid fa-compass"></i></span>
+            <div class="app-box__id">
+                <h2 class="app-box__title" id="ex-title">Discovery</h2>
+                <p class="app-box__status backup__status" id="ex-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="ex-open" target="_blank" rel="noopener" hidden>Open Explo</a>
+        </header>
+        <div class="segmented ex-tabs" id="ex-tabs" role="tablist" aria-label="Playlists"></div>
+        <div class="qb__strip" id="ex-strip"></div>
+        <ol class="ex-tracks" id="ex-tracks"></ol>
+        <p class="field__hint" id="ex-names" hidden>The playlists' tracks are shown to admins.</p>
+        <p class="field__hint health-hint">From Explo, every 10 minutes: the playlists it builds from ListenBrainz and
+            those it imported, and which tracks made it into the library.</p>
+    </section>
+</main>
+
+<footer class="foot">
+    <div class="foot__inner shell">
+        <span>Wyrmwatch</span>
+        <span>Navidrome every 30 seconds, Explo every 10 minutes</span>
+    </div>
+</footer>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- Sign in / first-run registration -->
+<div class="auth" id="auth">
+    <div class="auth__card">
+        <div class="auth__mark"><i class="fa-solid fa-dragon"></i></div>
+        <h1 class="auth__title" id="auth-title">Sign in</h1>
+        <p class="auth__sub" id="auth-sub">Enter your credentials to reach the lab monitor.</p>
+        <form class="auth__form" id="auth-form">
+            <div class="field">
+                <label for="auth-username">Username</label>
+                <input type="text" id="auth-username" autocomplete="username" required placeholder="admin">
+            </div>
+            <div class="field">
+                <label for="auth-password">Password</label>
+                <input type="password" id="auth-password" autocomplete="current-password" required placeholder="••••••••">
+            </div>
+            <p class="auth__error" id="auth-error"></p>
+            <button type="submit" class="btn" id="auth-submit">
+                <span>Sign in</span><i class="fa-solid fa-arrow-right"></i>
+            </button>
+        </form>
+    </div>
+</div>
+
+<script type="module" src="js/music-page.js"></script>
+</body>
+</html>

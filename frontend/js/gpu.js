@@ -69,10 +69,14 @@ export function gpuBody(gpu) {
                 </li>`).join('')}
         </ul>` : (Array.isArray(gpu.processes) ? '<p class="field__hint">Nothing is using it.</p>' : '');
     return `
-        ${meter('GPU load', gpu.utilization ?? 0, '', 'gpu')}
-        ${meter('VRAM', vram, `${bytes(gpu.mem_used)} of ${bytes(gpu.mem_total)}`, 'vram')}
-        <div class="kv">${items.join('')}</div>
-        ${slow ? `<p class="gpu-slow"${slow[0] ? ` data-tone="${slow[0]}"` : ''}>${esc(slow[1])}</p>` : ''}
+        <div class="gpu">
+            <div class="gpu__meters">
+                ${meter('GPU load', gpu.utilization ?? 0, '', 'gpu')}
+                ${meter('VRAM', vram, `${bytes(gpu.mem_used)} of ${bytes(gpu.mem_total)}`, 'vram')}
+                ${slow ? `<p class="gpu-slow"${slow[0] ? ` data-tone="${slow[0]}"` : ''}>${esc(slow[1])}</p>` : ''}
+            </div>
+            <div class="kv gpu__facts">${items.join('')}</div>
+        </div>
         ${list}`;
 }
 

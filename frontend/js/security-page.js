@@ -9,6 +9,7 @@ import { logout } from './auth.js';
 import { toast } from './toast.js';
 import { startCrowdsec } from './crowdsec-panel.js';
 import { startGeo } from './geo-panel.js';
+import { startAuthelia } from './authelia-panel.js';
 import { esc, ago } from './format.js';
 import { isAdmin } from './role.js';
 
@@ -327,6 +328,7 @@ async function start() {
 
     startCrowdsec();
     startGeo();
+    startAuthelia();
     await Promise.all([loadSessions(), loadLog(), loadSummary()]);
 }
 

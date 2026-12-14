@@ -16,6 +16,13 @@ export function mountShell() {
 
     const logoutBtn = document.getElementById('logout-btn');
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
+
+    // On a phone the tab bar scrolls sideways: bring this page's tab into view.
+    const active = document.querySelector('.nav__link.is-active');
+    const nav = active?.parentElement;
+    if (nav && nav.scrollWidth > nav.clientWidth) {
+        nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
+    }
 }
 
 /**

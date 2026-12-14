@@ -840,6 +840,54 @@ Every 30 seconds: `GET /api/version`, `GET /api/ps` and `GET /api/tags` (no key)
   `gpu_pct` below 100 means part of the model runs on the CPU.
 - **`GET/PUT /api/settings/ollama`**, **`POST /api/ollama/test`** (admin): `{ "enabled", "url" }`; the test answers `{ "ok": true, "version": "0.13.0", "loaded": 1, "installed": 9 }`. Audit event `ollama_changed`.
 
+### 3.3e-13 Speedtest Tracker
+Every 10 minutes: `GET /api/v1/results?sort=-created_at&page[size]=500&filter[start_at]=>=<30 days ago>`
+with a token that has `results:read`. Times come from each result's Ookla
+`data.timestamp` (UTC), falling back to `created_at`. Of Ookla's data only the
+server and ISP are kept, never the external address.
+
+- **`GET /api/speedtest`** (any account): `{ "status", "now", "results": [{ "id", "at", "ok", "down", "up" (bits per second), "ping" (ms), "healthy", "server", "isp", "error" }], "summary": { "tests", "failed", "down", "up", "ping" (medians) }, "problem": null | "slow" | "failed", "slow_pct", "url" }`, oldest first.
+- Alerts: the latest test failed, or under `slow_pct`% of the earlier tests' median download (`speedtest:latest`, `kind: "internet"`), until a test is fine; a refused token (`speedtest:refused`).
+- **`GET/PUT /api/settings/speedtest`**, **`POST /api/speedtest/test`** (admin): `{ "enabled", "url", "has_token", "slow_pct" (25, 40, 50, 60 or 75), "alerts" }`. Audit event `speedtest_changed`.
+
+### 3.3e-14 Navidrome
+Every 30 seconds (Subsonic API, `f=json`): `ping`, `getNowPlaying`,
+`getScanStatus`; every 10 minutes `getAlbumList2` with `type` `newest`,
+`recent` and `frequent`. Signed in with `apiKey` when one is saved, else `u`
+with `t` = md5(password + `s`) and a fresh salt `s` each call.
+
+- **`GET /api/navidrome`** (any account): `{ "status", "names", "now", "scan": { "scanning", "songs", "folders", "last", "error" }, "playing_count", "playing": [{ "user", "player", "title", "artist", "album", "cover", "duration", "position", "state", "suffix", "bitrate" }], "lists": { "newest": [...], "recent": [...], "frequent": [{ "id", "name", "artist", "cover", "songs", "year", "plays", "added", "played" }] }, "url" }`. `playing` and `lists` only when `names` is true.
+- **`GET /api/navidrome/covers/{cover}`**: a cover in `playing` or `lists`, through the server; any other is `404`.
+- Alerts: a scan that ended with an error (`navidrome:scan`, `kind: "music"`); a refused login (`navidrome:refused`).
+- **`GET/PUT /api/settings/navidrome`**, **`POST /api/navidrome/test`** (admin): `{ "enabled", "url", "username", "has_password", "has_api_key", "alerts", "names" }`; an `api_key` of `""` removes it. Audit event `navidrome_changed`.
+
+### 3.3e-15 Explo
+Every 10 minutes, through Explo's web UI API with a kept session (`/api/ui/auth/status`;
+when a login is set, `/api/ui/csrf` then a form `POST /api/ui/login` with the
+CSRF token): `/api/ui/playlists?type=<id>` for each ListenBrainz playlist and
+each imported one (`/api/ui/custom-playlists`), and `/api/ui/run/status`.
+`/api/ui/config` is never read: it returns Explo's own passwords and keys.
+
+- **`GET /api/explo`** (any account): `{ "status", "names", "now", "run": { "running", "exit_code" }, "counts": [{ "name", "tracks", "in_library" }], "playlists": [{ "id", "name", "custom", "source", "fetched", "tracks": [{ "rank", "title", "artist", "album", "cover", "in_library" }] }], "url" }`. `playlists` only when `names` is true.
+- **`GET /api/explo/covers/{name}`**: a cover in `playlists`, through the server.
+- **`GET/PUT /api/settings/explo`**, **`POST /api/explo/test`** (admin): `{ "enabled", "url", "username", "has_password", "names" }`. Audit event `explo_changed`.
+
+### 3.3e-16 Authelia
+Every minute: Authelia's Prometheus metrics (`telemetry.metrics`), the counters
+`authelia_authn{success,banned}`, `authelia_authn_second_factor{success,banned,type}`
+and `authelia_authn_passkey{success}`. Each minute's rise is kept in
+`authelia_log` (30 days); when any counter falls (Authelia restarted) the new
+counts are all new.
+
+- **`GET /api/authelia?range=24h|7d|30d`** (admin): `{ "status", "now", "range", "bucket" (3600, 21600 or 86400), "history": [{ "time", "ok", "failed", "banned", "ok_2fa", "failed_2fa", "ok_passkey", "failed_passkey" }], "totals": {...}, "burst", "recent_failed", "url" }`.
+- Alerts: `burst` (5, 10, 20 or 50) failed first-factor sign-ins within 15 minutes (`authelia:burst`, `kind: "signin"`), until fewer for 30; the metrics unreadable for 10 minutes once they were (`authelia:unread`).
+- **`GET/PUT /api/settings/authelia`**, **`POST /api/authelia/test`** (admin): `{ "enabled", "url", "burst", "alerts" }`. Audit event `authelia_changed`.
+
+### 3.3e-17 The Public Status Page
+- **`GET /api/public/status`** (no sign-in): with the header `X-Status-Token: <token>`, `{ "title", "checked", "all_up", "services": [{ "name", "up", "pct" (7 days), "days": [7 shares, oldest first] }] }`. Off, or a wrong or missing token: `404`. Kept 15 seconds. Only the names picked: no URLs, addresses, latencies or alerts.
+- **`GET/PUT /api/settings/statuspage`** (admin): `{ "enabled", "title", "token", "services": [names], "available": [every service's name] }`; turning it on the first time makes the token. **`POST /api/settings/statuspage/new-link`** makes a new token, ending the old. Audit event `statuspage_changed` (warning: it changes what is public).
+- The page is `status.html#<token>`: the token after the `#` never reaches a server or its logs.
+
 ### 3.3f Check for Updates Now
 Asks every node to check its OS packages and container images at once, rather
 than waiting for its next scheduled check. The request goes back to each agent
@@ -1041,7 +1089,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp` (a GPU too hot, or slowing itself down from heat), `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `requests` (Seerr), `transcode` (Tdarr), `router`, `network` (NetAlertX), `ai` (OmniRoute and Open WebUI), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted), `oom` (a container ran out of memory) and the notes of `network`, `router` and `transcode` (a new device, a new public address or a router restart, more failed files), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp` (a GPU too hot, or slowing itself down from heat), `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `requests` (Seerr), `transcode` (Tdarr), `router`, `network` (NetAlertX), `ai` (OmniRoute and Open WebUI), `internet` (Speedtest Tracker), `music` (Navidrome), `signin` (Authelia), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted), `oom` (a container ran out of memory) and the notes of `network`, `router` and `transcode` (a new device, a new public address or a router restart, more failed files), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 

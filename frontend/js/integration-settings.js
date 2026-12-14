@@ -12,9 +12,12 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** One form. `fields` maps a setting to its element id and kind; `secret`
     is the setting typed into `#<name>-<secret>`, sent only when typed. */
-function wire({ name, title, secret, fields, tested }) {
+function wire({ name, title, secret, extraSecret, fields, tested }) {
     const status = (message, ok) => statusLine($(`${name}-form-status`), message, ok);
     const secretEl = secret ? $(`${name}-${secret}`) : null;
+    // A second secret (Navidrome's API key), sent as its snake_case name when typed.
+    const extraEl = extraSecret ? $(`${name}-${extraSecret}`) : null;
+    const extraKey = extraSecret?.replace(/-/g, '_');
 
     function fill(s) {
         for (const [key, [id, kind]] of Object.entries(fields)) {
@@ -25,7 +28,16 @@ function wire({ name, title, secret, fields, tested }) {
                     el.add(new Option(plural(s[key], 'day'), String(s[key])));
                 }
                 el.value = String(s[key]);
+            } else if (kind === 'percent' || kind === 'int') {
+                if (![...el.options].some((o) => Number(o.value) === s[key])) {
+                    el.add(new Option(kind === 'percent' ? `${s[key]}%` : String(s[key]), String(s[key])));
+                }
+                el.value = String(s[key]);
             } else el.value = s[key] ?? '';
+        }
+        if (extraEl) {
+            extraEl.value = '';
+            $(`${name}-${extraSecret}-hint`).hidden = !s[`has_${extraKey}`];
         }
         if (!secretEl) return;
         secretEl.value = '';
@@ -38,6 +50,7 @@ function wire({ name, title, secret, fields, tested }) {
         for (const [key, [id, kind]] of Object.entries(fields)) {
             if (kind === 'text') body[key] = $(id).value.trim();
         }
+        if (extraEl?.value) body[extraKey] = extraEl.value.trim();
         if (secretEl?.value) body[secret] = secret === 'password' ? secretEl.value : secretEl.value.trim();
         return body;
     }
@@ -46,7 +59,7 @@ function wire({ name, title, secret, fields, tested }) {
         const body = typed();
         for (const [key, [id, kind]] of Object.entries(fields)) {
             if (kind === 'check') body[key] = $(id).checked;
-            else if (kind === 'number') body[key] = Number($(id).value);
+            else if (kind === 'number' || kind === 'percent' || kind === 'int') body[key] = Number($(id).value);
             else if (kind === 'select') body[key] = $(id).value;
         }
         return body;
@@ -135,6 +148,42 @@ export function startIntegrationSettings() {
             alerts: ['openwebui-alerts', 'select'],
         },
         tested: (r) => `Connected to Open WebUI ${r.version}. ${plural(r.models, 'model')} to chat with.`,
+    });
+    wire({
+        name: 'speedtest', title: 'Speedtest Tracker', secret: 'token',
+        fields: {
+            enabled: ['speedtest-enabled', 'check'], url: ['speedtest-url', 'text'],
+            slow_pct: ['speedtest-slow', 'percent'], alerts: ['speedtest-alerts', 'select'],
+        },
+        tested: (r) => `Connected. ${plural(r.tests, 'test')} in the last 30 days${r.latest ? `; the latest: ${
+            r.latest.ok ? `${Math.round(r.latest.down / 1e6)} Mbps down, ${Math.round(r.latest.up / 1e6)} up` : 'failed'}` : ''}.`,
+    });
+    const navidrome = wire({
+        name: 'navidrome', title: 'Navidrome', secret: 'password', extraSecret: 'api-key',
+        fields: {
+            enabled: ['navidrome-enabled', 'check'], url: ['navidrome-url', 'text'],
+            username: ['navidrome-username', 'text'], alerts: ['navidrome-alerts', 'select'],
+            names: ['navidrome-names', 'select'],
+        },
+        tested: (r) => `Connected. ${plural(r.songs ?? 0, 'song')}; ${r.playing} playing now.`,
+    });
+    $('navidrome-api-key-clear').addEventListener('click', () => navidrome.save({ api_key: '' }, 'Navidrome API key removed'));
+    wire({
+        name: 'explo', title: 'Explo', secret: 'password',
+        fields: {
+            enabled: ['explo-enabled', 'check'], url: ['explo-url', 'text'], username: ['explo-username', 'text'],
+            names: ['explo-names', 'select'],
+        },
+        tested: (r) => `Connected. ${plural(r.playlists, 'playlist')}, ${plural(r.tracks, 'track')}.`,
+    });
+    wire({
+        name: 'authelia', title: 'Authelia',
+        fields: {
+            enabled: ['authelia-enabled', 'check'], url: ['authelia-url', 'text'],
+            burst: ['authelia-burst', 'int'], alerts: ['authelia-alerts', 'select'],
+        },
+        tested: (r) => `Connected. Since Authelia started: ${plural(r.totals.ok, 'sign-in')}, ${r.totals.failed} failed, ${
+            r.totals.banned} banned.`,
     });
     wire({
         name: 'ollama', title: 'Ollama',

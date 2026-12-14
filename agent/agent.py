@@ -321,15 +321,25 @@ def parse_gpu_line(line, fields):
             pass
     return gpu
 
+CUDA_LINE = re.compile(r"CUDA(?: Driver)? Version\s*:\s*([\d.]+)")
+
 def gpu_cuda_version(now):
-    """The CUDA version the driver supports, from nvidia-smi's header (hourly)."""
-    if _gpu["cuda_at"] is None or now - _gpu["cuda_at"] >= 3600:
+    """The CUDA version the driver supports: from nvidia-smi's header, else
+    its full report (nvidia-smi -q). Read hourly once found; every 5 minutes
+    until then, so one slow start does not blank it for an hour."""
+    wait = 3600 if _gpu["cuda"] else 300
+    if _gpu["cuda_at"] is None or now - _gpu["cuda_at"] >= wait:
         _gpu["cuda_at"] = now
-        try:
-            m = re.search(r"CUDA Version:\s*([\d.]+)", _smi(timeout=5).stdout)
-            _gpu["cuda"] = m.group(1) if m else None
-        except Exception:
-            _gpu["cuda"] = None
+        found = None
+        for args in ((), ("-q",)):
+            try:
+                m = CUDA_LINE.search(_smi(*args, timeout=10).stdout)
+            except Exception:
+                m = None
+            if m:
+                found = m.group(1)
+                break
+        _gpu["cuda"] = found or _gpu["cuda"]
     return _gpu["cuda"]
 
 def container_of(pid):

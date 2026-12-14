@@ -43,6 +43,11 @@ import tdarr
 import omniroute
 import openwebui
 import ollama
+import speedtest
+import navidrome
+import explo
+import authelia
+import statuspage
 import apiclient
 import sessions as session_store
 
@@ -303,6 +308,7 @@ def init_db():
         checkins.create_tables(cursor)
         audit.create_tables(cursor)
         crowdsec.create_tables(cursor)
+        authelia.create_tables(cursor)
         forecast.create_tables(cursor)
         inventory.create_tables(cursor)
 
@@ -1396,6 +1402,94 @@ async def poll_ollama():
 
 ollama_loop = _loop(poll_ollama, ollama.POLL_EVERY, "Ollama")
 
+# --- Speed tests (speedtest.py), music (navidrome.py, explo.py), Authelia (authelia.py) ---
+
+speedtest_status = speedtest.Status()
+_speedtest_settings_lock = asyncio.Lock()
+_speedtest_poll_lock = asyncio.Lock()
+
+async def poll_speedtest():
+    """Speedtest Tracker's results for the last 30 days."""
+    async with _speedtest_poll_lock:
+        settings = await asyncio.to_thread(speedtest.read_settings, DB_PATH)
+        if not speedtest.ready(settings):
+            speedtest_status.reset()
+        else:
+            speedtest_status.configured = True
+            await _read(speedtest_status, speedtest.fetch, settings["url"], settings["token"], time.time())
+        await handle_alert_events(alert_engine.check_speedtest(time.time(), speedtest_status, settings["slow_pct"],
+                                                               settings["alerts"]))
+
+speedtest_loop = _loop(poll_speedtest, speedtest.POLL_EVERY, "Speedtest Tracker")
+
+navidrome_status = navidrome.Status()
+_navidrome_settings_lock = asyncio.Lock()
+_navidrome_poll_lock = asyncio.Lock()
+
+async def poll_navidrome(lists: bool = False):
+    """What is playing and the scan; the album lists every 10 minutes."""
+    async with _navidrome_poll_lock:
+        settings = await asyncio.to_thread(navidrome.read_settings, DB_PATH)
+        if not navidrome.ready(settings):
+            navidrome_status.reset()
+        else:
+            navidrome_status.configured = True
+            data = await _read(navidrome_status, navidrome.fetch_now, settings)
+            now = time.time()
+            if data is not None and (lists or now - navidrome_status.lists_at >= navidrome.LISTS_EVERY):
+                try:
+                    navidrome_status.lists = await asyncio.to_thread(navidrome.fetch_lists, settings)
+                    navidrome_status.lists_at = now
+                except Exception as e:
+                    print(f"Navidrome album lists: {e}")
+        await handle_alert_events(alert_engine.check_navidrome(time.time(), navidrome_status, settings["alerts"]))
+
+navidrome_loop = _loop(poll_navidrome, navidrome.POLL_EVERY, "Navidrome")
+
+explo_status = explo.Status()
+_explo_settings_lock = asyncio.Lock()
+_explo_poll_lock = asyncio.Lock()
+
+async def poll_explo():
+    """Explo's playlists and whether it is running."""
+    async with _explo_poll_lock:
+        settings = await asyncio.to_thread(explo.read_settings, DB_PATH)
+        if not explo.ready(settings):
+            explo_status.reset()
+        else:
+            explo_status.configured = True
+            await _read(explo_status, explo.fetch, settings, explo_status.session)
+
+explo_loop = _loop(poll_explo, explo.POLL_EVERY, "Explo")
+
+authelia_status = authelia.Status()
+_authelia_settings_lock = asyncio.Lock()
+_authelia_poll_lock = asyncio.Lock()
+
+async def poll_authelia():
+    """Authelia's sign-in counters; each minute's rise is kept."""
+    async with _authelia_poll_lock:
+        settings = await asyncio.to_thread(authelia.read_settings, DB_PATH)
+        now = time.time()
+        if not authelia.ready(settings):
+            authelia_status.reset()
+        else:
+            authelia_status.configured = True
+            totals = await _read(authelia_status, authelia.fetch, settings["url"])
+            if totals is not None:
+                rise = authelia.increase(authelia_status.totals, totals)
+                authelia_status.totals = totals
+                await asyncio.to_thread(authelia.record, DB_PATH, now, rise)
+                failed = await asyncio.to_thread(authelia.failed_since, DB_PATH, now - authelia.BURST_WINDOW)
+                authelia_status.burst = (failed, now)
+        await handle_alert_events(alert_engine.check_authelia(now, authelia_status, settings["burst"],
+                                                              settings["alerts"]))
+
+authelia_loop = _loop(poll_authelia, authelia.POLL_EVERY, "Authelia")
+
+statuspage_cache = statuspage.Cache()
+_statuspage_settings_lock = asyncio.Lock()
+
 # --- Jellyfin (jellyfin.py) -------------------------------------------------------------
 
 jellyfin_status = jellyfin.Status()
@@ -1639,6 +1733,10 @@ async def startup_event():
     asyncio.create_task(omniroute_loop())
     asyncio.create_task(openwebui_loop())
     asyncio.create_task(ollama_loop())
+    asyncio.create_task(speedtest_loop())
+    asyncio.create_task(navidrome_loop())
+    asyncio.create_task(explo_loop())
+    asyncio.create_task(authelia_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
@@ -1738,9 +1836,10 @@ import api_media  # noqa: E402
 import api_downloads  # noqa: E402
 import api_integrations  # noqa: E402
 import api_ai  # noqa: E402
+import api_more  # noqa: E402
 
 for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media, api_downloads,
-              api_integrations, api_ai):
+              api_integrations, api_ai, api_more):
     app.include_router(_area.router)
 
 # Mount frontend static files

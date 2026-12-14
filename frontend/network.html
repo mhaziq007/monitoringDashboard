@@ -40,6 +40,7 @@
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
             <a class="nav__link is-active" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
+            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
             <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
@@ -106,6 +107,24 @@
             the public address changes, the router restarts.</p>
     </section>
 
+    <section class="health-block" aria-labelledby="speed-title" id="speed-block" hidden>
+        <div class="section-head">
+            <div>
+                <h2 class="section-head__title" id="speed-title">Internet speed</h2>
+                <p class="section-head__sub backup__status" id="speed-status">Loading…</p>
+            </div>
+            <a class="check-block__link" id="speed-open" target="_blank" rel="noopener" hidden>Open Speedtest Tracker</a>
+        </div>
+        <div class="qb__strip" id="speed-strip"></div>
+        <div class="speed">
+            <div class="speed__legend"><span class="legend__item"><i style="background: var(--m-down)"></i>Down</span><span class="legend__item"><i style="background: var(--m-up)"></i>Up</span><span class="legend__item"><i style="background: var(--crit)"></i>Failed</span></div>
+            <div class="speed__chart" id="speed-chart"></div>
+        </div>
+        <p class="field__hint health-hint">From Speedtest Tracker, on its own schedule; read every 10 minutes. Alerts: a
+            failed test, or one under half the month's usual download (Settings sets how far under), until a test is
+            fine again.</p>
+    </section>
+
     <section class="health-block" aria-labelledby="nax-title" id="nax-block" hidden>
         <div class="section-head">
             <div>
@@ -126,7 +145,7 @@
 <footer class="foot">
     <div class="foot__inner shell">
         <span>Wyrmwatch</span>
-        <span>Tailscale paths every 5 minutes, the router every minute, devices every 2</span>
+        <span>Tailscale paths every 5 minutes, the router every minute, devices every 2, speed tests every 10</span>
     </div>
 </footer>
 
