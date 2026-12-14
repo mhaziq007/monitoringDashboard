@@ -123,6 +123,7 @@ export function startIntegrationSettings() {
         fields: {
             enabled: ['omniroute-enabled', 'check'], url: ['omniroute-url', 'text'],
             alerts: ['omniroute-alerts', 'select'], names: ['omniroute-names', 'select'],
+            quota_alerts: ['omniroute-quota-alerts', 'select'],
         },
         tested: (r) => `Connected. OmniRoute routes to ${plural(r.providers, 'provider')}${
             r.failing ? `; ${r.failing} failing` : ', none failing'}.`,

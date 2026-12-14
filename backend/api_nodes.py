@@ -182,13 +182,15 @@ HISTORY_RANGES = {"6h": (21600, 60), "24h": (86400, 300), "7d": (604800, 1800), 
 
 @router.get("/api/devices/{hostname}/history")
 async def get_device_history(hostname: str, range: str = "6h", current_user: str = Depends(main.get_current_user)):
-    """One node's CPU, memory and network over a range, bucketed like /api/power-history."""
+    """One node's CPU, memory and network over a range, bucketed like /api/power-history,
+    and its GPU's load, VRAM in use and temperature where it has one."""
     span, interval = HISTORY_RANGES.get(range, HISTORY_RANGES["6h"])
+    columns = main.FLEET_COLUMNS + main.GPU_COLUMNS
 
     def fetch_data():
         conn = sqlite3.connect(main.DB_PATH)
         rows = conn.execute(f"""
-            SELECT CAST(timestamp / ? AS INTEGER) * ? AS grp, {', '.join(f'AVG({c})' for c in main.FLEET_COLUMNS)}
+            SELECT CAST(timestamp / ? AS INTEGER) * ? AS grp, {', '.join(f'AVG({c})' for c in columns)}
             FROM node_log
             WHERE hostname = ? AND timestamp >= ?
             GROUP BY grp
@@ -196,7 +198,8 @@ async def get_device_history(hostname: str, range: str = "6h", current_user: str
         """, (interval, interval, hostname, time.time() - span)).fetchall()
         conn.close()
         return [
-            {"time": r[0], **{c: (round(v, 1) if v is not None else None) for c, v in zip(main.FLEET_COLUMNS, r[1:])}}
+            {"time": r[0], **{c: (round(v, 1) if v is not None else None) for c, v in zip(columns, r[1:])
+                              if c in main.FLEET_COLUMNS or v is not None}}
             for r in rows
         ]
 

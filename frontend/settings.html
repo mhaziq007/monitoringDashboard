@@ -365,8 +365,8 @@
                     <ol class="channel__steps">
                         <li>In Immich, open Account settings, then API keys, and make a key. An admin's key shows the whole
                             library and the job queues; give it <code>server.storage</code>, <code>server.statistics</code>,
-                            <code>queue.read</code>, <code>asset.read</code>, <code>asset.view</code> and <code>asset.statistics</code>,
-                            or all permissions.</li>
+                            <code>queue.read</code>, <code>asset.read</code>, <code>asset.view</code>, <code>asset.statistics</code>
+                            and <code>memory.read</code> (for "On this day"), or all permissions.</li>
                         <li>Enter the address you open Immich at. It and the key stay in the dashboard's database, never in a file.</li>
                     </ol>
                     <label class="check">
@@ -826,7 +826,7 @@
             <section class="set" aria-labelledby="omniroute">
                 <header class="set__head">
                     <h2 class="set__title" id="omniroute">OmniRoute</h2>
-                    <p class="set__sub">The providers your AI gateway routes to, how each is doing, and its latest requests: read every 30 seconds and shown on the AI page.</p>
+                    <p class="set__sub">The providers your AI gateway routes to, how each is doing, its latest requests, tokens per day and quotas: read every 30 seconds (tokens and quotas every 10 minutes) and shown on the AI page.</p>
                 </header>
                 <div class="set__body">
                 <form class="set__form" id="omniroute-form" autocomplete="off">
@@ -855,6 +855,15 @@
                             <option value="off">Don't alert</option>
                         </select>
                         <p class="field__hint">A provider failing for 15 minutes (all its connections erroring, or its latest request failing); each is one alert, ending once it has worked for 10 minutes. A refused token always alerts.</p>
+                    </div>
+                    <div class="field">
+                        <label for="omniroute-quota-alerts">Quota alerts</label>
+                        <select id="omniroute-quota-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">A provider's quota (a daily or monthly allowance) under 10% left, until it is back over 20% or resets. Free tiers run down every day, so this is the Alerts page only unless you choose otherwise.</p>
                     </div>
                     <div class="field">
                         <label for="omniroute-names">Requests (models and tokens) show to</label>

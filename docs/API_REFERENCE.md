@@ -419,11 +419,11 @@ Drops a retired or renamed node from the dashboard and from the stored registry.
 ---
 
 ### 3.3a Device History
-One node's own CPU %, memory % and network throughput over a range, from the `node_log` table. Buckets match `/api/power-history` for the same range (1 minute for `6h`).
+One node's own CPU %, memory % and network throughput over a range, from the `node_log` table, and its GPU's load %, VRAM in use % and temperature where it has one. Buckets match `/api/power-history` for the same range (1 minute for `6h`).
 
 - **Endpoint**: `GET /api/devices/{hostname}/history?range=6h|24h|7d|30d`
 - **Auth Required**: Yes (`Bearer <token>`)
-- **Success Response**: `200 OK`, an array of `{ "time", "cpu", "mem", "net_down", "net_up" }` oldest first; empty for a node with no recorded history. Removing a node also deletes its history.
+- **Success Response**: `200 OK`, an array of `{ "time", "cpu", "mem", "net_down", "net_up" }` oldest first, with `"gpu"`, `"vram"` and `"gpu_temp"` in the buckets that have them; empty for a node with no recorded history. Removing a node also deletes its history.
 
 ---
 
@@ -515,11 +515,15 @@ count). Immich being down is left to its entry in `services.json`.
     "library": { "photos": 48213, "videos": 2917, "size": 1930000000000, "users": 3, "everyone": true },
     "queues": [{ "name": "thumbnailGeneration", "label": "Thumbnails", "active": 3, "waiting": 412,
                  "delayed": 0, "failed": 0, "paused": false }],
-    "stuck": [], "notes": [], "photos": true, "url": "http://192.168.0.10:2283" }
+    "stuck": [], "notes": [], "photos": true, "url": "http://192.168.0.10:2283",
+    "memories": [{ "year": 2023, "count": 3, "photos": [{ "id": "…", "taken": "2023-12-14T09:30:00+05:00",
+                   "place": "Lahore, Pakistan", "video": false, "width": 4032, "height": 3024 }] }],
+    "memories_note": "" }
   ```
+  `memories` is "On this day": Immich's own on-this-day memories for today (`GET /memories?for=<today>&type=on_this_day`, read hourly), newest year first, 6 years and 8 photos each at most; null for accounts not shown the frame. `memories_note` (admins) says why there are none when the key lacks `memory.read`.
   `library.everyone` is false (and `size` null) when the key only sees its owner's library; `queues` is null without an admin's key, and `notes` says why. `stuck` names the queues the alert is about. `photos` says whether this account is shown the frame; `url` is given to admins only.
 - **`GET /api/immich/photos?count=6`** (1–12; `404` unless this account is shown the frame): random photos on the timeline (never archived, hidden, locked or trashed), drawn from a pool of 30 refreshed every 30 minutes: `[{ "id": "…", "taken": "2024-03-14T10:00:00+05:00", "place": "Lahore, Pakistan", "width": 4032, "height": 3024 }]`.
-- **`GET /api/immich/photos/{id}`**: the photo, at Immich's screen size (`preview`), JPEG, WebP, PNG or AVIF. Only ids handed out by the call above are served (the last 200), so it cannot be used to browse the library; anything else is `404`. The page fetches it with its token and shows it as a `blob:` URL.
+- **`GET /api/immich/photos/{id}?size=preview|thumbnail`**: the photo, at Immich's screen size (`preview`, the default) or its small `thumbnail`, JPEG, WebP, PNG or AVIF. Only ids handed out by the call above (the last 200) or in today's memories are served, so it cannot be used to browse the library; anything else is `404`. The page fetches it with its token and shows it as a `blob:` URL.
 - **`GET /api/settings/immich`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:2283", "photos": "admins", "has_key": true }`. `photos` is `admins`, `everyone` or `off`.
 - **`PUT /api/settings/immich`** (admin): the fields present change; a `key` left out is kept. A trailing `/api` on the address is dropped. Reads Immich at once and records the change in the audit log (`immich_changed`).
 - **`POST /api/immich/test`** (admin): `{ "url": "...", "key": "..." }`, either blank for the saved one: `{ "ok": true, "version": "3.4.2", "notes": [], "photos": true }`, or `502` with the reason (the key refused, unreachable, a redirect to a login page).
@@ -787,8 +791,28 @@ are drawn, and keyless ones seen in traffic this week.
   `requests` (the latest 20, in flight first) is given only when `names` is
   true (`"admins"` by default); `error` is blank for viewers. `tps` is output
   tokens per second of generation, as OmniRoute works it out.
-- **`GET /api/settings/omniroute`** (admin): `{ "enabled": true, "url": "…", "has_token": true, "alerts": "notify", "names": "admins" }`.
+- **`GET /api/settings/omniroute`** (admin): `{ "enabled": true, "url": "…", "has_token": true, "alerts": "notify", "names": "admins", "quota_alerts": "quiet" }`.
 - **`PUT /api/settings/omniroute`** (admin): the fields present change; a `token` left out is kept. Audit event `omniroute_changed`.
+  Every 10 minutes the server also reads `GET /api/usage/analytics?range=30d` and
+  `GET /api/usage/provider-limits`, and adds:
+  ```json
+  "usage": { "models": ["meta/muse-ember", "llama3.2:3b"],
+             "days": [{ "date": "2026-12-14", "requests": 41, "tokens": 120000, "in": 108000, "out": 12000,
+                        "cost": 0.41, "models": { "meta/muse-ember": 90000, "llama3.2:3b": 20000 }, "other": 10000 }] },
+  "quotas": [{ "id": "c1", "provider": "openrouter", "label": "OpenRouter", "account": null, "plan": "free",
+               "fetched_at": 1796897000.0,
+               "windows": [{ "name": "daily", "key": "daily", "left": 8.0, "unlimited": false, "used": 46,
+                             "total": 50, "remaining": null, "credits": false, "reset_at": 1796900600.0 }] }],
+  "slow_at": 1796897000.0, "slow_errors": []
+  ```
+  `usage.days` holds the last 14 days, each split over the 5 busiest models
+  and `other`; without `names` the split is left out (`models` empty, all in
+  `other`). `quotas` are per connection, lowest share left first; the account
+  is a number (`account`) only when a provider has several, never its name.
+  `left` is the percent left (null for credits, which give `remaining`).
+  A window under 10% left alerts (`omniroute:quota:<connection>:<window>`,
+  `kind: "ai"`) until it is back over 20% or resets; `quota_alerts` is
+  `notify`, `quiet` (the default: the Alerts page only) or `off`.
 - **`POST /api/omniroute/test`** (admin): `{ "ok": true, "providers": 6, "failing": 1 }`, or `502` with the reason.
 
 ### 3.3e-11 Open WebUI and the chat

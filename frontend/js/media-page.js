@@ -12,6 +12,7 @@ import { esc, ago, bytes } from './format.js';
 import { startJellyfinPanel } from './jellyfin-panel.js';
 import { startDownloadsPanel } from './downloads-panel.js';
 import { startLibraryPanels } from './library-panel.js';
+import { fillImages } from './blob-images.js';
 
 const $ = (id) => document.getElementById(id);
 const PHOTO_EVERY = 30000;
@@ -139,10 +140,59 @@ async function read() {
     renderQueues(data.queues, data.stuck || []);
     $('im-notes').innerHTML = data.notes.map((t) => `<li>${esc(t[0].toUpperCase() + t.slice(1))}.</li>`).join('');
     immichUrl = data.url;
+    renderMemories(data);
     if (data.photos !== photosWanted) {
         photosWanted = data.photos;
         frame.toggle(data.photos);
     }
+}
+
+// --- On this day: Immich's memories for today, one row of photos per year ------
+
+let memoriesShown = '';
+let memories = [];
+
+function renderMemories(data) {
+    const box = $('im-memories');
+    const list = data.memories || [];
+    memories = list;
+    box.hidden = !list.length && !data.memories_note;
+    $('im-memories-note').textContent = data.memories_note
+        ? data.memories_note[0].toUpperCase() + data.memories_note.slice(1) : '';
+    const key = JSON.stringify(list.map((m) => [m.year, m.photos.map((p) => p.id)]));
+    if (key === memoriesShown) return;          // the same photos: no refetching, no flicker
+    memoriesShown = key;
+    const thisYear = new Date().getFullYear();
+    $('im-memories-list').innerHTML = list.map((m) => {
+        const years = thisYear - m.year;
+        return `
+            <div class="memory">
+                <div class="memory__when"><b>${years === 1 ? 'A year ago' : `${years} years ago`}</b><span>${m.year}</span></div>
+                <div class="memory__photos">${m.photos.map((p) => `
+                    <button type="button" class="memory__photo" data-id="${esc(p.id)}"
+                        title="${esc([takenOn(p.taken), p.place].filter(Boolean).join(' · ') || 'Show it in the frame')}">
+                        <img alt="" data-blob="/api/immich/photos/${esc(p.id)}?size=thumbnail">
+                        ${p.video ? '<i class="fa-solid fa-play memory__video" aria-label="Video"></i>' : ''}
+                    </button>`).join('')}
+                </div>
+            </div>`;
+    }).join('');
+    fillImages($('im-memories-list'));
+}
+
+function mountMemories() {
+    $('im-memories-list').addEventListener('click', async (event) => {
+        const btn = event.target.closest('.memory__photo');
+        if (!btn || $('frame').hidden) return;
+        const photo = memories.flatMap((m) => m.photos).find((p) => p.id === btn.dataset.id);
+        if (!photo) return;
+        try {
+            frame.show(await frame.load(photo));
+            frame.schedule();                     // the frame carries on from here after its usual wait
+        } catch (err) {
+            console.error('Memory photo:', err);
+        }
+    });
 }
 
 // --- The photo frame ----------------------------------------------------------
@@ -270,6 +320,7 @@ async function start() {
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
     frame.mount();
+    mountMemories();
     mountPhotoSize();
     startJellyfinPanel((on) => connected('jellyfin', on));
     startDownloadsPanel((on) => connected('downloads', on));

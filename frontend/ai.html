@@ -110,9 +110,27 @@
                 <div class="ai-reqs-wrap" id="omni-requests"></div>
             </div>
         </div>
+        <div class="ai-omni" id="omni-more" hidden>
+            <div class="app-box__part" id="omni-usage-part" hidden>
+                <div class="ai-part-head">
+                    <h3 class="app-box__subtitle">Tokens per day</h3>
+                    <span class="app-box__note" id="omni-usage-note"></span>
+                </div>
+                <div class="ai-usage" id="omni-usage" role="img"></div>
+                <ul class="ai-usage__legend" id="omni-usage-legend"></ul>
+            </div>
+            <div class="app-box__part" id="omni-quotas-part" hidden>
+                <div class="ai-part-head">
+                    <h3 class="app-box__subtitle">Quotas</h3>
+                    <span class="app-box__note" id="omni-quotas-note"></span>
+                </div>
+                <div class="ai-quotas" id="omni-quotas"></div>
+            </div>
+        </div>
         <p class="field__hint" id="omni-names" hidden>The requests (models and tokens) are shown to admins.</p>
         <p class="field__hint health-hint">Every 30 seconds. A provider is active with a request in flight or one in the
-            last 2 minutes, recent within the hour. Alerts: a provider failing for 15 minutes. Hover a provider for its
+            last 2 minutes, recent within the hour. Tokens and quotas every 10 minutes. Alerts: a provider failing for
+            15 minutes; a quota under 10% left (Alerts page only, unless Settings says otherwise). Hover a provider for its
             figures.</p>
     </section>
 
