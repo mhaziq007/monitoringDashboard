@@ -742,13 +742,14 @@ port 20212 by default, `GRAPHQL_PORT`) for `GET /devices` with
   ```json
   { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
     "names": true, "now": 1796897030.2, "url": "http://192.168.0.10:20212",
-    "counts": { "total": 31, "online": 24, "offline": 7, "new": 2, "favorites": 3, "archived": 4, "down": 1 },
+    "counts": { "total": 31, "online": 24, "offline": 7, "new": 2, "favorites": 3, "archived": 4, "down": 1, "recent": 2 },
     "down": [{ "mac": "00:11:22:00:00:09", "name": "Living room speaker", "label": "Living room speaker", "vendor": "Sonos",
                "ip": "192.168.1.55", "type": "Speaker", "first_seen": "2026-12-01 10:00:00", "last_seen": "2026-12-14 09:00:00",
-               "online": false, "favorite": false, "random": false, "since": 1796896722.0 }],
-    "new": [], "newest": [] }
+               "online": false, "favorite": false, "random": false, "first_at": 1796032800.0, "last_at": 1796889600.0,
+               "since": 1796896722.0 }],
+    "new": [], "devices": [] }
   ```
-  `down`, `new` (not yet confirmed in NetAlertX) and `newest` (by first seen, 12) are given only when `names` is true. NetAlertX's times are in its own time zone, as it writes them.
+  `down`, `new` (devices first seen in the last 7 days, newest first, 12 at most; `counts.recent` counts them all) and `devices` (every device that is not archived, online ones first, then by name; 300 at most; each with `recent`) are given only when `names` is true. `counts.new` is NetAlertX's own count of devices not yet confirmed. NetAlertX's times are in its own time zone, as it writes them; `first_at` and `last_at` are the same times as Unix seconds, read in the server's time zone.
 - **`GET /api/settings/netalertx`** (admin): `{ "enabled": true, "url": "http://192.168.0.10:20212", "has_token": true, "new_devices": "notify", "skip_random": true, "down": "notify", "names": "admins" }`.
 - **`PUT /api/settings/netalertx`** (admin): the fields present change; a `token` left out is kept. Audit event `netalertx_changed`.
 - **`POST /api/netalertx/test`** (admin): `{ "ok": true, "devices": 31, "online": 24 }`, or `502` with the reason (a `404` says to use the API server's port).

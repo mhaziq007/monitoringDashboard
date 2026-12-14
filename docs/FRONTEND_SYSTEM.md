@@ -11,7 +11,8 @@ frontend/
 ├── index.html            # Main Devices & Hardware Monitoring Page
 ├── services.html         # Self-Hosted Web Services Health Page
 ├── alerts.html           # Open alerts and their history
-├── health.html           # Tailscale map, drive health, DNS, certificates, VPN
+├── health.html           # Drive health, backups, DNS, certificates, VPN
+├── network.html          # Tailscale map, the router, the devices on the network (NetAlertX)
 ├── security.html         # Sessions, sign-ins, CrowdSec, audit log
 ├── settings.html         # Every form that changes a setting, one section each, with a sidebar (admins only)
 ├── manifest.webmanifest  # Add to home screen: name, start page, icons (icon-*.png)
@@ -35,7 +36,8 @@ frontend/
     ├── devices.js        # Controller for index.html (grid, drawer, alert triggers)
     ├── services-page.js  # Controller for services.html (category board, uptime strips, check-ins)
     ├── alerts-page.js    # Controller for alerts.html (lists; same-kind sets of 4+ fold into one row)
-    ├── health-page.js    # Controller for health.html: starts the drive and network check panels
+    ├── health-page.js    # Controller for health.html: starts the drive, backup and network check panels
+    ├── network-page.js   # Controller for network.html: the tailnet map, the router and NetAlertX
     ├── tailnet-graph.js  # The tailnet as a star: HTML boxes in a grid, SVG curves drawn over the gaps
                           #   after layout (ResizeObserver); below 700 px a list with coloured edges
     ├── settings-page.js  # Controller for settings.html: starts each section's settings module

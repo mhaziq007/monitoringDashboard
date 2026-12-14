@@ -112,7 +112,7 @@ function render(data) {
     shown.playing = playing;
     shown.at = performance.now() - age * 1000;
     const list = $('jf-playing');
-    list.hidden = !data.shown || !playing.length;
+    $('jf-now').hidden = !data.shown || !playing.length;
     list.innerHTML = playing.map(playingCard).join('');
     fillImages(list);
 

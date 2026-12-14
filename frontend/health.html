@@ -38,6 +38,7 @@
             <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
             <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
             <a class="nav__link is-active" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
+            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
@@ -64,32 +65,9 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Health</h1>
-            <p class="page-head__sub">How the machines reach each other, the router and the devices on the network, and what the drive, backup, DNS, certificate and VPN checks find.</p>
+            <p class="page-head__sub">What the drive, backup, DNS, certificate and VPN checks find. The tailnet, the router and the devices on the network: <a href="network.html">Network</a>.</p>
         </div>
     </div>
-
-    <section class="health-block" aria-labelledby="ts-title">
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="ts-title">Tailscale</h2>
-                <p class="section-head__sub backup__status" id="ts-status">Loading…</p>
-            </div>
-            <ul class="tsg-legend" aria-label="Path">
-                <li data-state="lan">Direct, LAN</li>
-                <li data-state="direct">Direct</li>
-                <li data-state="relayed">Relayed</li>
-                <li data-state="idle">Idle</li>
-                <li data-state="offline">Offline</li>
-            </ul>
-        </div>
-        <div class="tsg-card">
-            <div class="tsg" id="ts-graph"></div>
-        </div>
-        <p class="field__hint health-hint">Measured from the machine the dashboard runs on: its agent pings every
-            other machine on the tailnet every 5 minutes (<code>tailscale ping</code>) and reports the path and the
-            round trip. Alerts: a key expiring within 14 days (phones excepted), a logged-out node, and a direct path
-            relayed for 15 minutes.</p>
-    </section>
 
     <section class="health-block" aria-labelledby="drives-title">
         <div class="section-head">
@@ -100,34 +78,6 @@
             <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
         </div>
         <div class="ctr-list health-tiles" id="drives-list"></div>
-    </section>
-
-    <section class="health-block" aria-labelledby="router-title" id="router-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="router-title">Router</h2>
-                <p class="section-head__sub backup__status" id="router-status">Loading…</p>
-            </div>
-            <a class="check-block__link" href="settings.html#router" data-admin>Settings</a>
-        </div>
-        <div class="qb__strip" id="router-strip"></div>
-        <p class="field__hint health-hint">From the router, every minute. Alerts: the WAN down for 2 minutes. Notes:
-            the public address changes, the router restarts.</p>
-    </section>
-
-    <section class="health-block" aria-labelledby="nax-title" id="nax-block" hidden>
-        <div class="section-head">
-            <div>
-                <h2 class="section-head__title" id="nax-title">Devices on the network</h2>
-                <p class="section-head__sub backup__status" id="nax-status">Loading…</p>
-            </div>
-            <a class="check-block__link" id="nax-open" target="_blank" rel="noopener" hidden>Open NetAlertX</a>
-        </div>
-        <div class="qb__strip" id="nax-strip"></div>
-        <div class="arr" id="nax-lists"></div>
-        <p class="field__hint" id="nax-names" hidden>Device names and addresses are shown to admins.</p>
-        <p class="field__hint health-hint" id="nax-hint">From NetAlertX, every 2 minutes. Alerts: a device set to
-            "Alert Down" off the network for 5 minutes. A device seen for the first time is a note.</p>
     </section>
 
     <section class="health-block" aria-labelledby="backups-title" id="backups-block" hidden>
@@ -185,7 +135,7 @@
 <footer class="foot">
     <div class="foot__inner shell">
         <span>Wyrmwatch</span>
-        <span>Tailscale paths every 5 minutes, drives every 10, DNS every 5</span>
+        <span>Drives every 10 minutes, backups every 5, DNS every 5</span>
     </div>
 </footer>
 

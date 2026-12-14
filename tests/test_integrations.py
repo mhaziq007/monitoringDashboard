@@ -306,16 +306,29 @@ def test_the_connection_tests(c, fake):
 def test_netalertx_devices_and_who_sees_them(c, fake):
     setup_all(c, fake)
     data = c.get("/api/netalertx").json()
-    assert data["counts"] == {"total": 3, "online": 2, "offline": 1, "new": 0, "favorites": 0, "archived": 1,
-                              "down": 0}
-    labels = [d["label"] for d in data["newest"]]
-    assert "Espressif device at 192.168.1.30" in labels and "Old TV" not in labels
+    assert data["counts"] == {"total": 3, "online": 2, "offline": 1, "new": 0, "recent": 0, "favorites": 0,
+                              "archived": 1, "down": 0}
+    # Every device but the archived one, online first, then by name.
+    assert [d["label"] for d in data["devices"]] == ["Espressif device at 192.168.1.30", "NAS", "Phone"]
+    assert data["new"] == []
     v = viewer(c)
     seen = c.get("/api/netalertx", headers=v).json()
-    assert seen["counts"]["total"] == 3 and "newest" not in seen and seen["url"] == ""
+    assert seen["counts"]["total"] == 3 and "devices" not in seen and seen["url"] == ""
     assert "192.168.1" not in json.dumps(seen) and "NAS" not in json.dumps(seen)
     put(c, "netalertx", {"names": "everyone"})
-    assert c.get("/api/netalertx", headers=v).json()["newest"]
+    assert c.get("/api/netalertx", headers=v).json()["devices"]
+
+
+def test_new_means_joined_this_week_and_placeholders_are_no_names(c, fake):
+    yesterday = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 86400))
+    fake.devices.append(device("00:11:22:00:00:0c", "(Unknown: locally administered)", "192.168.1.90",
+                               vendor="(Unknown: locally administered)", first=yesterday))
+    setup_all(c, fake)
+    data = c.get("/api/netalertx").json()
+    assert data["counts"]["recent"] == 1
+    assert [(d["name"], d["vendor"], d["label"]) for d in data["new"]] == [("", "", "192.168.1.90")]
+    assert 86000 < data["now"] - data["new"][0]["first_at"] < 86800
+    assert [d["recent"] for d in data["devices"] if d["ip"] == "192.168.1.90"] == [True]
 
 
 def test_new_devices_are_a_note_but_not_on_the_first_read(c, fake, notes):

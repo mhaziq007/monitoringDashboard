@@ -520,7 +520,7 @@ Under **Settings → Tdarr**, enter the address of Tdarr's **server** (port
 needed only when Tdarr's authentication is turned on: make one in Tdarr and
 enter it. The test says how many nodes are connected and how many files wait.
 
-### 5.2c-8 OpenWrt router (the Health page)
+### 5.2c-8 OpenWrt router (the Network page)
 The dashboard reads the router through ubus over HTTP, the same way LuCI does
 (`rpcd` and `uhttpd-mod-ubus` come with LuCI). Give it a login of its own that
 can only read; don't use root. On the router, over SSH:
@@ -570,7 +570,7 @@ minutes alerts; a new public address and a restart are notes (**Public
 address changes and restarts** makes them quiet or off). The public address is
 shown to admins only.
 
-### 5.2c-9 NetAlertX (the Health page)
+### 5.2c-9 NetAlertX (the Network page)
 The dashboard reads NetAlertX's API server, which NetAlertX 25 and later run
 beside the web pages: same host, port **20212** by default (`GRAPHQL_PORT`).
 In NetAlertX, open **Settings → System** and copy **API_TOKEN**. Under

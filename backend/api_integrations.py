@@ -20,6 +20,7 @@ from apiclient import ALERT_MODES, SHOWN_TO, ApiError, clean_secret, clean_url
 import main
 
 router = APIRouter()
+SHOWN_MAX = 300          # devices listed at most
 
 
 def _admin(username: str) -> bool:
@@ -101,8 +102,8 @@ def _failed(app: str, e: ApiError):
 
 @router.get("/api/netalertx")
 async def get_netalertx(current_user: str = Depends(main.get_current_user)):
-    """How many devices are on the network; which are new or down, for
-    accounts allowed names."""
+    """How many devices are on the network; every device, the ones that joined
+    this week and the ones down, for accounts allowed names."""
     settings = await asyncio.to_thread(netalertx.read_settings, main.DB_PATH)
     status = main.netalertx_status
     devices = status.devices
@@ -112,13 +113,15 @@ async def get_netalertx(current_user: str = Depends(main.get_current_user)):
            "url": settings["url"] if _admin(current_user) and netalertx.ready(settings) else ""}
     if names and devices:
         def short(d):
-            return {k: d[k] for k in ("mac", "name", "vendor", "ip", "type", "first_seen", "last_seen", "online",
+            return {k: d[k] for k in ("mac", "name", "vendor", "ip", "type", "first_seen", "last_seen", "first_at",
+                                      "last_at", "online",
                                       "favorite", "random")} | {"label": netalertx.label(d)}
-        newest = sorted((d for d in devices if not d["archived"]), key=lambda d: d["first_seen"] or "",
-                        reverse=True)
+        newest = sorted((d for d in devices if not d["archived"]), key=lambda d: d["first_at"] or 0, reverse=True)
         out["down"] = [short(d) | {"since": status.down_since.get(d["mac"])} for d in devices if netalertx.down(d)]
-        out["new"] = [short(d) for d in devices if d["new"] and not d["archived"]][:netalertx.LISTED]
-        out["newest"] = [short(d) for d in newest[:netalertx.LISTED]]
+        out["new"] = [short(d) | {"recent": True} for d in newest if netalertx.recent(d)][:netalertx.LISTED]
+        # Every device: online first, then by name.
+        out["devices"] = [short(d) | {"recent": netalertx.recent(d)} for d in sorted(
+            newest, key=lambda d: (not d["online"], (d["name"] or d["vendor"] or "~").lower(), d["ip"]))][:SHOWN_MAX]
     return out
 
 

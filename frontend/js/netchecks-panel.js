@@ -1,6 +1,6 @@
-/* Network checks: DNS servers, HTTPS certificates, VPN containers and the
-   tailnet (the Health page), and the DNS and certificate settings (the
-   Settings page).
+/* Network checks: DNS servers, HTTPS certificates and VPN containers (the
+   Health page), the tailnet (the Network page), and the DNS and certificate
+   settings (the Settings page).
    Server: backend/dnscheck.py, backend/certcheck.py, agent.py's VPN check. */
 
 import { api, getJson } from './api.js';
@@ -213,6 +213,9 @@ async function load() {
     } catch (err) {
         console.error('Network checks request failed:', err);
     }
+}
+
+async function loadTailscale() {
     try {
         renderTailscale(await getJson('/api/tailscale'));
     } catch (err) {
@@ -313,6 +316,12 @@ function mountForms() {
 export function startNetChecksPanel() {
     load();
     setInterval(load, 60000);
+}
+
+/** The Network page: the tailnet map. */
+export function startTailscalePanel() {
+    loadTailscale();
+    setInterval(loadTailscale, 60000);
 }
 
 /** The Settings page (admins): the DNS and certificate settings. */
