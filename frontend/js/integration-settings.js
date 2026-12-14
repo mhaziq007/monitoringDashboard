@@ -1,6 +1,7 @@
-/* Settings → Seerr, Tdarr, NetAlertX and Router: where each is, its key or
+/* Settings → Seerr, Tdarr, NetAlertX, Router, OmniRoute, Open WebUI and Ollama: where each is, its key or
    login (never sent back: the server says has_key, has_token or
-   has_password), and what its alerts do. Server: backend/api_integrations.py. */
+   has_password), and what its alerts do. Server: backend/api_integrations.py and
+   backend/api_ai.py. */
 
 import { getJson } from './api.js';
 import { toast } from './toast.js';
@@ -13,7 +14,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
     is the setting typed into `#<name>-<secret>`, sent only when typed. */
 function wire({ name, title, secret, fields, tested }) {
     const status = (message, ok) => statusLine($(`${name}-form-status`), message, ok);
-    const secretEl = $(`${name}-${secret}`);
+    const secretEl = secret ? $(`${name}-${secret}`) : null;
 
     function fill(s) {
         for (const [key, [id, kind]] of Object.entries(fields)) {
@@ -26,6 +27,7 @@ function wire({ name, title, secret, fields, tested }) {
                 el.value = String(s[key]);
             } else el.value = s[key] ?? '';
         }
+        if (!secretEl) return;
         secretEl.value = '';
         $(`${name}-${secret}-hint`).hidden = !s[`has_${secret}`];
     }
@@ -36,7 +38,7 @@ function wire({ name, title, secret, fields, tested }) {
         for (const [key, [id, kind]] of Object.entries(fields)) {
             if (kind === 'text') body[key] = $(id).value.trim();
         }
-        if (secretEl.value) body[secret] = secret === 'password' ? secretEl.value : secretEl.value.trim();
+        if (secretEl?.value) body[secret] = secret === 'password' ? secretEl.value : secretEl.value.trim();
         return body;
     }
 
@@ -115,5 +117,28 @@ export function startIntegrationSettings() {
         },
         tested: (r) => `Connected to ${r.model || 'the router'}${r.release ? ` (${r.release})` : ''}. The WAN is ${
             r.wan_up ? 'up' : 'down'}.${r.traffic ? '' : ' Traffic is not readable: add network.device status to the login\'s ACL.'}`,
+    });
+    wire({
+        name: 'omniroute', title: 'OmniRoute', secret: 'token',
+        fields: {
+            enabled: ['omniroute-enabled', 'check'], url: ['omniroute-url', 'text'],
+            alerts: ['omniroute-alerts', 'select'], names: ['omniroute-names', 'select'],
+        },
+        tested: (r) => `Connected. OmniRoute routes to ${plural(r.providers, 'provider')}${
+            r.failing ? `; ${r.failing} failing` : ', none failing'}.`,
+    });
+    wire({
+        name: 'openwebui', title: 'Open WebUI', secret: 'key',
+        fields: {
+            enabled: ['openwebui-enabled', 'check'], url: ['openwebui-url', 'text'],
+            alerts: ['openwebui-alerts', 'select'],
+        },
+        tested: (r) => `Connected to Open WebUI ${r.version}. ${plural(r.models, 'model')} to chat with.`,
+    });
+    wire({
+        name: 'ollama', title: 'Ollama',
+        fields: { enabled: ['ollama-enabled', 'check'], url: ['ollama-url', 'text'] },
+        tested: (r) => `Connected to Ollama ${r.version}. ${plural(r.installed, 'model')} installed, ${
+            r.loaded} loaded now.`,
     });
 }

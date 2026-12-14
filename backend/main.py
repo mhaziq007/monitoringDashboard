@@ -40,6 +40,9 @@ import netalertx
 import router
 import seerr
 import tdarr
+import omniroute
+import openwebui
+import ollama
 import apiclient
 import sessions as session_store
 
@@ -918,6 +921,7 @@ async def check_hardware_now(save_due: bool = False):
     problems = {host: hardware.problems(host, device) for host, device in devices.items()}
     await handle_alert_events(alert_engine.check_hardware(now, devices, problems))
     await handle_alert_events(alert_engine.check_clock(now, devices))
+    await handle_alert_events(alert_engine.check_gpu_slowdown(now, devices))
     if hardware.changed or save_due:
         await asyncio.to_thread(hardware.save, DB_PATH)
 
@@ -1304,6 +1308,58 @@ async def poll_tdarr():
 
 tdarr_loop = _loop(poll_tdarr, tdarr.POLL_EVERY, "Tdarr")
 
+# --- AI: OmniRoute, Open WebUI and Ollama (omniroute.py, openwebui.py, ollama.py) -------
+
+omniroute_status = omniroute.Status()
+_omniroute_settings_lock = asyncio.Lock()
+_omniroute_poll_lock = asyncio.Lock()
+
+async def poll_omniroute():
+    """Each provider's state and the latest requests."""
+    async with _omniroute_poll_lock:
+        settings = await asyncio.to_thread(omniroute.read_settings, DB_PATH)
+        if not omniroute.ready(settings):
+            omniroute_status.reset()
+        else:
+            omniroute_status.configured = True
+            await _read(omniroute_status, omniroute.fetch, settings["url"], settings["token"])
+        await handle_alert_events(alert_engine.check_omniroute(time.time(), omniroute_status, settings["alerts"]))
+
+omniroute_loop = _loop(poll_omniroute, omniroute.POLL_EVERY, "OmniRoute")
+
+openwebui_status = openwebui.Status()
+_openwebui_settings_lock = asyncio.Lock()
+_openwebui_poll_lock = asyncio.Lock()
+
+async def poll_openwebui():
+    """Open WebUI's version and the models its key may use."""
+    async with _openwebui_poll_lock:
+        settings = await asyncio.to_thread(openwebui.read_settings, DB_PATH)
+        if not openwebui.ready(settings):
+            openwebui_status.reset()
+        else:
+            openwebui_status.configured = True
+            await _read(openwebui_status, openwebui.fetch, settings["url"], settings["key"])
+        await handle_alert_events(alert_engine.check_openwebui(time.time(), openwebui_status, settings["alerts"]))
+
+openwebui_loop = _loop(poll_openwebui, openwebui.POLL_EVERY, "Open WebUI")
+
+ollama_status = ollama.Status()
+_ollama_settings_lock = asyncio.Lock()
+_ollama_poll_lock = asyncio.Lock()
+
+async def poll_ollama():
+    """The models Ollama has loaded."""
+    async with _ollama_poll_lock:
+        settings = await asyncio.to_thread(ollama.read_settings, DB_PATH)
+        if not ollama.ready(settings):
+            ollama_status.reset()
+        else:
+            ollama_status.configured = True
+            await _read(ollama_status, ollama.fetch, settings["url"])
+
+ollama_loop = _loop(poll_ollama, ollama.POLL_EVERY, "Ollama")
+
 # --- Jellyfin (jellyfin.py) -------------------------------------------------------------
 
 jellyfin_status = jellyfin.Status()
@@ -1544,6 +1600,9 @@ async def startup_event():
     asyncio.create_task(router_loop())
     asyncio.create_task(seerr_loop())
     asyncio.create_task(tdarr_loop())
+    asyncio.create_task(omniroute_loop())
+    asyncio.create_task(openwebui_loop())
+    asyncio.create_task(ollama_loop())
     asyncio.create_task(disk_forecast_loop())
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
@@ -1642,9 +1701,10 @@ import api_nodes  # noqa: E402
 import api_media  # noqa: E402
 import api_downloads  # noqa: E402
 import api_integrations  # noqa: E402
+import api_ai  # noqa: E402
 
 for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_media, api_downloads,
-              api_integrations):
+              api_integrations, api_ai):
     app.include_router(_area.router)
 
 # Mount frontend static files

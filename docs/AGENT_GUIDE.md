@@ -125,15 +125,19 @@ For embedded low-power appliances without hardware energy sensors (e.g., AMD emb
 ---
 
 ### 2.4 NVIDIA GPU Monitoring
-Executes `nvidia-smi` in CSV format without header:
+Executes `nvidia-smi` in CSV format without header, every report, and reads the first GPU:
 ```bash
-nvidia-smi --query-gpu=name,utilization.gpu,utilization.memory,memory.total,memory.used,temperature.gpu,power.draw --format=csv,noheader,nounits
+nvidia-smi --query-gpu=name,utilization.gpu,utilization.memory,memory.total,memory.used,temperature.gpu,power.draw,power.limit,fan.speed,clocks.sm,clocks.max.sm,clocks.mem,pstate,utilization.encoder,utilization.decoder,driver_version,clocks_event_reasons.active --format=csv,noheader,nounits
 ```
 Extracts:
-- Core GPU utilization (%)
-- VRAM total vs. used (converted to Bytes)
-- Core temperature (°C)
-- Live power draw (Watts)
+- Core GPU utilization (%), VRAM total vs. used (converted to Bytes), temperature (°C), power draw (W)
+- Power limit (W), fan (%), core clock and its maximum, memory clock (MHz), power state (`P0` is full speed)
+- Video encoder and decoder load (%): NVENC and NVDEC, which Jellyfin and Tdarr use to transcode
+- Driver version, and the CUDA version from `nvidia-smi`'s header (read hourly)
+- `slowdown`: why the GPU is running below full speed, from `clocks_event_reasons.active`: `power cap`, `hardware slowdown`, `thermal (driver)`, `thermal (hardware)`, `power brake`. Idle, application clocks, sync boost and display clocks are left out.
+- `processes`, every 15 seconds: `nvidia-smi --query-compute-apps=pid,process_name,used_memory`, each with the Docker container it runs in, found from `/proc/<pid>/cgroup` and `docker ps --no-trunc`.
+
+A driver too old for one of the extra fields makes `nvidia-smi` refuse the whole query; the agent then falls back to the first seven fields once and keeps to them. `[N/A]` and `[Not Supported]` are sent as null.
 
 ---
 

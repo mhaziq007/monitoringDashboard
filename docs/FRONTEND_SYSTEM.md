@@ -13,6 +13,7 @@ frontend/
 ├── alerts.html           # Open alerts and their history
 ├── health.html           # Drive health, backups, DNS, certificates, VPN
 ├── network.html          # Tailscale map, the router, the devices on the network (NetAlertX)
+├── ai.html               # OmniRoute's providers and requests, the chat (Open WebUI), the GPU and Ollama
 ├── security.html         # Sessions, sign-ins, CrowdSec, audit log
 ├── settings.html         # Every form that changes a setting, one section each, with a sidebar (admins only)
 ├── manifest.webmanifest  # Add to home screen: name, start page, icons (icon-*.png)
@@ -38,6 +39,11 @@ frontend/
     ├── alerts-page.js    # Controller for alerts.html (lists; same-kind sets of 4+ fold into one row)
     ├── health-page.js    # Controller for health.html: starts the drive, backup and network check panels
     ├── network-page.js   # Controller for network.html: the tailnet map, the router and NetAlertX
+    ├── ai-page.js        # Controller for ai.html: OmniRoute's provider map (the tailnet graph's star,
+                          #   mountStar) and requests, each GPU from the stream, Ollama's loaded models
+    ├── chat.js           # The chat: streams lines of JSON from POST /api/openwebui/chat; answers shown as
+                          #   escaped text with only code blocks, `code` and **bold** given form
+    ├── gpu.js            # A GPU's meters, figures and processes, for the node drawer and the AI page
     ├── tailnet-graph.js  # The tailnet as a star: HTML boxes in a grid, SVG curves drawn over the gaps
                           #   after layout (ResizeObserver); below 700 px a list with coloured edges
     ├── settings-page.js  # Controller for settings.html: starts each section's settings module

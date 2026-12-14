@@ -47,6 +47,7 @@ const ICONS = {
     router: 'fa-route',
     requests: 'fa-inbox',
     transcode: 'fa-film',
+    ai: 'fa-brain',
 };
 
 const $ = (id) => document.getElementById(id);

@@ -587,7 +587,30 @@ NetAlertX: after 5 minutes away the dashboard alerts, and it ends once the
 device has been back for 10. Device names and addresses are shown to admins
 unless you share them with everyone.
 
-These four keep their addresses, keys and passwords in the dashboard's
+### 5.2c-10 OmniRoute, Open WebUI and Ollama (the AI page)
+**OmniRoute:** in OmniRoute open **Settings → Access Tokens** and make a token
+with the **read** scope (it starts `oma_live_`). An inference key from API Keys
+is refused: it cannot read the management API. Under **Settings → OmniRoute**
+enter the address OmniRoute listens on (port **20128** by default) and the
+token.
+
+**Open WebUI:** as an admin open **Admin Panel → Settings → General** and turn
+on **Enable API Keys**; then under your own **Settings → Account** make an API
+key. Under **Settings → Open WebUI** enter the address you open it at and the
+key. The chat on the AI page is for admins only and uses the models that
+account may use. Behind nginx the chat streams; if an answer arrives all at
+once, the dashboard's location needs `proxy_buffering off;` (the server also
+sends `X-Accel-Buffering: no`).
+
+**Ollama:** under **Settings → Ollama** enter its address, port **11434** by
+default. It takes no key, so it must listen where the dashboard can reach it:
+`OLLAMA_HOST=0.0.0.0` for a native install, or the container's published port.
+Keep that port off the internet: anyone who can reach it can use it.
+
+The GPU box needs nothing: the agent on a machine with an NVIDIA card reads
+`nvidia-smi` on its own.
+
+These keep their addresses, keys and passwords in the dashboard's
 database like the others, and are never sent to a browser.
 
 ### 5.2d Heartbeat (who watches the dashboard)
