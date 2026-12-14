@@ -64,7 +64,11 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
     - **DNS health**: every 5 minutes each DNS server is asked for a name and its answer compared with the address you expect, alerting after two bad checks. For AdGuard Home it also shows queries, % blocked, top clients and blocked domains, and alerts when protection stays off.
     - **Certificate expiry**: every https:// service URL plus extra hosts, every 6 hours. Hosts sharing a certificate are grouped; alerts 14 days ahead (configurable), critical in the last 3, and at once for an expired or wrong-name certificate. Self-signed ones are listed, never alerted.
     - **VPN leak check**: agents compare the public address seen inside each gluetun container (or those named in `HOMELAB_VPN_CONTAINERS`) with the machine's own every 5 minutes and list the containers it carries. A match is a leak and alerts at once; no tunnel alerts after 10 minutes.
-  - **NVIDIA GPU Monitoring**: Auto-detects NVIDIA cards with utilization, VRAM usage, temperature, and wattage.
+  - **NVIDIA GPU Monitoring**: Auto-detects NVIDIA cards with utilization, VRAM usage, temperature and wattage, and (from `nvidia-smi`) power against its limit, fan, clocks, the video encoder and decoder, the power state, driver and CUDA versions, whether it is slowing itself down and why, and each process on it with the container it runs in. A GPU slowing down from heat or a hardware brake for 10 minutes alerts; hitting its power limit under load does not.
+  - **AI page**:
+    - **[OmniRoute](https://github.com/diegosouzapw/OmniRoute)**: the providers your AI gateway routes to, drawn round it and coloured active, recent, failing or idle, and its latest requests (model, tokens in / cached / out, cache hit, tokens per second). Read with a read-only access token every 30 seconds. A provider failing for 15 minutes alerts. Requests are shown to admins unless Settings shares them.
+    - **Chat through [Open WebUI](https://github.com/open-webui/open-webui)** (admins only): pick any model Open WebUI offers and talk to it, the answer streaming in. Nothing is saved, in the dashboard or in Open WebUI; a chat lasts as long as the tab.
+    - **[Ollama](https://ollama.com)**: the models loaded now, how much of each is in the GPU's memory (and whether some spilled to the CPU), and when each unloads, beside each machine's GPU.
   - **VPN & Docker**: Live state detection for Tailscale, OpenVPN, and running Docker containers.
 - **⏰ Acknowledge and remind**: acknowledge an open alert on the Alerts page; a critical one nobody has acknowledged is sent again after an hour, then 2 h, 4 h… so one you slept through is not lost.
 - **📅 Weekly report**: every Sunday evening (configurable), one message with each machine's downtime and restarts, services that missed checks, the week's alerts, disks filling up, power used and its cost, and the updates and restarts waiting.
@@ -113,7 +117,7 @@ sequenceDiagram
 │   └── requirements.txt          # Agent dependencies (psutil)
 ├── backend/
 │   ├── main.py                   # FastAPI app, shared state, background workers & static file server
-│   ├── api_*.py                  # The HTTP endpoints by area: accounts, alerts, checks, backups, downloads, integrations, media, nodes
+│   ├── api_*.py                  # The HTTP endpoints by area: accounts, ai, alerts, checks, backups, downloads, integrations, media, nodes
 │   ├── immich.py                 # Reads Immich: library, storage, queues, the photo frame's picks
 │   ├── apiclient.py              # Shared HTTP calls to the apps the dashboard reads (no redirects, no proxy)
 │   ├── downloads.py              # Reads the Arr apps and qBittorrent: health, queues, stalled downloads
@@ -123,6 +127,9 @@ sequenceDiagram
 │   ├── tdarr.py                  # Reads Tdarr: queues, workers, failed files
 │   ├── router.py                 # Reads an OpenWrt router over ubus: WAN, address, load, memory
 │   ├── netalertx.py              # Reads NetAlertX: the devices on the network
+│   ├── omniroute.py              # Reads OmniRoute: each provider's state, the latest requests
+│   ├── openwebui.py              # Reads Open WebUI's models; streams the AI page's chat
+│   ├── ollama.py                 # Reads Ollama: the models loaded and how much is on the GPU
 │   ├── report_shape.py           # Checks each agent report's fields on arrival
 │   ├── history.db                # SQLite database (auto-created on startup)
 │   ├── services.json             # Monitored self-hosted web applications
@@ -134,6 +141,7 @@ sequenceDiagram
 │   ├── alerts.html               # Open alerts and their history
 │   ├── health.html               # Drive health, backups, DNS, certificates, VPN
 │   ├── network.html              # Tailscale map, the router, the devices on the network
+│   ├── ai.html                   # OmniRoute's providers and requests, the chat, the GPU and Ollama
 │   ├── media.html                # Immich, Jellyfin, the Arr apps and qBittorrent
 │   ├── security.html             # Sessions, sign-ins, CrowdSec bans, audit log
 │   ├── settings.html             # Notifications, check-ins, integrations, keys, backup (admins)
@@ -157,6 +165,9 @@ sequenceDiagram
 │       ├── alerts-page.js        # Alerts page: active and history lists
 │       ├── health-page.js        # Health page: drives, backups, DNS, certificates, VPN
 │       ├── network-page.js       # Network page: the tailnet map, the router, NetAlertX
+│       ├── ai-page.js            # AI page: OmniRoute's provider map and requests, the GPU, Ollama
+│       ├── chat.js               # AI page: the chat through Open WebUI (admins only, kept in the tab)
+│       ├── gpu.js                # A GPU's details, for the node drawer and the AI page
 │       ├── tailnet-graph.js      # The tailnet map: the hub in the middle, a line to each machine
 │       ├── media-page.js         # Media page: the photo frame, Immich's library and queues, and the panels below
 │       ├── immich-settings.js    # Settings → Immich: address, API key, who sees the photos
@@ -170,7 +181,7 @@ sequenceDiagram
 │       ├── jellyfin-settings.js  # Settings → Jellyfin
 │       ├── downloads-settings.js # Settings → Downloads: the Arr apps and qBittorrent
 │       ├── backrest-settings.js  # Settings → Backrest
-│       ├── integration-settings.js # Settings → Seerr, Tdarr, NetAlertX and Router
+│       ├── integration-settings.js # Settings → Seerr, Tdarr, NetAlertX, Router, OmniRoute, Open WebUI, Ollama
 │       └── settings-page.js      # Settings page: starts each section's form
 ├── docs/
 │   ├── ARCHITECTURE.md           # Deep architectural specification

@@ -16,6 +16,7 @@ import {
     loadTone, tempTone, latencyTone, deviceIcon,
 } from './format.js';
 import { forecastLine, driveRow } from './drives.js';
+import { gpuBody, gpuVersions } from './gpu.js';
 import { isAdmin } from './role.js';
 
 /* --- State -------------------------------------------------------------- */
@@ -1203,14 +1204,8 @@ function renderDrawer() {
 function gpuSection(device) {
     const gpu = device.gpu;
     if (!gpu) return '';
-    const vram = gpu.mem_total ? (gpu.mem_used / gpu.mem_total) * 100 : 0;
-    return section('Graphics', 'fa-display', `
-        ${meterRow('GPU load', gpu.utilization ?? 0, '', 'gpu')}
-        ${meterRow('VRAM', vram, `${bytes(gpu.mem_used)} of ${bytes(gpu.mem_total)}`, 'vram')}
-        <div class="kv">
-            ${kvItem('Temp', gpu.temp != null ? `${gpu.temp.toFixed(0)}°C` : '—', tempTone(gpu.temp))}
-            ${kvItem('Power', watts(gpu.power), 'power')}
-        </div>`, esc(gpu.name || ''));
+    return section('Graphics', 'fa-display', gpuBody(gpu),
+        esc([gpu.name, gpuVersions(gpu)].filter(Boolean).join(' · ')));
 }
 
 function storageSection(device) {

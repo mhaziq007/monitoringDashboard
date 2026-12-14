@@ -264,30 +264,134 @@ def get_temperature():
         pass
     return None
 
-def get_gpu_status():
-    """Query NVIDIA GPU usage and stats using nvidia-smi if available."""
+# --- NVIDIA GPU: nvidia-smi ---------------------------------------------------------
+# The first GPU's figures every report. Fields an older driver does not know
+# make nvidia-smi refuse the whole query, so the full list is tried once and the
+# basic one used from then on if it is refused. The processes on the GPU, and
+# the container each runs in, are read every 15 seconds.
+
+GPU_BASIC = ["name", "utilization.gpu", "utilization.memory", "memory.total", "memory.used",
+             "temperature.gpu", "power.draw"]
+GPU_EXTRA = ["power.limit", "fan.speed", "clocks.sm", "clocks.max.sm", "clocks.mem", "pstate",
+             "utilization.encoder", "utilization.decoder", "driver_version", "clocks_event_reasons.active"]
+GPU_PROCESSES_EVERY = 15
+# clocks_event_reasons bits worth telling (idle, application clocks, sync boost
+# and display clocks are not slowdowns).
+GPU_SLOWDOWNS = [(0x4, "power cap"), (0x8, "hardware slowdown"), (0x20, "thermal (driver)"),
+                 (0x40, "thermal (hardware)"), (0x80, "power brake")]
+_gpu = {"fields": None, "cuda": None, "cuda_at": None, "procs": [], "procs_at": 0, "ids": {}, "ids_at": 0}
+
+def _smi(*args, timeout=3):
+    return subprocess.run(["nvidia-smi", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, timeout=timeout, creationflags=creationflags)
+
+def _gpu_number(text):
+    """A number from nvidia-smi, or None for "[N/A]", "[Not Supported]" and the like."""
     try:
-        # Added power.draw to the nvidia-smi query
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,utilization.gpu,utilization.memory,memory.total,memory.used,temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            timeout=3,
-            creationflags=creationflags
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            parts = result.stdout.strip().split(", ")
-            if len(parts) == 7:
-                return {
-                    "name": parts[0],
-                    "utilization": float(parts[1]),
-                    "mem_utilization": float(parts[2]),
-                    "mem_total": float(parts[3]) * 1024 * 1024,  # Convert MB to Bytes
-                    "mem_used": float(parts[4]) * 1024 * 1024,
-                    "temp": float(parts[5]),
-                    "power": float(parts[6])  # Power draw in Watts
-                }
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if value == value else None
+
+def parse_gpu_line(line, fields):
+    """One --format=csv,noheader,nounits line for `fields`."""
+    values = dict(zip(fields, [v.strip() for v in line.split(", ")]))
+    if len(values) != len(fields):
+        return None
+    num = lambda f: _gpu_number(values.get(f))
+    gpu = {"name": values["name"], "utilization": num("utilization.gpu"),
+           "mem_utilization": num("utilization.memory"),
+           "mem_total": num("memory.total") * 1024 * 1024 if num("memory.total") is not None else None,
+           "mem_used": num("memory.used") * 1024 * 1024 if num("memory.used") is not None else None,
+           "temp": num("temperature.gpu"), "power": num("power.draw")}
+    if "power.limit" in values:
+        pstate = values.get("pstate", "")
+        gpu.update({
+            "power_limit": num("power.limit"), "fan": num("fan.speed"), "clock_sm": num("clocks.sm"),
+            "clock_sm_max": num("clocks.max.sm"), "clock_mem": num("clocks.mem"),
+            "pstate": pstate if re.fullmatch(r"P\d{1,2}", pstate) else None,
+            "enc": num("utilization.encoder"), "dec": num("utilization.decoder"),
+            "driver": values["driver_version"] if re.fullmatch(r"[\d.]+", values.get("driver_version", ""))
+            else None,
+        })
+        try:
+            mask = int(values.get("clocks_event_reasons.active", ""), 16)
+            gpu["slowdown"] = [why for bit, why in GPU_SLOWDOWNS if mask & bit]
+        except ValueError:
+            pass
+    return gpu
+
+def gpu_cuda_version(now):
+    """The CUDA version the driver supports, from nvidia-smi's header (hourly)."""
+    if _gpu["cuda_at"] is None or now - _gpu["cuda_at"] >= 3600:
+        _gpu["cuda_at"] = now
+        try:
+            m = re.search(r"CUDA Version:\s*([\d.]+)", _smi(timeout=5).stdout)
+            _gpu["cuda"] = m.group(1) if m else None
+        except Exception:
+            _gpu["cuda"] = None
+    return _gpu["cuda"]
+
+def container_of(pid):
+    """The Docker container ID a process runs in, from its cgroup, or None."""
+    try:
+        with open(f"/proc/{pid}/cgroup") as f:
+            text = f.read()
+    except OSError:
+        return None
+    m = re.search(r"(?:docker[-/]|containerd[-/]|/)([0-9a-f]{64})", text)
+    return m.group(1) if m else None
+
+def parse_gpu_processes(text):
+    """--query-compute-apps=pid,process_name,used_memory lines (MiB)."""
+    procs = []
+    for line in text.splitlines():
+        parts = [p.strip() for p in line.split(", ")]
+        if len(parts) != 3 or not parts[0].isdigit():
+            continue
+        mem = _gpu_number(parts[2])
+        procs.append({"pid": int(parts[0]), "name": os.path.basename(parts[1])[:80],
+                      "mem": mem * 1024 * 1024 if mem is not None else None})
+    return procs
+
+def gpu_processes(now):
+    """What runs on the GPU, each with its container when it is in one."""
+    if now - _gpu["procs_at"] < GPU_PROCESSES_EVERY:
+        return _gpu["procs"]
+    _gpu["procs_at"] = now
+    try:
+        res = _smi("--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader,nounits")
+        procs = parse_gpu_processes(res.stdout) if res.returncode == 0 else []
+    except Exception:
+        procs = []
+    ids = {p["pid"]: container_of(p["pid"]) for p in procs}
+    if any(cid and cid not in _gpu["ids"] for cid in ids.values()) or now - _gpu["ids_at"] > 600:
+        _gpu["ids_at"] = now
+        try:
+            listed = _docker("ps", "--no-trunc", "--format", "{{.ID}}\t{{.Names}}", timeout=5).stdout
+            _gpu["ids"] = dict(line.split("\t", 1) for line in listed.splitlines() if "\t" in line)
+        except Exception:
+            pass
+    for p in procs:
+        p["container"] = _gpu["ids"].get(ids[p["pid"]]) if ids[p["pid"]] else None
+    _gpu["procs"] = sorted(procs, key=lambda p: -(p["mem"] or 0))[:20]
+    return _gpu["procs"]
+
+def get_gpu_status(now=None):
+    """The first NVIDIA GPU's usage, memory, temperature, power, clocks, fan,
+    encoder and decoder load, slowdowns, driver and the processes on it."""
+    now = time.time() if now is None else now
+    try:
+        for fields in ([_gpu["fields"]] if _gpu["fields"] else [GPU_BASIC + GPU_EXTRA, GPU_BASIC]):
+            result = _smi(f"--query-gpu={','.join(fields)}", "--format=csv,noheader,nounits")
+            if result.returncode == 0 and result.stdout.strip():
+                gpu = parse_gpu_line(result.stdout.strip().splitlines()[0], fields)
+                if gpu is None:
+                    continue
+                _gpu["fields"] = fields
+                gpu["cuda"] = gpu_cuda_version(now)
+                gpu["processes"] = gpu_processes(now)
+                return gpu
     except Exception:
         pass
     return None

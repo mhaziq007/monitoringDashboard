@@ -40,6 +40,7 @@
             <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
             <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
             <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
+            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
             <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
             <a class="nav__link is-active" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
         </nav>
@@ -93,6 +94,9 @@
             <a href="#backrest">Backrest</a>
             <a href="#netalertx">NetAlertX</a>
             <a href="#router">Router</a>
+            <a href="#omniroute">OmniRoute</a>
+            <a href="#openwebui">Open WebUI</a>
+            <a href="#ollama">Ollama</a>
             <a href="#dns">DNS</a>
             <a href="#certs">Certificates</a>
             <a href="#dozzle">Dozzle</a>
@@ -813,6 +817,127 @@
                     <p class="settings__status" id="router-form-status" hidden></p>
                     <div class="set__actions">
                         <button type="button" class="btn btn--quiet" id="router-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="omniroute">
+                <header class="set__head">
+                    <h2 class="set__title" id="omniroute">OmniRoute</h2>
+                    <p class="set__sub">The providers your AI gateway routes to, how each is doing, and its latest requests: read every 30 seconds and shown on the AI page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="omniroute-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In OmniRoute, open Settings, Access Tokens and make a token with the <b>read</b> scope. It can look but change nothing. (An inference API key from API Keys will not do.)</li>
+                        <li>Enter the address OmniRoute listens on, port 20128 by default, and the token. The token stays in the dashboard's database.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="omniroute-enabled">
+                        <span>Read OmniRoute</span>
+                    </label>
+                    <div class="field">
+                        <label for="omniroute-url">OmniRoute URL</label>
+                        <input type="url" id="omniroute-url" placeholder="http://192.168.0.10:20128">
+                    </div>
+                    <div class="field">
+                        <label for="omniroute-token">Access token</label>
+                        <input type="password" id="omniroute-token" autocomplete="new-password" spellcheck="false" placeholder="oma_live_…">
+                        <p class="field__hint" id="omniroute-token-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="omniroute-alerts">Provider alerts</label>
+                        <select id="omniroute-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">A provider failing for 15 minutes (all its connections erroring, or its latest request failing); each is one alert, ending once it has worked for 10 minutes. A refused token always alerts.</p>
+                    </div>
+                    <div class="field">
+                        <label for="omniroute-names">Requests (models and tokens) show to</label>
+                        <select id="omniroute-names">
+                            <option value="admins">Admins only</option>
+                            <option value="everyone">Everyone signed in</option>
+                        </select>
+                        <p class="field__hint">The providers and their state show to everyone. Error messages show to admins only.</p>
+                    </div>
+                    <p class="settings__status" id="omniroute-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="omniroute-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="openwebui">
+                <header class="set__head">
+                    <h2 class="set__title" id="openwebui">Open WebUI</h2>
+                    <p class="set__sub">Chat with Open WebUI's models from the AI page (admins only). Whether it answers is read every 5 minutes.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="openwebui-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>In Open WebUI, as an admin: Admin Panel, Settings, General, turn on <b>Enable API Keys</b>.</li>
+                        <li>Then under your own Settings, Account, make an API key. The chat uses the models that account may use.</li>
+                        <li>Enter the address you open Open WebUI at, and the key. The key stays in the dashboard's database.</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="openwebui-enabled">
+                        <span>Use Open WebUI</span>
+                    </label>
+                    <div class="field">
+                        <label for="openwebui-url">Open WebUI URL</label>
+                        <input type="url" id="openwebui-url" placeholder="http://192.168.0.10:3000">
+                    </div>
+                    <div class="field">
+                        <label for="openwebui-key">API key</label>
+                        <input type="password" id="openwebui-key" autocomplete="new-password" spellcheck="false" placeholder="sk-…">
+                        <p class="field__hint" id="openwebui-key-hint" hidden>Saved. Leave blank to keep it.</p>
+                    </div>
+                    <div class="field">
+                        <label for="openwebui-alerts">Key alerts</label>
+                        <select id="openwebui-alerts">
+                            <option value="notify">Alert and notify me</option>
+                            <option value="quiet">Alerts page only, no notification</option>
+                            <option value="off">Don't alert</option>
+                        </select>
+                        <p class="field__hint">Open WebUI refusing the key for 10 minutes. Open WebUI being down is its service check's job.</p>
+                    </div>
+                    <p class="field__hint">Chats are sent to Open WebUI without a chat ID, so they are not saved in its chat list. The dashboard keeps nothing either: a chat lasts until the page is closed.</p>
+                    <p class="settings__status" id="openwebui-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="openwebui-test">Test the connection</button>
+                        <button type="submit" class="btn">Save</button>
+                    </div>
+                </form>
+                </div>
+            </section>
+
+            <section class="set" aria-labelledby="ollama">
+                <header class="set__head">
+                    <h2 class="set__title" id="ollama">Ollama</h2>
+                    <p class="set__sub">The models Ollama has loaded and how much of each fits in the GPU's memory: read every 30 seconds and shown on the AI page.</p>
+                </header>
+                <div class="set__body">
+                <form class="set__form" id="ollama-form" autocomplete="off">
+                    <ol class="channel__steps">
+                        <li>Enter the address Ollama listens on, port 11434 by default. Ollama takes no key; it must listen on an address the dashboard can reach (<code>OLLAMA_HOST=0.0.0.0</code>, or its container's published port).</li>
+                    </ol>
+                    <label class="check">
+                        <input type="checkbox" id="ollama-enabled">
+                        <span>Read Ollama</span>
+                    </label>
+                    <div class="field">
+                        <label for="ollama-url">Ollama URL</label>
+                        <input type="url" id="ollama-url" placeholder="http://192.168.0.10:11434">
+                    </div>
+                    <p class="settings__status" id="ollama-form-status" hidden></p>
+                    <div class="set__actions">
+                        <button type="button" class="btn btn--quiet" id="ollama-test">Test the connection</button>
                         <button type="submit" class="btn">Save</button>
                     </div>
                 </form>

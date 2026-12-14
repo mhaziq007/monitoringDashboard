@@ -119,6 +119,14 @@ export function renderTailnet(root, data) {
     watch(root);
 }
 
+/** Lines for a star laid out with the same markup elsewhere (the AI page's
+    provider map): boxes in .tsg__col--left/right, the hub in .tsg__hub, each
+    box's data-dns naming it and data-state colouring its line. */
+export function mountStar(root) {
+    drawLines(root);
+    watch(root);
+}
+
 /** A curve from the hub's side to each box's near side. */
 function drawLines(root) {
     const svg = root.querySelector('.tsg__lines');

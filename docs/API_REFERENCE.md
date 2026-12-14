@@ -324,7 +324,10 @@ Endpoint for client nodes to push system metrics every 5 seconds.
     "mem_total": 10737418240,
     "mem_used": 1610612736,
     "temp": 52.0,
-    "power": 85.3
+    "power": 85.3,
+    "power_limit": 320.0, "fan": 45.0, "clock_sm": 1830.0, "clock_sm_max": 2100.0, "clock_mem": 9501.0,
+    "pstate": "P2", "enc": 18.0, "dec": 9.0, "driver": "560.35.03", "cuda": "12.6", "slowdown": ["power cap"],
+    "processes": [{ "pid": 4242, "name": "ollama_llama_server", "container": "ollama", "mem": 5368709120 }]
   },
   "vpns": {
     "tailscale": true,
@@ -754,6 +757,65 @@ port 20212 by default, `GRAPHQL_PORT`) for `GET /devices` with
 - **`PUT /api/settings/netalertx`** (admin): the fields present change; a `token` left out is kept. Audit event `netalertx_changed`.
 - **`POST /api/netalertx/test`** (admin): `{ "ok": true, "devices": 31, "online": 24 }`, or `502` with the reason (a `404` says to use the API server's port).
 
+### 3.3e-10 OmniRoute
+Every 30 seconds the server reads OmniRoute's management API with a read-only
+access token (`Authorization: Bearer oma_live_…`, made under OmniRoute's
+Settings, Access Tokens with the `read` scope): `GET /api/providers` (each
+connection's `testStatus`), `GET /api/provider-metrics` (each provider's last
+request and status) and `GET /api/usage/call-logs?limit=60&excludeTests=1`.
+
+A provider is `error` when its connections are all failing or its last request
+failed, `active` with a request in flight or one in the last 2 minutes,
+`recent` within the hour, else `idle`. Providers with a connection switched on
+are drawn, and keyless ones seen in traffic this week.
+
+- One in `error` for 15 minutes alerts (`omniroute:failing:<provider>`,
+  `kind: "ai"`, `warn`), ending once it has worked for 10. `alerts` is
+  `notify`, `quiet` or `off`. OmniRoute refusing the token for 10 minutes
+  always alerts (`omniroute:refused`).
+- **`GET /api/omniroute`** (any account):
+  ```json
+  { "status": { "configured": true, "ok": true, "error": "", "checked": 1796897022.1 },
+    "names": true, "now": 1796897030.2, "url": "http://192.168.0.10:20128",
+    "providers": [{ "id": "openrouter", "label": "OpenRouter", "state": "active", "connections": 1, "keyless": false,
+                    "last_at": 1796897010.0, "total": 1820, "success_rate": 99, "latency_ms": 1400,
+                    "last_error_status": null, "last_error_at": null }],
+    "requests": [{ "at": 1796897010.0, "model": "meta/muse-ember-1.5", "provider": "openrouter",
+                   "provider_label": "OpenRouter", "state": "ok", "status": 200, "in": 42300, "out": 1400,
+                   "cache": 41600, "cache_pct": 98, "tps": 821.0, "error": "" }] }
+  ```
+  `requests` (the latest 20, in flight first) is given only when `names` is
+  true (`"admins"` by default); `error` is blank for viewers. `tps` is output
+  tokens per second of generation, as OmniRoute works it out.
+- **`GET /api/settings/omniroute`** (admin): `{ "enabled": true, "url": "…", "has_token": true, "alerts": "notify", "names": "admins" }`.
+- **`PUT /api/settings/omniroute`** (admin): the fields present change; a `token` left out is kept. Audit event `omniroute_changed`.
+- **`POST /api/omniroute/test`** (admin): `{ "ok": true, "providers": 6, "failing": 1 }`, or `502` with the reason.
+
+### 3.3e-11 Open WebUI and the chat
+Every 5 minutes the server reads `GET /api/version` and, with the API key,
+`GET /api/models`. Open WebUI refusing the key for 10 minutes alerts
+(`openwebui:refused`, `kind: "ai"`) unless `alerts` is `off`.
+
+- **`GET /api/openwebui`** (any account): `{ "status": {…}, "now": …, "version": "0.9.1", "count": 14, "models": [{ "id": "llama3.2:3b", "name": "Llama 3.2", "owned_by": "ollama" }], "chat": true, "url": "…" }`. `models`, `chat: true` and `url` only for admins.
+- **`POST /api/openwebui/chat`** (admin): `{ "model": "llama3.2:3b", "messages": [{ "role": "user", "content": "…" }] }`.
+  Roles are `system`, `user` and `assistant`, the last one the user's; at most
+  40 messages, 20,000 characters each and 100,000 in all. Sent on to Open
+  WebUI's `POST /api/chat/completions` with `stream: true` and no `chat_id`,
+  so Open WebUI saves nothing; the dashboard neither stores nor logs it.
+  The answer comes back as `application/x-ndjson`, one JSON object a line:
+  `{"delta": "text"}` as it arrives, then `{"done": true}`, or
+  `{"error": "why"}`. `X-Accel-Buffering: no` keeps nginx from holding it
+  back. `429` when 3 answers are already on their way.
+- **`GET/PUT /api/settings/openwebui`**, **`POST /api/openwebui/test`** (admin): as the others; `{ "enabled", "url", "has_key", "alerts" }`; the test answers `{ "ok": true, "version": "0.9.1", "models": 14 }`. Audit event `openwebui_changed`.
+
+### 3.3e-12 Ollama
+Every 30 seconds: `GET /api/version`, `GET /api/ps` and `GET /api/tags` (no key).
+
+- **`GET /api/ollama`** (any account):
+  `{ "status": {…}, "now": …, "url": "…", "data": { "version": "0.13.0", "installed": 9, "installed_bytes": 61000000000, "loaded": [{ "name": "qwen3:32b", "size": 22000000000, "vram": 11000000000, "gpu_pct": 50, "context": 8192, "until": 1796897330.0, "family": "qwen3", "params": "32.8B", "quant": "Q4_K_M" }] } }`.
+  `gpu_pct` below 100 means part of the model runs on the CPU.
+- **`GET/PUT /api/settings/ollama`**, **`POST /api/ollama/test`** (admin): `{ "enabled", "url" }`; the test answers `{ "ok": true, "version": "0.13.0", "loaded": 1, "installed": 9 }`. Audit event `ollama_changed`.
+
 ### 3.3f Check for Updates Now
 Asks every node to check its OS packages and container images at once, rather
 than waiting for its next scheduled check. The request goes back to each agent
@@ -955,7 +1017,7 @@ Active alerts (raised by the server and not yet resolved) and the last 100 entri
   ]
 }
 ```
-`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp`, `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `requests` (Seerr), `transcode` (Tdarr), `router`, `network` (NetAlertX), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted), `oom` (a container ran out of memory) and the notes of `network`, `router` and `transcode` (a new device, a new public address or a router restart, more failed files), which are logged with severity `info` and never stay open.
+`kind` is one of `offline`, `cpu`, `mem`, `temp`, `gputemp` (a GPU too hot, or slowing itself down from heat), `disk`, `diskfill`, `container`, `service`, `checkin`, `crowdsec`, `drive`, `dns`, `cert`, `vpn`, `hardware`, `clock`, `unit`, `tailscale`, `immich`, `downloads` (Arr apps and qBittorrent), `jellyfin`, `backup` (Backrest), `requests` (Seerr), `transcode` (Tdarr), `router`, `network` (NetAlertX), `ai` (OmniRoute and Open WebUI), `ctrmem` (a container near its memory limit), or a note: `digest` (the daily update summary), `weekly` (the weekly report, 3.7a), `reboot` (a machine restarted), `oom` (a container ran out of memory) and the notes of `network`, `router` and `transcode` (a new device, a new public address or a router restart, more failed files), which are logged with severity `info` and never stay open.
 
 Every alert also carries `acked_at` and `acked_by` (who acknowledged it, else `null`) and `reminders` and `reminded_at` (how many reminders went out, and the last).
 

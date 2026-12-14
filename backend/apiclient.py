@@ -1,6 +1,7 @@
 """One way to ask another app's HTTP API, for the integrations that read
 apps on the LAN with a key the admin saved under Settings (downloads.py,
-jellyfin.py, backrest.py, netalertx.py, router.py, seerr.py, tdarr.py).
+jellyfin.py, backrest.py, netalertx.py, router.py, seerr.py, tdarr.py,
+omniroute.py, openwebui.py, ollama.py).
 
 Never through a proxy and never following a redirect: a redirect usually
 means a login page (Authelia) in front of the app, and following it could
@@ -58,14 +59,7 @@ def call(app: str, base: str, path: str, headers: Optional[dict] = None, body=No
             kind = response.headers.get("Content-Type", "")
             got = response.headers
     except urllib.error.HTTPError as e:
-        if 300 <= e.code < 400:
-            raise ApiError(f"{app} answered with a redirect ({e.code}): a login page in front of it? Use the "
-                           f"address {app} itself listens on", refused=True, status=e.code)
-        if e.code == 401:
-            raise ApiError(f"{app} refused the dashboard's key (401)", refused=True, status=401)
-        if e.code == 403:
-            raise ApiError(f"{app} refused {shown} (403): the key may not do this", refused=True, status=403)
-        raise ApiError(f"{app} answered {e.code} to {shown}", refused=e.code != 404 and e.code < 500, status=e.code)
+        raise _refusal(app, e, shown)
     except urllib.error.URLError as e:
         raise ApiError(f"could not reach {app}: {e.reason}")
     except (TimeoutError, OSError) as e:
@@ -80,6 +74,47 @@ def call(app: str, base: str, path: str, headers: Optional[dict] = None, body=No
         except ValueError:
             raise ApiError(f"{app}'s answer was not JSON: is this the right URL?", refused=True)
     return (result, got) if want_headers else result
+
+
+def _refusal(app: str, e: urllib.error.HTTPError, shown: str, detail: str = "") -> ApiError:
+    if 300 <= e.code < 400:
+        return ApiError(f"{app} answered with a redirect ({e.code}): a login page in front of it? Use the "
+                        f"address {app} itself listens on", refused=True, status=e.code)
+    if e.code == 401:
+        return ApiError(f"{app} refused the dashboard's key (401)", refused=True, status=401)
+    if e.code == 403:
+        return ApiError(f"{app} refused {shown} (403): the key may not do this", refused=True, status=403)
+    return ApiError(f"{app} answered {e.code} to {shown}" + (f": {detail}" if detail else ""),
+                    refused=e.code != 404 and e.code < 500, status=e.code)
+
+
+def open_stream(app: str, base: str, path: str, headers: Optional[dict] = None, body=None,
+                timeout: float = TIMEOUT):
+    """POST `body` as JSON like call(), but return the open response, to be
+    read as it arrives (line by line) and closed by the caller."""
+    sent = {"User-Agent": "homelab-dashboard", "Accept": "text/event-stream, application/json",
+            "Content-Type": "application/json", **(headers or {})}
+    request = urllib.request.Request(base.rstrip("/") + path, data=json.dumps(body).encode(), headers=sent,
+                                     method="POST")
+    shown = path.split("?")[0]
+    try:
+        return _opener.open(request, timeout=timeout)
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            said = json.loads(e.read(65536) or b"null")
+            if isinstance(said, dict):
+                said = said.get("detail") or said.get("error") or said.get("message") or ""
+                if isinstance(said, dict):
+                    said = said.get("message") or ""
+            detail = str(said or "")[:300]
+        except (ValueError, OSError):
+            pass
+        raise _refusal(app, e, shown, detail)
+    except urllib.error.URLError as e:
+        raise ApiError(f"could not reach {app}: {e.reason}")
+    except (TimeoutError, OSError) as e:
+        raise ApiError(f"could not reach {app}: {e}")
 
 
 def clean_url(value, app: str) -> str:

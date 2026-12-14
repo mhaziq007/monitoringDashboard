@@ -50,6 +50,7 @@ HARDWARE_HELD = 120      # seconds memory, a GPU or a mount must stay missing (i
 CLOCK_TRIP = 30          # seconds a node's clock may be off the server's before it alerts
 CLOCK_CLEAR = 10
 CLOCK_HELD = 300
+GPU_SLOW_HELD = 600      # seconds a GPU may slow itself from heat or a hardware brake before it alerts
 UNIT_HELD = 60           # seconds a systemd unit must stay failed before it alerts
 REBOOT_GAP = 120         # a boot time this much later than the last one is a reboot, not clock noise
 CTR_MEM_TRIP = 0.9       # share of its memory limit a container may use, held CTR_MEM_HELD, before it alerts
@@ -459,6 +460,31 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("clock:") or k.split(":")[1] in devices)
         return events
 
+    def check_gpu_slowdown(self, now: float, devices: Dict[str, dict]) -> List[Event]:
+        """A node's GPU slowing itself down from heat or a hardware brake for
+        GPU_SLOW_HELD seconds. Hitting its power cap under load is normal and
+        only shown. Agents from before this send no slowdown and are skipped."""
+        events: List[Event] = []
+        for host, device in devices.items():
+            gpu = device.get("gpu") or {}
+            slow = gpu.get("slowdown")
+            if now - device.get("last_seen", 0) > FRESH_WITHIN or not isinstance(slow, list):
+                continue
+            serious = [why for why in slow if why != "power cap"]
+            self._hold(
+                events, now, f"gpuslow:{host}", bool(serious), not serious, GPU_SLOW_HELD,
+                fire=lambda host=host, serious=serious, gpu=gpu: {
+                    "kind": "gputemp", "host": host, "severity": "warn",
+                    "title": f"{host}'s GPU is slowing itself down",
+                    "message": f"Reason: {', '.join(serious)}"
+                               + (f", at {gpu['temp']:.0f}°C" if isinstance(gpu.get("temp"), (int, float)) else "")
+                               + ". Check its fans, the airflow around it and its power cable.",
+                },
+                resolve=lambda alert, host=host: (f"{host}'s GPU runs at full speed again", ""),
+            )
+        self._drop(events, now, lambda k: not k.startswith("gpuslow:") or k.split(":")[1] in devices)
+        return events
+
     def find(self, alert_id: int) -> Optional[dict]:
         return next((a for a in self.active.values() if a.get("id") == alert_id), None)
 
@@ -777,6 +803,61 @@ class AlertEngine:
             self._drop(events, now, lambda k: k != key)
         if not on:
             self._drop(events, now, lambda k: not k.startswith("tdarr:"))
+        return events
+
+    def check_omniroute(self, now: float, status, mode: str = "notify") -> List[Event]:
+        """A provider OmniRoute routes to failing for 15 minutes (its
+        connections all erroring, or its latest request failing), one alert
+        each until it has worked again for 10; OmniRoute refusing the token.
+        `status` is an omniroute.Status."""
+        import omniroute
+        events: List[Event] = []
+        on = status.configured
+        self._refused(events, now, "omniroute:refused", "ai", "OmniRoute", status.reading, on,
+                      omniroute.REFUSED_AFTER, "Make a read-only access token in OmniRoute (Settings, Access "
+                                               "Tokens) and save it under Settings, OmniRoute.")
+        read = on and status.reading.ok is True
+        data = status.data if read else None
+        shown = {p["id"]: p for p in omniroute.providers(data, now)} if data else {}
+        keys = set()
+        tracked = [k for k in list(self.active) + list(self.pending) if k.startswith("omniroute:failing:")]
+        for pid in set(status.failing_since) | {k.split(":", 2)[2] for k in tracked}:
+            key = f"omniroute:failing:{pid}"
+            keys.add(key)
+            self._mode(key, mode)
+            since = status.failing_since.get(pid)
+            p = shown.get(pid) or {"label": omniroute.label(pid), "last_error_status": None}
+            calm = self._calm(key, bool(data) and since is None, now, omniroute.CLEAR_AFTER)
+            self._hold(
+                events, now, key, bool(read and mode != "off" and since is not None
+                                       and now - since >= omniroute.FAILING_AFTER), calm, 0,
+                fire=lambda p=p, since=since: {
+                    "kind": "ai", "host": None, "severity": "warn",
+                    "title": f"OmniRoute: {p['label']} is failing",
+                    "message": f"For {duration(now - since)}"
+                               + (f", last answering {p['last_error_status']}" if p.get("last_error_status") else "")
+                               + ". OmniRoute falls back to other providers while one is healthy; check this "
+                                 "provider's key or quota in OmniRoute.",
+                },
+                resolve=lambda alert, p=p: (f"OmniRoute: {p['label']} works again", ""),
+            )
+        if mode == "off" or not on:
+            self._drop(events, now, lambda k: not k.startswith("omniroute:failing:"))
+        if not on:
+            self._drop(events, now, lambda k: not k.startswith("omniroute:"))
+        return events
+
+    def check_openwebui(self, now: float, status, mode: str = "notify") -> List[Event]:
+        """Open WebUI answering but refusing the dashboard's key."""
+        import openwebui
+        events: List[Event] = []
+        on = status.configured and mode != "off"
+        self._mode("openwebui:refused", mode)
+        self._refused(events, now, "openwebui:refused", "ai", "Open WebUI", status.reading, on,
+                      openwebui.REFUSED_AFTER, "Make a new API key in Open WebUI (Settings, Account) and save it "
+                                               "under Settings, Open WebUI.")
+        if not on:
+            self._drop(events, now, lambda k: k != "openwebui:refused")
         return events
 
     def check_jellyfin(self, now: float, status, refused_after: float) -> List[Event]:
