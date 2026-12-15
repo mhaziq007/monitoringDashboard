@@ -18,9 +18,10 @@ Tracker refusing the token.
 
 The largest page Speedtest Tracker allows is its API_MAX_RESULTS (500 in
 current versions, less in older ones or where it was set lower); a bigger
-page[size] is answered 422. So pages of PAGE_SIZES are tried in turn, the
-size that worked is remembered per URL, and pages are read until 30 days
-are covered.
+page[size] is answered 422. Some versions also check filter[start_at] as a
+plain date and answer the ">=<date>" form with 422. So pages of PAGE_SIZES
+are tried in turn, with the filter and then without it (stopping at the page
+that reaches past 30 days), and the way that worked is remembered per URL.
 """
 
 import statistics
@@ -34,7 +35,7 @@ REFUSED_AFTER = 600
 DAYS = 30
 PAGE_SIZES = (500, 100, 25)
 MAX_PAGES = 60             # 30 days of hourly tests at 25 a page is 29
-_page_size = {}            # URL -> the page size it accepted
+_page_size = {}            # URL -> (page size, date filter or not) it accepted
 SETTINGS_KEY = "speedtest"
 DEFAULT_SETTINGS = {"enabled": False, "url": "", "token": "", "slow_pct": 50, "alerts": "notify"}
 SLOW_CHOICES = (25, 40, 50, 60, 75)
@@ -100,38 +101,54 @@ def parse_result(r: dict) -> Optional[dict]:
     }
 
 
-def _read_pages(url: str, token: str, since: str, size: int) -> List[dict]:
+def _read_pages(url: str, token: str, since: str, start: float, size: int, use_filter: bool) -> List[dict]:
+    """Newest first, page after page until DAYS days back. Without the date
+    filter the pages run on into older tests, so they stop at the first page
+    that reaches past them."""
     items: List[dict] = []
     for number in range(1, MAX_PAGES + 1):
-        data = call("Speedtest Tracker", url,
-                    f"/api/v1/results?sort=-created_at&page%5Bsize%5D={size}&page%5Bnumber%5D={number}"
-                    f"&filter%5Bstart_at%5D=%3E%3D{since}",
-                    {"Authorization": f"Bearer {token}"})
+        query = f"sort=-created_at&page%5Bsize%5D={size}&page%5Bnumber%5D={number}"
+        if use_filter:
+            query += f"&filter%5Bstart_at%5D=%3E%3D{since}"
+        data = call("Speedtest Tracker", url, f"/api/v1/results?{query}", {"Authorization": f"Bearer {token}"})
         if not isinstance(data, dict) or not isinstance(data.get("data"), list):
             raise ApiError("Speedtest Tracker's answer was not its results: is this the right URL?", refused=True)
-        items += [x for x in data["data"] if isinstance(x, dict)]
+        page = [x for x in data["data"] if isinstance(x, dict)]
+        items += page
         meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
         last = meta.get("last_page")
         if len(data["data"]) < size or (isinstance(last, int) and number >= last):
+            break
+        times = [r["at"] for r in (parse_result(x) for x in page) if r]
+        if not use_filter and times and min(times) < start:
             break
     return items
 
 
 def fetch(url: str, token: str, now: float) -> dict:
-    since = datetime.fromtimestamp(now - DAYS * 86400, timezone.utc).strftime("%Y-%m-%d")
-    sizes = [s for s in PAGE_SIZES if s <= _page_size.get(url, PAGE_SIZES[0])]
-    for size in sizes:
+    start = now - DAYS * 86400
+    since = datetime.fromtimestamp(start, timezone.utc).strftime("%Y-%m-%d")
+    # Every way of asking, best first: big pages before small (a page over
+    # API_MAX_RESULTS is answered 422), the date filter before none (versions
+    # whose API checks filter[start_at] as a plain date answer ">=<date>"
+    # with 422 too). The way that worked is remembered for this address.
+    ways = [(size, use_filter) for use_filter in (True, False) for size in PAGE_SIZES]
+    known = _page_size.get(url)
+    if known in ways:
+        ways.remove(known)
+        ways.insert(0, known)
+    for i, (size, use_filter) in enumerate(ways):
         try:
-            items = _read_pages(url, token, since, size)
+            items = _read_pages(url, token, since, start, size, use_filter)
         except ApiError as e:
-            if e.status == 422 and size != sizes[-1]:
-                continue      # a page bigger than its API_MAX_RESULTS: try a smaller one
+            if e.status in (400, 422) and i < len(ways) - 1:
+                continue
             raise
-        _page_size[url] = size
+        _page_size[url] = (size, use_filter)
         break
     seen, results = set(), []
     for r in (parse_result(x) for x in items):
-        if r and r["id"] not in seen:     # a test finishing between pages can repeat one
+        if r and r["id"] not in seen and r["at"] >= start:    # a test finishing between pages can repeat one
             seen.add(r["id"])
             results.append(r)
     return {"results": sorted(results, key=lambda r: r["at"])}
