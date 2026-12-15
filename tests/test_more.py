@@ -55,7 +55,8 @@ class Fake:
 
     def __init__(self):
         self.results = [result(i, 300 + i, 48 - i) for i in range(10)]
-        self.max_page = 500      # Speedtest Tracker's API_MAX_RESULTS
+        self.max_page = 500
+        self.plain_date_filter, self.st_asked = False, []      # Speedtest Tracker's API_MAX_RESULTS
         self.nd_playing = [{"id": "s1", "title": "Song", "artist": "Band", "album": "Record", "coverArt": "al-1",
                             "duration": 200, "username": "amna", "playerName": "Feishin", "minutesAgo": 0,
                             "positionMs": 61000, "state": "playing", "year": 2020}]
@@ -85,10 +86,14 @@ class Fake:
                 if path == "/st/api/v1/results":
                     if self.headers.get("Authorization") != f"Bearer {ST_TOKEN}":
                         return self.reply(401, {"message": "Unauthenticated."})
-                    assert q["sort"] == "-created_at" and q["filter[start_at]"].startswith(">=")
+                    assert q["sort"] == "-created_at"
                     size, number = int(q["page[size]"]), int(q.get("page[number]", 1))
+                    fake.st_asked.append((size, "filter[start_at]" in q))
                     if size > fake.max_page:
                         return self.reply(422, {"message": "Validation failed."})
+                    if fake.plain_date_filter and q.get("filter[start_at]", "").startswith(">="):
+                        return self.reply(422, {"message": "Validation failed.", "data": {
+                            "filter.start_at": ["The filter.start at field must be a valid date."]}})
                     newest = list(reversed(fake.results))
                     last = max(1, -(-len(newest) // size))
                     return self.reply(200, {"data": newest[(number - 1) * size:number * size],
@@ -372,4 +377,29 @@ def test_speedtest_pages_down_when_its_page_limit_is_lower(c, fake, monkeypatch)
     fake.results = [result(i, 300 + i, 48 - i * 0.1) for i in range(60)]
     data = speedtest.fetch(fake.url + "/st", ST_TOKEN, time.time())
     assert len(data["results"]) == 60 and len({r["id"] for r in data["results"]}) == 60
-    assert speedtest._page_size[fake.url + "/st"] == 25
+    assert speedtest._page_size[fake.url + "/st"] == (25, True)
+
+
+def test_speedtest_without_the_date_filter_when_its_version_refuses_it(c, fake, monkeypatch):
+    """Versions that check filter[start_at] as a plain date answer ">=<date>"
+    with 422 at any page size: read without it, stopping 30 days back."""
+    monkeypatch.setattr(speedtest, "_page_size", {})
+    fake.plain_date_filter = True
+    fake.results = [result(i, 300, 24 * 40 - i * 12) for i in range(80)]     # 40 days, twice a day
+    data = speedtest.fetch(fake.url + "/st", ST_TOKEN, time.time())
+    assert len(data["results"]) in (59, 60)                                     # only the last 30 days
+    assert speedtest._page_size[fake.url + "/st"] == (500, False)
+    asked = len(fake.st_asked)
+    speedtest.fetch(fake.url + "/st", ST_TOKEN, time.time())
+    assert fake.st_asked[asked] == (500, False)                                 # straight to what worked
+
+
+def test_a_refusal_says_what_the_app_said(fake, monkeypatch):
+    import apiclient
+    fake.plain_date_filter = True
+    with pytest.raises(apiclient.ApiError) as e:
+        apiclient.call("Speedtest Tracker", fake.url + "/st",
+                       "/api/v1/results?sort=-created_at&page%5Bsize%5D=25&filter%5Bstart_at%5D=%3E%3D2026-01-01",
+                       {"Authorization": f"Bearer {ST_TOKEN}"})
+    assert e.value.status == 422
+    assert "Validation failed. filter.start_at: The filter.start at field must be a valid date." in str(e.value)

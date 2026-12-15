@@ -59,7 +59,7 @@ def call(app: str, base: str, path: str, headers: Optional[dict] = None, body=No
             kind = response.headers.get("Content-Type", "")
             got = response.headers
     except urllib.error.HTTPError as e:
-        raise _refusal(app, e, shown)
+        raise _refusal(app, e, shown, _detail(e))
     except urllib.error.URLError as e:
         raise ApiError(f"could not reach {app}: {e.reason}")
     except (TimeoutError, OSError) as e:
@@ -76,14 +76,39 @@ def call(app: str, base: str, path: str, headers: Optional[dict] = None, body=No
     return (result, got) if want_headers else result
 
 
+def _detail(e: urllib.error.HTTPError) -> str:
+    """What an app said when it refused, from its JSON answer: its message,
+    and for a validation error (Laravel's 422) the first problem of each field."""
+    try:
+        said = json.loads(e.read(65536) or b"null")
+    except (ValueError, OSError):
+        return ""
+    if not isinstance(said, dict):
+        return ""
+    parts = []
+    message = said.get("detail") or said.get("error") or said.get("message") or ""
+    if isinstance(message, dict):
+        message = message.get("message") or ""
+    if isinstance(message, str) and message:
+        parts.append(message)
+    fields = said.get("errors") or said.get("data")
+    if isinstance(fields, dict):
+        for field, problems in list(fields.items())[:3]:
+            problem = problems[0] if isinstance(problems, list) and problems else problems
+            if isinstance(problem, str):
+                parts.append(f"{field}: {problem}")
+    return " ".join(parts)[:300]
+
+
 def _refusal(app: str, e: urllib.error.HTTPError, shown: str, detail: str = "") -> ApiError:
     if 300 <= e.code < 400:
         return ApiError(f"{app} answered with a redirect ({e.code}): a login page in front of it? Use the "
                         f"address {app} itself listens on", refused=True, status=e.code)
+    said = f": {detail}" if detail else ""
     if e.code == 401:
-        return ApiError(f"{app} refused the dashboard's key (401)", refused=True, status=401)
+        return ApiError(f"{app} refused the dashboard's key (401){said}", refused=True, status=401)
     if e.code == 403:
-        return ApiError(f"{app} refused {shown} (403): the key may not do this", refused=True, status=403)
+        return ApiError(f"{app} refused {shown} (403): the key may not do this{said}", refused=True, status=403)
     return ApiError(f"{app} answered {e.code} to {shown}" + (f": {detail}" if detail else ""),
                     refused=e.code != 404 and e.code < 500, status=e.code)
 
@@ -100,17 +125,7 @@ def open_stream(app: str, base: str, path: str, headers: Optional[dict] = None, 
     try:
         return _opener.open(request, timeout=timeout)
     except urllib.error.HTTPError as e:
-        detail = ""
-        try:
-            said = json.loads(e.read(65536) or b"null")
-            if isinstance(said, dict):
-                said = said.get("detail") or said.get("error") or said.get("message") or ""
-                if isinstance(said, dict):
-                    said = said.get("message") or ""
-            detail = str(said or "")[:300]
-        except (ValueError, OSError):
-            pass
-        raise _refusal(app, e, shown, detail)
+        raise _refusal(app, e, shown, _detail(e))
     except urllib.error.URLError as e:
         raise ApiError(f"could not reach {app}: {e.reason}")
     except (TimeoutError, OSError) as e:
