@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
 <link rel="stylesheet" href="css/workspace.css">
+<link rel="stylesheet" href="css/music.css">
 <script type="module" src="js/workspace.js"></script>
 </head>
 <body>
@@ -56,6 +57,7 @@
         <a class="history-link" href="settings.html#navidrome" data-admin><i class="fa-solid fa-sliders"></i>Settings</a>
     </div>
 
+    <div id="music-summary" class="monitoring" role="group" aria-label="Music summary" hidden></div>
     <div class="empty" id="music-empty" hidden>
         <span class="empty__icon"><i class="fa-solid fa-music"></i></span>
         <p class="empty__title">Nothing connected yet</p>
@@ -71,9 +73,9 @@
             </div>
             <a class="check-block__link" id="nd-open" target="_blank" rel="noopener" hidden>Open Navidrome</a>
         </header>
-        <div class="qb__strip" id="nd-strip"></div>
+        <p id="nd-strip" class="backup__status" data-tone="crit" hidden></p>
         <div class="app-box__part" id="nd-now-part" hidden>
-            <h3 class="app-box__subtitle">Playing now</h3>
+            <h3 class="app-box__subtitle"><i class="fa-solid fa-headphones"></i>Now playing</h3>
             <div class="tracks-now" id="nd-now"></div>
         </div>
         <div class="app-box__part" id="nd-new-part" hidden>
@@ -82,17 +84,16 @@
         </div>
         <div class="music-cols" id="nd-cols" hidden>
             <div class="app-box__part">
-                <h3 class="app-box__subtitle">Played lately</h3>
+                <h3 class="app-box__subtitle"><i class="fa-solid fa-clock-rotate-left"></i>Recently played</h3>
                 <ul class="album-rows" id="nd-recent"></ul>
             </div>
             <div class="app-box__part">
-                <h3 class="app-box__subtitle">Played most</h3>
+                <h3 class="app-box__subtitle"><i class="fa-solid fa-ranking-star"></i>Most played</h3>
                 <ul class="album-rows" id="nd-frequent"></ul>
             </div>
         </div>
         <p class="field__hint" id="nd-names" hidden>What is played, by whom, and the album lists are shown to admins.</p>
-        <p class="field__hint health-hint">What is playing every 30 seconds; the album lists every 10 minutes. Alerts:
-            Navidrome refusing the login, a library scan that failed.</p>
+        <p class="field__hint health-hint">Playback refreshes every 30 seconds and albums every 10 minutes. Alerts cover failed logins and library scans.</p>
     </section>
 
     <section class="app-box" aria-labelledby="ex-title" id="ex-block" hidden>
@@ -106,10 +107,18 @@
         </header>
         <div class="segmented ex-tabs" id="ex-tabs" role="tablist" aria-label="Playlists"></div>
         <div class="qb__strip" id="ex-strip"></div>
-        <ol class="ex-tracks" id="ex-tracks"></ol>
+        <div id="ex-filters" hidden>
+            <input id="ex-search" type="search" aria-label="Search playlist" placeholder="Search tracks, artists or albums">
+            <select id="ex-filter" aria-label="Library status">
+                <option value="all">All tracks</option>
+                <option value="found">In library</option>
+                <option value="missing">Not found</option>
+            </select>
+            <span id="ex-result" role="status"></span>
+        </div>
+        <ol class="ex-tracks" id="ex-tracks" aria-label="Discovery tracks"></ol>
         <p class="field__hint" id="ex-names" hidden>The playlists' tracks are shown to admins.</p>
-        <p class="field__hint health-hint">From Explo, every 10 minutes: the playlists it builds from ListenBrainz and
-            those it imported, and which tracks made it into the library.</p>
+        <p class="field__hint health-hint">Explo refreshes ListenBrainz recommendations and imported playlists every 10 minutes.</p>
     </section>
 </main>
 
