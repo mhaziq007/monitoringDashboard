@@ -30,7 +30,9 @@ Linux installs use a transient systemd service to survive the restart. Non-root 
 
 The dashboard expects its own agent to share its checkout and hostname. It contacts its own HTTP listener on port 8000 by default. For an existing installation with another port, set `HOMELAB_UPDATE_PORT` on the dashboard service. The Linux server installer sets this from its port option.
 
-Windows agents use the existing **HomeLab Dashboard Agent** scheduled task. The agent account needs access to Git, the checkout and the task. The dashboard server uses Linux systemd.
+Windows agents use the existing **HomeLab Dashboard Agent** scheduled task. Check its account in elevated PowerShell with `(Get-ScheduledTask -TaskName 'HomeLab Dashboard Agent').Principal.UserId`. The task needs a checkout owned by its account, Git on its PATH and noninteractive access to the origin. A startup task running as SYSTEM uses different credentials from your desktop session. For a public repository, use an HTTPS origin with a dedicated SYSTEM-owned checkout. For a user-owned checkout, the installer's `-AtLogon` option runs under that user after sign-in. Avoid granting blanket Git trust to other users' checkouts. The dashboard server uses Linux systemd.
+
+When an agent reports a changed revision, the dashboard cancels checks for its previous revision and any installations still waiting for those checks. An installation already restarting continues its normal health check. A manual upgrade does not authorize a new installation.
 
 ## Publishing and recovery
 

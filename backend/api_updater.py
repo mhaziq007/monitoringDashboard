@@ -34,7 +34,11 @@ def store():
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS jobs(
             id INTEGER PRIMARY KEY, name TEXT, action TEXT, actor TEXT, created REAL,
-            changed REAL, state TEXT, tag TEXT, target TEXT, detail TEXT DEFAULT '')""")
+            changed REAL, state TEXT, tag TEXT, target TEXT, detail TEXT DEFAULT '', check_revision TEXT)""")
+        if not db.execute("PRAGMA user_version").fetchone()[0]:
+            if "check_revision" not in {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}:
+                db.execute("ALTER TABLE jobs ADD COLUMN check_revision TEXT")
+            db.execute("PRAGMA user_version=1")
         db.execute("""CREATE TABLE IF NOT EXISTS releases(
             name TEXT PRIMARY KEY, revision TEXT, tag TEXT, candidate TEXT, checked REAL)""")
         db.execute("CREATE INDEX IF NOT EXISTS jobs_by_host ON jobs(name, action, id)")
@@ -115,9 +119,25 @@ def active_job(db, name):
         (name,)).fetchone()
 
 
-def queue_check(db, name, actor, now):
-    db.execute("""INSERT INTO jobs(name,action,actor,created,changed,state,target)
-                  VALUES(?,'check',?,?,?,'queued','')""", (name, actor, now, now))
+def queue_check(db, name, actor, now, revision):
+    db.execute("""INSERT INTO jobs(name,action,actor,created,changed,state,target,check_revision)
+                  VALUES(?,'check',?,?,?,'queued','',?)""", (name, actor, now, now, revision))
+
+
+def clear_stale_checks(db, name, revision, previous=None):
+    if not re.fullmatch(SHA, revision or ""):
+        return
+    now = time.time()
+    stale = db.execute("""UPDATE jobs SET state='cancelled', changed=?, detail='Agent revision changed'
+        WHERE name=? AND action='check' AND state IN ('queued','checking')
+        AND COALESCE(check_revision, ?) != ?""", (now, name, previous, revision))
+    if stale.rowcount:
+        db.execute("""DELETE FROM receipts WHERE job IN
+            (SELECT id FROM jobs WHERE name=? AND action='check' AND state='cancelled')""", (name,))
+        db.execute("""UPDATE jobs SET state='cancelled', changed=?, detail='Agent revision changed'
+            WHERE name=? AND action='install' AND state='queued' AND target=''""", (now, name))
+    db.execute("""UPDATE jobs SET state='cancelled', changed=?, detail='Release already installed'
+        WHERE name=? AND action='install' AND state='queued' AND target=?""", (now, name, revision))
 
 
 def schedule_checks():
@@ -134,7 +154,7 @@ def schedule_checks():
                                  AND state='failed' ORDER BY id DESC LIMIT 1""", (name,)).fetchone()
             if last and now - last["changed"] < 900:
                 continue
-            queue_check(db, name, "Automatic", now)
+            queue_check(db, name, "Automatic", now, w["revision"])
             server_due |= name == SERVER
     if server_due:
         dispatch_server()
@@ -173,7 +193,7 @@ def enqueue(body: Batch, background: BackgroundTasks, user: str = Depends(main.r
                 if active and active["action"] != "check":
                     raise HTTPException(409, f"{name} already has an installation")
                 if not active:
-                    queue_check(db, name, user, now)
+                    queue_check(db, name, user, now, w["revision"])
                 db.execute("""INSERT INTO jobs(name,action,actor,created,changed,state,target,detail)
                     VALUES(?,'install',?,?,?,'queued','','Waiting for signed release check')""",
                     (name, user, now, now))
@@ -188,9 +208,12 @@ def enqueue(body: Batch, background: BackgroundTasks, user: str = Depends(main.r
                     raise HTTPException(409, "Wait for agent installations to finish")
             elif requested:
                 raise HTTPException(400, "Checks cannot specify a release")
+            else:
+                queue_check(db, name, user, now, w["revision"])
+                continue
             db.execute("""INSERT INTO jobs(name,action,actor,created,changed,state,tag,target)
                 VALUES(?,?,?,?,?,'queued',?,?)""",
-                (name, "install" if requested else "check", user, now, now, w["tag"] if requested else None, requested))
+                (name, "install", user, now, now, w["tag"], requested))
     if SERVER in body.targets:
         background.add_task(dispatch_server)
     return {"queued": len(body.targets)}
@@ -211,9 +234,12 @@ def dispatch_server():
                     stop_queue(db)
 
 
-def take(name, receipt=None):
+def take(name, receipt=None, previous=None):
     """Claim at most one job. Never expose a server job on the reporting route."""
     with store() as db:
+        if name != SERVER:
+            info = main.devices.get(name, {}).get("software_update") or {}
+            clear_stale_checks(db, name, info.get("revision"), previous)
         job = db.execute("SELECT * FROM jobs WHERE name=? AND state='queued' ORDER BY id LIMIT 1", (name,)).fetchone()
         if not job:
             return None
