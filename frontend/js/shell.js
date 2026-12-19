@@ -17,12 +17,101 @@ export function mountShell() {
     const logoutBtn = document.getElementById('logout-btn');
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
 
-    // On a phone the tab bar scrolls sideways: bring this page's tab into view.
-    const active = document.querySelector('.nav__link.is-active');
-    const nav = active?.parentElement;
-    if (nav && nav.scrollWidth > nav.clientWidth) {
-        nav.scrollLeft = active.offsetLeft - (nav.clientWidth - active.offsetWidth) / 2;
-    }
+    mountNavigation();
+}
+
+function mountNavigation() {
+    const groups = [
+        ['', [['Overview', 'index.html', 'table-cells-large']]],
+        ['Infrastructure', [
+            ['Devices', 'index.html#devices', 'server'],
+            ['Services', 'services.html', 'layer-group'],
+            ['Network', 'network.html', 'network-wired'],
+        ]],
+        ['Monitoring', [
+            ['Alerts', 'alerts.html', 'bell'],
+            ['Health', 'health.html', 'heart-pulse'],
+            ['Security', 'security.html', 'shield-halved'],
+        ]],
+        ['Applications', [
+            ['Media', 'media.html', 'images'],
+            ['Music', 'music.html', 'music'],
+            ['AI', 'ai.html', 'brain'],
+        ]],
+    ];
+    if (isAdmin()) groups.push(['Administration', [['Settings', 'settings.html', 'sliders']]]);
+
+    const sidebar = document.createElement('aside');
+    sidebar.className = 'sidebar';
+    sidebar.id = 'sidebar';
+    sidebar.innerHTML = `
+        <a class="brand" href="index.html" aria-label="Wyrmwatch home">
+            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
+            <span class="brand__name">Wyrm<span>watch</span></span>
+        </a>
+        <button class="icon-btn side-close" aria-label="Close navigation"><i class="fa-solid fa-xmark"></i></button>
+        <nav aria-label="Sections">${groups.map(([title, links]) => `
+            <div class="side-group">
+                ${title ? `<div class="side-title">${title}</div>` : ''}
+                ${links.map(([name, href, icon]) => `
+                    <a href="${href}" title="${name}" aria-label="${name}">
+                        <i class="fa-solid fa-${icon}"></i><span>${name}</span>
+                    </a>`).join('')}
+            </div>`).join('')}
+        </nav>`;
+
+    const bar = document.querySelector('.topbar__inner');
+    bar.insertAdjacentHTML('afterbegin', `
+        <button class="icon-btn side-toggle" aria-controls="sidebar"><i class="fa-solid fa-bars"></i></button>
+        <span class="side-location"></span>`);
+    const toggle = bar.querySelector('.side-toggle');
+    const dialog = document.createElement('dialog');
+    dialog.className = 'side-dialog';
+    dialog.setAttribute('aria-label', 'Navigation');
+    document.body.append(dialog);
+
+    const mobile = matchMedia('(max-width: 1039px)');
+    const sync = () => {
+        const expanded = mobile.matches ? dialog.open : !document.body.classList.contains('rail');
+        toggle.title = mobile.matches ? 'Open navigation' : expanded ? 'Collapse sidebar' : 'Expand sidebar';
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.setAttribute('aria-expanded', String(expanded));
+    };
+    const layout = () => {
+        dialog.close();
+        document.body.classList.toggle('rail', localStorage.getItem('sidebar-compact') === 'yes');
+        if (mobile.matches) dialog.append(sidebar);
+        else document.body.prepend(sidebar);
+        sync();
+    };
+    toggle.onclick = () => {
+        if (mobile.matches) dialog.showModal();
+        else {
+            const compact = document.body.classList.toggle('rail');
+            localStorage.setItem('sidebar-compact', compact ? 'yes' : 'no');
+            window.dispatchEvent(new Event('resize'));
+        }
+        sync();
+    };
+    dialog.onclose = sync;
+    dialog.onclick = (event) => {
+        if (event.target === dialog || event.target.closest('a, button')) dialog.close();
+    };
+    mobile.addEventListener('change', layout);
+    layout();
+
+    const highlight = () => {
+        const page = location.pathname.split('/').pop() || 'index.html';
+        const current = page === 'index.html' && location.hash === '#devices' ? 'index.html#devices' : page;
+        sidebar.querySelectorAll('nav a').forEach((link) => {
+            if (link.getAttribute('href') === current) {
+                link.setAttribute('aria-current', 'page');
+                bar.querySelector('.side-location').textContent = link.title;
+            } else link.removeAttribute('aria-current');
+        });
+    };
+    window.addEventListener('hashchange', highlight);
+    highlight();
 }
 
 /**
@@ -96,6 +185,8 @@ export function setLinkState(state) {
     const el = document.getElementById('link-state');
     if (!el) return;
     el.dataset.state = state;
+    const warning = document.getElementById('stream-warning');
+    if (warning && state !== 'idle') warning.hidden = state === 'live';
     const label = el.querySelector('.link-state__label');
     if (label) {
         label.textContent = { live: 'Live', down: 'Reconnecting', idle: 'Connecting' }[state] || 'Idle';

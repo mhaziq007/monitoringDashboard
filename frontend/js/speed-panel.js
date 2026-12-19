@@ -8,6 +8,7 @@ import { esc, ago } from './format.js';
 
 const $ = (id) => document.getElementById(id);
 const EVERY = 5 * 60000;
+let latest = null;
 const SVG = 'http://www.w3.org/2000/svg';
 
 const mbps = (bits) => (bits == null ? '—' : bits >= 1e9 ? `${(bits / 1e9).toFixed(2)} Gbps`
@@ -32,7 +33,7 @@ function headline(el, status, line, tone, hasData) {
 function chart(results, now) {
     const root = $('speed-chart');
     const w = root.clientWidth || 800;
-    const h = 150;
+    const h = w < 480 ? 160 : 196;
     const pad = { l: 54, r: 10, t: 10, b: 22 };
     const start = now - 30 * 86400;
     const done = results.filter((r) => r.ok && r.down != null);
@@ -53,7 +54,7 @@ function chart(results, now) {
         label.textContent = v >= 1e9 ? `${(v / 1e9).toFixed(1)}G` : `${Math.round(v / 1e6)}M`;
         svg.append(label);
     }
-    for (let d = 0; d <= 30; d += 7) {
+    for (let d = 0; d <= 30; d += w < 360 ? 14 : 7) {
         const t = now - (30 - d) * 86400;
         const label = el('text', { x: x(t), y: h - 4, class: 'speed__axis', 'text-anchor': 'middle' });
         label.textContent = new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -90,6 +91,7 @@ async function read() {
     const open = $('speed-open');
     open.hidden = !d.url;
     if (d.url) open.href = d.url;
+    latest = d;
     const results = d.results || [];
     const last = results[results.length - 1];
     const s = d.summary;
@@ -120,9 +122,11 @@ async function read() {
 export function startSpeedPanel() {
     read();
     setInterval(read, EVERY);
-    let wait;
-    window.addEventListener('resize', () => {
-        clearTimeout(wait);
-        wait = setTimeout(read, 300);
-    });
+    // Redraw from the last response when the sidebar or viewport changes width.
+    let width = 0;
+    new ResizeObserver(([entry]) => {
+        if (width === entry.contentRect.width) return;
+        width = entry.contentRect.width;
+        if (width && latest?.results?.length) chart(latest.results, latest.now);
+    }).observe($('speed-chart'));
 }

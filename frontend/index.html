@@ -12,7 +12,7 @@
      manifest is fetched with the proxy's cookie, as the pages are. -->
 <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
 <meta name="apple-mobile-web-app-title" content="Wyrmwatch">
-<title>Devices · Wyrmwatch</title>
+<title>Overview · Wyrmwatch</title>
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link is-active" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,42 +45,44 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell overview">
     <div class="page-head">
         <div>
-            <h1 class="page-head__title">Devices</h1>
-            <p class="page-head__sub">Live telemetry pushed by each agent every 5 seconds.</p>
+            <h1 class="page-head__title">Overview</h1>
+            <p class="page-head__sub">Agent reports every 5 seconds</p>
         </div>
+        <a class="history-link" href="#history"><i class="fa-solid fa-chart-line"></i> View history</a>
     </div>
 
+    <div id="stream-warning" role="status" hidden>Reconnecting. Readings may be out of date.</div>
     <div class="fleet">
         <div class="stat" id="stat-nodes-card">
             <span class="stat__label eyebrow"><i class="fa-solid fa-signal"></i>Nodes online</span>
-            <div class="stat__value" id="stat-nodes">0<small> / 0</small></div>
+            <div class="stat__value" id="stat-nodes">—</div>
             <div class="stat__foot" id="stat-nodes-foot">Waiting for agents</div>
         </div>
         <a class="stat stat--link" id="stat-alerts-card" href="alerts.html">
             <span class="stat__label eyebrow"><i class="fa-solid fa-triangle-exclamation"></i>Alerts</span>
-            <div class="stat__value" id="stat-alerts">0</div>
-            <div class="stat__foot" id="stat-alerts-foot">All clear</div>
+            <div class="stat__value" id="stat-alerts">—</div>
+            <div class="stat__foot" id="stat-alerts-foot">Loading alerts</div>
         </a>
         <div class="stat" data-tone="power">
             <span class="stat__label eyebrow"><i class="fa-solid fa-bolt"></i>Lab power</span>
-            <div class="stat__value" id="stat-power">0<small> W</small></div>
-            <div class="stat__foot" id="stat-power-foot">0 nodes drawing</div>
+            <div class="stat__value" id="stat-power">—</div>
+            <div class="stat__foot" id="stat-power-foot">Physical nodes</div>
         </div>
         <div class="stat">
-            <span class="stat__label eyebrow"><i class="fa-solid fa-receipt"></i>Running cost</span>
-            <div class="stat__value" id="stat-cost">$0.00</div>
-            <div class="stat__foot" id="stat-cost-foot">per month</div>
-            <div class="stat__foot" id="stat-cost-avg">24h average —</div>
+            <span class="stat__label eyebrow"><i class="fa-solid fa-receipt"></i>Monthly cost</span>
+            <div class="stat__value" id="stat-cost">—</div>
+            <div class="stat__foot" id="stat-cost-foot">Estimated</div>
+
         </div>
         <div class="stat" id="stat-updates-card">
             <span class="stat__label eyebrow"><i class="fa-solid fa-circle-arrow-up"></i>Pending updates</span>
-            <div class="stat__value" id="stat-updates">0</div>
-            <div class="stat__foot" id="stat-updates-foot">Everything current</div>
+            <div class="stat__value" id="stat-updates">—</div>
+            <div class="stat__foot" id="stat-updates-foot">Waiting for agents</div>
             <div class="stat__check">
-                <button class="stat__action" id="updates-check" type="button" data-admin
+                <button class="stat__action" id="updates-check" type="button" aria-label="Check now for updates" data-admin
                     title="Ask every machine to check its OS packages and container images now">
                     <i class="fa-solid fa-rotate"></i><span>Check now</span>
                 </button>
@@ -107,10 +91,32 @@
         </div>
     </div>
 
+    <div class="device-tools" id="devices">
+        <h2>Devices <span id="device-count"></span></h2>
+        <label class="device-search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input id="device-search" type="search" aria-label="Search devices by hostname or IP" placeholder="Search name or IP">
+        </label>
+        <select id="device-filter" aria-label="Device status">
+            <option value="all">All statuses</option>
+            <option value="online">Online</option>
+            <option value="offline">Offline</option>
+        </select>
+    </div>
+    <p id="device-none" role="status" hidden>No matching devices. Try another name or status.</p>
+    <div id="move-status" class="sr-only" role="status"></div>
+    <div class="node-grid" id="node-grid">
+        <div class="empty" id="node-empty" hidden>
+            <span class="empty__icon"><i class="fa-solid fa-satellite-dish"></i></span>
+            <p class="empty__title">No agents reporting yet</p>
+            <p class="empty__sub">Start <code>agent.py</code> on a machine with the server URL and agent key set, and it will appear here within a few seconds.</p>
+        </div>
+    </div>
+
     <!-- One range selector scopes every chart below it. -->
-    <div class="section-head">
+    <div class="section-head" id="history">
         <div>
-            <h2 class="section-head__title">History</h2>
+            <h2 class="section-head__title">Resource history</h2>
             <p class="section-head__sub" id="trend-sub">Last 6 hours</p>
         </div>
         <div class="segmented" id="range-selector">
@@ -121,24 +127,11 @@
         </div>
     </div>
 
-    <section class="panel trend">
-        <div class="panel__head">
-            <div>
-                <div class="panel__title">Power draw</div>
-                <div class="panel__sub">Physical nodes; VMs are left out</div>
-            </div>
-        </div>
-        <div class="trend__body">
-            <canvas class="trend__canvas" id="trend-canvas"></canvas>
-            <div class="trend__tip" id="trend-tip"></div>
-        </div>
-    </section>
-
     <div class="load-grid">
         <section class="panel trend trend--small">
             <div class="panel__head">
                 <div>
-                    <div class="panel__title">CPU</div>
+                    <div class="panel__title"><i class="fa-solid fa-microchip"></i>CPU</div>
                     <div class="panel__sub" id="load-cpu-sub">Average across online nodes</div>
                 </div>
                 <div class="trend__now" id="load-cpu">—</div>
@@ -151,7 +144,7 @@
         <section class="panel trend trend--small">
             <div class="panel__head">
                 <div>
-                    <div class="panel__title">Memory</div>
+                    <div class="panel__title"><i class="fa-solid fa-memory"></i>Memory</div>
                     <div class="panel__sub" id="load-mem-sub">In use across online nodes</div>
                 </div>
                 <div class="trend__now" id="load-mem">—</div>
@@ -164,7 +157,7 @@
         <section class="panel trend trend--small">
             <div class="panel__head">
                 <div>
-                    <div class="panel__title">Network</div>
+                    <div class="panel__title"><i class="fa-solid fa-arrows-up-down"></i>Network</div>
                     <div class="panel__sub">Total across online nodes</div>
                 </div>
                 <div class="legend">
@@ -179,13 +172,20 @@
         </section>
     </div>
 
-    <div class="node-grid" id="node-grid">
-        <div class="empty" id="node-empty">
-            <span class="empty__icon"><i class="fa-solid fa-satellite-dish"></i></span>
-            <p class="empty__title">No agents reporting yet</p>
-            <p class="empty__sub">Start <code>agent.py</code> on a machine with the server URL and agent key set, and it will appear here within a few seconds.</p>
+    <section class="panel trend">
+        <div class="panel__head">
+            <div>
+                <div class="panel__title"><i class="fa-solid fa-bolt"></i>Power draw</div>
+                <div class="panel__sub">Physical nodes only · VMs excluded</div>
+                <div class="panel__sub" id="stat-cost-avg"></div>
+            </div>
         </div>
-    </div>
+        <div class="trend__body">
+            <canvas class="trend__canvas" id="trend-canvas"></canvas>
+            <div class="trend__tip" id="trend-tip"></div>
+        </div>
+    </section>
+
 </main>
 
 <footer class="foot">
@@ -198,11 +198,13 @@
 <!-- Node detail drawer -->
 <aside class="drawer" id="drawer" aria-hidden="true" aria-label="Node details">
     <div class="drawer__scrim"></div>
-    <div class="drawer__panel" role="dialog" aria-modal="true">
+    <div class="drawer__panel" role="dialog" aria-modal="true" aria-labelledby="drawer-name">
         <header class="drawer__head">
+            <span class="node__icon"><i id="drawer-icon"></i></span>
             <div class="drawer__title">
                 <h2 id="drawer-name">Node</h2>
                 <p id="drawer-sub"></p>
+                <p id="drawer-seen"></p>
             </div>
             <span class="status" id="drawer-status" data-state="offline">
                 <i class="status__dot"></i><span>Offline</span>
@@ -215,7 +217,12 @@
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </header>
+        <div class="drawer__tools">
+            <span><i class="fa-solid fa-server"></i> Device details</span>
+            <select id="drawer-jump" aria-label="Jump to device section"></select>
+        </div>
         <div class="drawer__body" id="drawer-body">
+            <div id="drawer-overview"></div>
             <div class="mute-bar" id="drawer-mute" data-admin></div>
             <!-- Built once: the sections below are re-rendered every few
                  seconds, which would throw these charts away. -->

@@ -8,6 +8,7 @@ import { getJson } from './api.js';
 import { esc, slug, latencyTone } from './format.js';
 import { summaryRow } from './checkins.js';
 
+const search = document.getElementById('service-search');
 let services = [];
 let uptime = {};       // name -> { uptime, slots, slot_seconds } for the selected range
 let range = '24h';
@@ -79,9 +80,12 @@ function group(title, count, rows, tone = '') {
 function render() {
     empty.hidden = services.length > 0 || checkins.length > 0;
 
+    const query = search.value.trim().toLowerCase();
+    const matches = (name) => name.toLowerCase().includes(query);
     const groups = new Map();
     services.forEach((service) => {
         const category = service.category || 'General';
+        if (!matches(category) && !matches(service.name)) return;
         if (!groups.has(category)) groups.set(category, []);
         groups.get(category).push(service);
     });
@@ -91,11 +95,13 @@ function render() {
         const rows = items.slice().sort((a, b) => a.name.localeCompare(b.name)).map(serviceRow).join('');
         return group(category, `${up}/${items.length}`, rows, up < items.length ? 'crit' : '');
     });
-    if (checkins.length) {
-        const fine = checkins.filter((c) => c.state === 'ok' || c.state === 'new').length;
-        blocks.push(group('Check-ins', `${fine}/${checkins.length}`, checkins.map(summaryRow).join(''),
-            fine < checkins.length ? 'crit' : ''));
+    const visible = checkins.filter((c) => matches('Check-ins') || matches(c.name || ''));
+    if (visible.length) {
+        const fine = visible.filter((c) => c.state === 'ok' || c.state === 'new').length;
+        blocks.push(group('Check-ins', `${fine}/${visible.length}`, visible.map(summaryRow).join(''),
+            fine < visible.length ? 'crit' : ''));
     }
+    document.getElementById('service-none').hidden = !empty.hidden || blocks.length > 0;
     root.innerHTML = blocks.join('');
 }
 
@@ -124,11 +130,14 @@ async function loadUptime(nextRange = range) {
     range = nextRange;
     document.querySelectorAll('#uptime-range button').forEach((btn) => {
         btn.classList.toggle('is-active', btn.dataset.range === range);
+        btn.setAttribute('aria-pressed', String(btn.dataset.range === range));
     });
     document.getElementById('uptime-sub').textContent =
         { '24h': 'Last 24 hours', '7d': 'Last 7 days', '30d': 'Last 30 days' }[range];
     try {
-        uptime = await getJson(`/api/services/history?range=${range}`);
+        const history = await getJson(`/api/services/history?range=${nextRange}`);
+        if (nextRange !== range) return;
+        uptime = history;
         render();
     } catch (err) {
         console.error('Uptime request failed:', err);
@@ -154,6 +163,7 @@ async function start() {
     if (!await ensureAuthenticated()) return;
 
     mountShell();
+    search.addEventListener('input', render);
 
     try {
         apply(await getJson('/api/services'));

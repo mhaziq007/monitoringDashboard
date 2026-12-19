@@ -23,29 +23,13 @@
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/components.css">
+<link rel="stylesheet" href="css/workspace.css">
+<script type="module" src="js/workspace.js"></script>
 </head>
 <body>
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link is-active" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,13 +47,13 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell workspace workspace--music">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Music</h1>
-            <p class="page-head__sub">What is playing in Navidrome, what was added and played, and what Explo found to try next.</p>
+            <p class="page-head__sub">Now playing, recent albums and playlist discoveries.</p>
         </div>
-        <a class="check-block__link" href="settings.html#navidrome" data-admin>Settings</a>
+        <a class="history-link" href="settings.html#navidrome" data-admin><i class="fa-solid fa-sliders"></i>Settings</a>
     </div>
 
     <div class="empty" id="music-empty" hidden>

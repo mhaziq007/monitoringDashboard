@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link is-active" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,29 +45,29 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell monitoring monitor-alerts">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Alerts</h1>
-            <p class="page-head__sub">Raised by the dashboard server, so they fire with no browser open.</p>
+            <p class="page-head__sub">Active incidents, past alerts and notification delivery.</p>
         </div>
     </div>
 
     <div class="fleet">
         <div class="stat" id="stat-active-card">
             <span class="stat__label eyebrow"><i class="fa-solid fa-triangle-exclamation"></i>Active</span>
-            <div class="stat__value" id="stat-active">0</div>
-            <div class="stat__foot" id="stat-active-foot">All clear</div>
+            <div class="stat__value" id="stat-active">—</div>
+            <div class="stat__foot" id="stat-active-foot">Loading alerts…</div>
         </div>
         <div class="stat">
             <span class="stat__label eyebrow"><i class="fa-solid fa-clock-rotate-left"></i>Last 24 hours</span>
-            <div class="stat__value" id="stat-day">0</div>
+            <div class="stat__value" id="stat-day">—</div>
             <div class="stat__foot">Alerts raised</div>
         </div>
         <div class="stat" id="stat-delivery-card" data-admin>
             <span class="stat__label eyebrow"><i class="fa-solid fa-paper-plane"></i>Notifications</span>
-            <div class="stat__value" id="stat-delivery">Off</div>
-            <div class="stat__foot" id="stat-delivery-foot">Set up a channel in Settings</div>
+            <div class="stat__value" id="stat-delivery">—</div>
+            <div class="stat__foot" id="stat-delivery-foot">Checking channels…</div>
         </div>
     </div>
 
@@ -93,17 +75,21 @@
         <div>
             <div class="section-head">
                 <div>
-                    <h2 class="section-head__title">Active</h2>
-                    <p class="section-head__sub">Conditions holding right now. Click one for its full message.</p>
+                    <h2 class="section-head__title"><i class="fa-solid fa-bell" aria-hidden="true"></i>Active</h2>
+                    <p class="section-head__sub">Select an alert to read the full message.</p>
                 </div>
             </div>
             <div class="alert-list" id="active-list"></div>
 
             <div class="section-head">
                 <div>
-                    <h2 class="section-head__title">History</h2>
+                    <h2 class="section-head__title"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>History</h2>
                     <p class="section-head__sub">Newest first</p>
                 </div>
+                <label class="device-search">
+                    <i class="fa-solid fa-magnifying-glass"></i>
+                    <input type="search" id="history-search" placeholder="Search alert history" aria-label="Search alert history">
+                </label>
             </div>
             <div class="alert-list" id="history-list"></div>
             <button type="button" class="btn btn--quiet btn--small alerts-more" id="history-more" hidden>Show more</button>

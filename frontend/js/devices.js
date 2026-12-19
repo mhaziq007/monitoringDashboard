@@ -153,21 +153,12 @@ const CARD_TEMPLATE = `
             <div class="node__addr"><span data-r="ip"></span><span class="node__latency" data-r="latency"></span></div>
         </div>
         <div class="node__actions">
-            <span class="badge badge--muted" data-r="muted" hidden>
-                <i class="fa-solid fa-bell-slash"></i><span data-r="mutedText"></span>
-            </span>
-            <span class="badge" data-r="updates" hidden>
-                <i class="fa-solid fa-circle-arrow-up"></i><span data-r="updatesCount"></span>
-            </span>
-            <span class="badge badge--reboot" data-r="reboot" hidden>
-                <i class="fa-solid fa-rotate-right"></i><span>Restart</span>
-            </span>
             <span class="status" data-r="status" data-state="offline">
                 <i class="status__dot"></i><span data-r="statusText">Offline</span>
             </span>
             <button class="icon-btn" data-r="size"><i class="fa-solid"></i></button>
             <button class="icon-btn node__grip" data-r="grip"
-                    title="Drag to rearrange (or focus and use the arrow keys)" aria-label="Move card">
+                    title="Drag to move, Esc to cancel. Use arrows, Home or End to reorder." aria-label="Move card">
                 <i class="fa-solid fa-grip-vertical"></i>
             </button>
         </div>
@@ -175,18 +166,30 @@ const CARD_TEMPLATE = `
 
     <div class="node__meta"><i class="fa-solid fa-layer-group"></i><span data-r="meta"></span></div>
 
+    <div class="node__badges">
+        <span class="badge badge--muted" data-r="muted" hidden>
+            <i class="fa-solid fa-bell-slash"></i><span data-r="mutedText"></span>
+        </span>
+        <span class="badge" data-r="updates" hidden>
+            <i class="fa-solid fa-circle-arrow-up"></i><span data-r="updatesCount"></span>
+        </span>
+        <span class="badge badge--reboot" data-r="reboot" hidden>
+            <i class="fa-solid fa-rotate-right"></i><span>Restart</span>
+        </span>
+    </div>
+
     <div class="node__metrics">
         <div class="metric" data-metric="cpu" data-r="cpuMetric">
             <div class="metric__head">
-                <span class="metric__label">CPU</span>
+                <span class="metric__label"><i class="fa-solid fa-microchip"></i>CPU</span>
+                <canvas class="metric__spark" data-r="cpuSpark"></canvas>
                 <span class="metric__value" data-r="cpuValue">—</span>
             </div>
             <div class="meter"><i class="meter__fill" data-r="cpuBar"></i></div>
-            <canvas class="metric__spark" data-r="cpuSpark"></canvas>
         </div>
         <div class="metric" data-metric="ram" data-r="ramMetric">
             <div class="metric__head">
-                <span class="metric__label">Memory</span>
+                <span class="metric__label"><i class="fa-solid fa-memory"></i>Memory</span>
                 <span class="metric__note" data-r="ramNote"></span>
                 <span class="metric__value" data-r="ramValue">—</span>
             </div>
@@ -194,7 +197,7 @@ const CARD_TEMPLATE = `
         </div>
         <div class="metric" data-metric="disk" data-r="diskMetric" hidden>
             <div class="metric__head">
-                <span class="metric__label">Disk</span>
+                <span class="metric__label"><i class="fa-solid fa-hard-drive"></i>Disk</span>
                 <span class="metric__note" data-r="diskNote"></span>
                 <span class="metric__value" data-r="diskValue">—</span>
             </div>
@@ -267,6 +270,10 @@ function buildCard(device) {
 
     ref.icon.classList.add(deviceIcon(device.hostname));
     ref.name.textContent = device.hostname;
+    ref.name.title = device.hostname;
+    ref.grip.setAttribute('aria-label', `Move ${device.hostname}. Use arrows, Home or End to reorder.`);
+    el.setAttribute('aria-haspopup', 'dialog');
+    el.setAttribute('aria-controls', 'drawer');
 
     ref.grip.addEventListener('pointerdown', (event) => startDrag(event, el));
     ref.grip.addEventListener('click', (event) => event.stopPropagation());
@@ -331,6 +338,7 @@ function updateCard(device) {
         ref.latency.removeAttribute('data-tone');
     }
 
+    ref.ip.parentElement.title = ref.ip.parentElement.textContent;
     const cores = device.cpu_cores
         ? ` · ${device.cpu_cores.physical}P / ${device.cpu_cores.logical}L` : '';
     ref.meta.textContent = `${device.os_info || 'Unknown OS'} · ${device.cpu_model || 'Unknown CPU'}${cores}`;
@@ -401,7 +409,7 @@ function updateCard(device) {
         ref.diskValue.textContent = `${disk.percent.toFixed(0)}%`;
         ref.diskBar.style.width = `${Math.min(100, disk.percent)}%`;
         ref.diskNote.textContent = `${disk.mount} · ${bytesShort(disk.used)} / ${bytesShort(disk.total)}`;
-        ref.diskNote.title = 'The disk nearest its alert threshold';
+        ref.diskNote.title = `Disk nearest its alert threshold: ${ref.diskNote.textContent}`;
         setTone(ref.diskMetric, 'load', diskTone(disk.percent, diskTrip(device.hostname, disk.mount)));
     }
 
@@ -513,92 +521,142 @@ const cardSizer = new ResizeObserver((entries) => {
     }
 });
 
-/**
- * Dragging moves the card itself through the grid, so the board reflows
- * live under the pointer. Pointer events rather than HTML drag and drop, so
- * it works with touch too.
- */
+// Keep the packed grid still under the pointer. Commit only on a valid drop.
 function startDrag(event, el) {
-    if (event.button !== 0) return;
+    if (dragging || !event.isPrimary || event.button !== 0) return;
     event.preventDefault();
-    event.stopPropagation();
+    const grip = event.currentTarget;
     const id = event.pointerId;
-    dragging = { el, x: event.clientX, y: event.clientY, last: null };
-    el.classList.add('is-dragging');
-    document.body.classList.add('is-arranging');
+    const bar = document.querySelector('.topbar');
+    const controller = new AbortController();
+    const options = { signal: controller.signal };
+    const preview = document.createElement('div');
+    preview.className = 'drag-preview';
+    preview.setAttribute('aria-hidden', 'true');
+    const originX = event.clientX, originY = event.clientY;
+    let x = originX, y = originY, frame, target, before, active = false;
+    dragging = { el, cancel: () => finish(false) };
+    grip.setPointerCapture(id);
 
-    // Listened for on the window, not the grip: moving the card through the
-    // grid detaches the grip, which drops any pointer capture it held.
-    const move = (e) => {
-        if (e.pointerId !== id) return;
-        dragging.x = e.clientX;
-        dragging.y = e.clientY;
-        dragOver();
-    };
-    const end = (e) => {
-        if (e.pointerId !== id) return;
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', end);
-        window.removeEventListener('pointercancel', end);
+    function indicate(next, first, vertical) {
+        if (target !== next) target?.removeAttribute('data-drop');
+        target = next;
+        before = first;
+        const side = vertical ? (first ? 'top' : 'bottom') : (first ? 'left' : 'right');
+        if (target && target.dataset.drop !== side) target.dataset.drop = side;
+        const label = target ? `${first ? 'Before' : 'After'} ${target.dataset.host}` : 'Move device';
+        const text = `${el.dataset.host} · ${label}`;
+        if (text !== preview.textContent) preview.textContent = text;
+    }
+
+    function locate() {
+        const bounds = grid.getBoundingClientRect();
+        const top = bar.getBoundingClientRect().bottom;
+        if (x < bounds.left - 12 || x > bounds.right + 12 || y < Math.max(top, bounds.top - 12)
+            || y > bounds.bottom || y > innerHeight || el.hidden) {
+            indicate(null);
+            return;
+        }
+        // Include gutters and empty space under short cards in the hit area.
+        let closest, rect, distance = Infinity;
+        for (const card of grid.querySelectorAll('.node:not([hidden])')) {
+            const box = card.getBoundingClientRect();
+            const dx = Math.max(box.left - x, 0, x - box.right);
+            const dy = Math.max(box.top - y, 0, y - box.bottom);
+            const score = dx * dx + dy * dy;
+            if (score < distance) {
+                closest = card;
+                rect = box;
+                distance = score;
+            }
+        }
+        if (!closest || closest === el) return indicate(null);
+        const vertical = rect.width >= bounds.width - 1 || y < rect.top || y > rect.bottom;
+        // In the centre, take the target's position even when moving backwards.
+        const fraction = vertical ? (y - rect.top) / rect.height : (x - rect.left) / rect.width;
+        const first = Math.abs(fraction - 0.5) < 0.1
+            ? Boolean(closest.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+            : fraction < 0.5;
+        indicate(closest, first, vertical);
+    }
+
+    function update() {
+        if (el.hidden || !el.isConnected) return finish(false);
+        const edge = 80;
+        const top = bar.offsetHeight;
+        const delta = Math.max(-1, Math.min(1,
+            Math.min(0, y - top - edge) / edge + Math.max(0, y - innerHeight + edge) / edge));
+        if (delta) window.scrollBy(0, Math.sign(delta) * Math.ceil(18 * delta * delta));
+        locate();
+        const left = Math.min(x + 14, innerWidth - preview.offsetWidth - 8);
+        preview.style.transform = `translate3d(${Math.max(8, left)}px, ${y < 64 ? y + 16 : y - 52}px, 0)`;
+        frame = requestAnimationFrame(update);
+    }
+
+    function finish(commit) {
+        controller.abort();
+        cancelAnimationFrame(frame);
+        if (grip.hasPointerCapture(id)) grip.releasePointerCapture(id);
+        dragging = null;
+        preview.remove();
         el.classList.remove('is-dragging');
         document.body.classList.remove('is-arranging');
-        dragging = null;
-        saveOrder();
-        // Letting go over the dragged card would click it open.
-        suppressClick = true;
-        setTimeout(() => { suppressClick = false; }, 0);
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', end);
-    window.addEventListener('pointercancel', end);
-    requestAnimationFrame(autoScroll);
-}
-
-let suppressClick = false;
-window.addEventListener('click', (event) => {
-    if (!suppressClick) return;
-    event.stopPropagation();
-    event.preventDefault();
-}, true);
-
-/** Move the dragged card before or after the card under the pointer. */
-function dragOver() {
-    const { el, x, y } = dragging;
-    const over = document.elementFromPoint(x, y)?.closest('.node');
-    if (!over || over === el || over.parentElement !== grid) return;
-    const rect = over.getBoundingClientRect();
-    const before = x < rect.left + rect.width / 2;
-    // Moving shifts the cards; without this the pair under the pointer can
-    // swap back and forth on every pointer move.
-    const key = `${over.dataset.host}:${before}`;
-    if (dragging.last === key) return;
-    dragging.last = key;
-    grid.insertBefore(el, before ? over : over.nextSibling);
-}
-
-/** Scroll while the pointer is held near the top or bottom of the window. */
-function autoScroll() {
-    if (!dragging) return;
-    const edge = 72;
-    const step = dragging.y < edge ? -14 : dragging.y > window.innerHeight - edge ? 14 : 0;
-    if (step) {
-        window.scrollBy(0, step);
-        dragOver();
+        target?.removeAttribute('data-drop');
+        if (active && commit && target?.parentElement === grid && !target.hidden && !el.hidden) {
+            placeCard(el, target, before);
+        }
     }
-    requestAnimationFrame(autoScroll);
+
+    grip.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== id) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (active || Math.hypot(x - originX, y - originY) < 6) return;
+        active = true;
+        el.classList.add('is-dragging');
+        document.body.classList.add('is-arranging');
+        document.body.append(preview);
+        update();
+    }, options);
+    grip.addEventListener('pointerup', (e) => {
+        if (e.pointerId !== id) return;
+        x = e.clientX;
+        y = e.clientY;
+        if (active) locate();
+        finish(true);
+    }, options);
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+        grip.addEventListener(type, (e) => { if (e.pointerId === id) finish(false); }, options);
+    }
+    window.addEventListener('blur', dragging.cancel, options);
+    window.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') finish(false);
+    }, options);
 }
 
-/** Arrow keys on the grip move its card one place, for keyboard users. */
-function nudgeCard(event, el) {
-    const back = event.key === 'ArrowLeft' || event.key === 'ArrowUp';
-    const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown';
-    if (!back && !forward) return;
-    event.preventDefault();
-    const sibling = back ? el.previousElementSibling : el.nextElementSibling;
-    if (!sibling?.classList.contains('node')) return;
-    grid.insertBefore(el, back ? sibling : sibling.nextSibling);
+function placeCard(el, target, before) {
+    const reference = before ? target : target.nextSibling;
+    if (reference === el || reference === el.nextSibling) return;
+    grid.insertBefore(el, reference);
     saveOrder();
-    event.currentTarget.focus();   // moving the card drops focus
+    const visible = [...grid.querySelectorAll('.node:not([hidden])')];
+    document.getElementById('move-status').textContent =
+        `${el.dataset.host} moved to position ${visible.indexOf(el) + 1} of ${visible.length}`;
+}
+
+function nudgeCard(event, el) {
+    if (dragging) return;
+    const back = ['ArrowLeft', 'ArrowUp', 'Home'].includes(event.key);
+    if (!back && !['ArrowRight', 'ArrowDown', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const visible = [...grid.querySelectorAll('.node:not([hidden])')];
+    const index = visible.indexOf(el);
+    const destination = event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1
+        : index + (back ? -1 : 1);
+    if (!visible[destination] || destination === index) return;
+    placeCard(el, visible[destination], back);
+    event.currentTarget.focus({ preventScroll: true });
+    event.currentTarget.scrollIntoView({ block: 'nearest' });
 }
 
 /** Disks as reported, falling back to the single "disk" older agents send. */
@@ -802,7 +860,31 @@ async function loadLabPower() {
     }
 }
 
+let receivedNodes = false;
+let receivedAlerts = false;
+const search = document.getElementById('device-search');
+const filter = document.getElementById('device-filter');
+
+function filterDevices() {
+    const query = search.value.trim().toLowerCase();
+    let visible = 0;
+    cards.forEach(({ el }, host) => {
+        const ip = nodes.get(host)?.ip || '';
+        el.hidden = !(host.toLowerCase().includes(query) || ip.toLowerCase().includes(query))
+            || (filter.value !== 'all' && el.dataset.state !== filter.value);
+        if (!el.hidden) visible++;
+    });
+    document.getElementById('device-count').textContent = visible === cards.size
+        ? String(visible) : `${visible} of ${cards.size}`;
+    document.getElementById('device-none').hidden = visible > 0 || !cards.size;
+}
+
+search.addEventListener('input', filterDevices);
+filter.addEventListener('change', filterDevices);
+
 function updateFleet() {
+    if (!receivedNodes) return;
+    filterDevices();
     const all = [...nodes.values()];
     const live = all.filter(isOnline);
     const power = live.reduce((sum, d) => sum + nodePower(d), 0);
@@ -822,17 +904,20 @@ function updateFleet() {
 
     set('stat-nodes', `${live.length}<small> / ${all.length}</small>`);
     set('stat-nodes-foot', all.length - live.length
-        ? `${all.length - live.length} offline` : 'All reporting');
+        ? `${all.length - live.length} offline` : all.length ? 'All reporting' : 'No agents connected');
     tone('stat-nodes-card', all.length && live.length === all.length ? 'ok' : '');
 
     // The server's alerts, the ones that reach your phone: they include
     // offline nodes and down services, which cards alone cannot show.
-    set('stat-alerts', String(serverAlerts.length));
-    set('stat-alerts-foot', serverAlerts.length
-        ? esc(serverAlerts[0].title) + (serverAlerts.length > 1 ? ` and ${serverAlerts.length - 1} more` : '')
-        : 'All clear');
-    tone('stat-alerts-card', !serverAlerts.length ? ''
-        : serverAlerts.some((a) => a.severity === 'crit') ? 'crit' : 'warn');
+    if (receivedAlerts) {
+        document.getElementById('stat-alerts-card').title = serverAlerts.map((a) => a.title).join('\n');
+        set('stat-alerts', String(serverAlerts.length));
+        set('stat-alerts-foot', serverAlerts.length
+            ? esc(serverAlerts[0].title) + (serverAlerts.length > 1 ? ` and ${serverAlerts.length - 1} more` : '')
+            : 'All clear');
+        tone('stat-alerts-card', !serverAlerts.length ? ''
+            : serverAlerts.some((a) => a.severity === 'crit') ? 'crit' : 'warn');
+    }
 
     set('stat-power', `${power.toFixed(0)}<small> W</small>`);
     set('stat-power-foot', `${drawing} node${drawing === 1 ? '' : 's'} drawing`
@@ -845,8 +930,8 @@ function updateFleet() {
     const average = labPower?.avg_24h;
     const known = average !== null && average !== undefined;
     set('stat-cost', money(monthlyCost(known ? average : power)));
-    set('stat-cost-foot', known ? `per month · 24h average · ${rate}` : `per month · ${rate}`);
-    set('stat-cost-avg', `Right now ${money(monthlyCost(power))}/mo`
+    set('stat-cost-foot', known ? '24h average' : 'Current draw');
+    set('stat-cost-avg', `${rate} · Right now ${money(monthlyCost(power))}/mo`
         + (known ? ` · from ${labPower.samples_24h} readings` : ''));
 
     const load = fleetLoad(live);
@@ -859,10 +944,10 @@ function updateFleet() {
     set('load-down', load.net_down === null ? '—' : speed(load.net_down));
     set('load-up', load.net_up === null ? '—' : speed(load.net_up));
 
-    set('stat-updates', String(packages + images));
+    set('stat-updates', live.length ? String(packages + images) : '—');
     set('stat-updates-foot', packages + images
         ? [packages && plural(packages, 'package'), images && plural(images, 'image')].filter(Boolean).join(' · ')
-        : 'Everything current');
+        : live.length ? 'Everything current' : 'No online nodes');
     tone('stat-updates-card', packages + images ? 'warn' : '');
     renderUpdateCheck(packages, images);
 
@@ -962,22 +1047,49 @@ async function requestUpdateCheck() {
 /* --- Detail drawer ------------------------------------------------------ */
 
 const drawer = document.getElementById('drawer');
+const jump = document.getElementById('drawer-jump');
+const drawerBody = document.getElementById('drawer-body');
+const drawerSections = document.getElementById('drawer-sections');
+const drawerOverview = document.getElementById('drawer-overview');
+
+// Only offer sections present for this host. Leave an open picker alone on live ticks.
+function syncDrawerLinks() {
+    const titles = [...drawerBody.querySelectorAll('.section__title')]
+        .map((title) => title.textContent);
+    const key = JSON.stringify(titles);
+    if (jump.dataset.titles === key) return;
+    jump.dataset.titles = key;
+    jump.replaceChildren(new Option('Jump to…', ''), ...titles.map((title) => new Option(title, title)));
+}
+
+jump.addEventListener('change', () => {
+    const target = [...drawerBody.querySelectorAll('.section__title')]
+        .find((title) => title.textContent === jump.value);
+    target?.closest('section').scrollIntoView({ block: 'start' });
+    jump.value = '';
+});
 
 function openDrawer(hostname) {
     openHost = hostname;
     drawer.classList.add('is-open');
     drawer.setAttribute('aria-hidden', 'false');
+    document.getElementById('drawer-icon').className = `fa-solid ${deviceIcon(hostname)}`;
+    document.getElementById('drawer-close').focus({ preventScroll: true });
+    document.querySelectorAll('body > :is(main, .topbar, .sidebar, footer)').forEach((el) => { el.inert = true; });
     document.body.style.overflow = 'hidden';
     cards.forEach((entry, host) => entry.el.classList.toggle('is-selected', host === hostname));
     renderDrawer();
     loadHardware();   // fresh for the node just opened
     showNodeHistory(hostname);
     // A fresh node starts at the top; only the live refresh keeps its place.
-    document.getElementById('drawer-body').scrollTop = 0;
+    drawerBody.scrollTop = 0;
 }
 
 function closeDrawer() {
+    const previous = cards.get(openHost)?.el;
     openHost = null;
+    document.querySelectorAll('body > :is(main, .topbar, .sidebar, footer)').forEach((el) => { el.inert = false; });
+    (previous && !previous.hidden ? previous : search).focus({ preventScroll: true });
     drawer.classList.remove('is-open');
     drawer.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
@@ -1161,6 +1273,7 @@ function renderDrawer() {
     document.getElementById('drawer-sub').textContent =
         `${device.ip || 'Unknown address'} · ${device.os_info || 'Unknown OS'}${device.is_vm ? ' · VM' : ''}`;
     const status = document.getElementById('drawer-status');
+    document.getElementById('drawer-seen').textContent = online ? '' : `Last seen ${ago(Date.now() / 1000 - device.seen_at)}`;
     status.dataset.state = online ? 'online' : 'offline';
     status.querySelector('span').textContent = online ? 'Online' : 'Offline';
     // An online node would be back with its next report, seconds later.
@@ -1170,7 +1283,7 @@ function renderDrawer() {
     const power = nodePower(device);
     const parts = [];
 
-    parts.push(section('Overview', 'fa-gauge-high', `<div class="kv">
+    drawerOverview.innerHTML = section(online ? 'Overview' : 'Last reported readings', 'fa-gauge-high', `<div class="kv">
         ${kvItem('CPU', `${(device.cpu_usage ?? 0).toFixed(0)}%`, loadTone(device.cpu_usage ?? 0))}
         ${kvItem('Temp', device.temp != null ? `${device.temp.toFixed(1)}°C` : '—', tempTone(device.temp))}
         ${kvItem('Power', watts(power), 'power')}
@@ -1178,7 +1291,7 @@ function renderDrawer() {
         ${kvItem('Latency', device.latency != null ? `${device.latency.toFixed(0)} ms` : '—', latencyTone(device.latency))}
         ${kvItem('OS updates', device.pending_updates ?? 0, device.pending_updates ? 'warn' : '')}
     </div>`, device.is_vm ? 'VM, not in lab power'
-        : power >= MIN_WATTS ? `${money(monthlyCost(power))}/mo` : ''));
+        : power >= MIN_WATTS ? `${money(monthlyCost(power))}/mo` : '');
 
     parts.push(rebootSection(device));
 
@@ -1199,13 +1312,11 @@ function renderDrawer() {
     // Content height is stable between ticks, so keeping scrollTop is enough
     // to make the live refresh invisible to someone reading mid-list.
     // The history charts above these sections stay put; only they refresh.
-    const body = document.getElementById('drawer-body');
-    const sections = document.getElementById('drawer-sections');
-    // Rebuilding under a disk's open alert dropdown would close it.
-    if (sections.contains(document.activeElement)) return;
-    const scroll = body.scrollTop;
-    sections.innerHTML = parts.join('');
-    body.scrollTop = scroll;
+    if (drawerSections.contains(document.activeElement)) return;
+    const scroll = drawerBody.scrollTop;
+    drawerSections.innerHTML = parts.join('');
+    syncDrawerLinks();
+    drawerBody.scrollTop = scroll;
 }
 
 /* Detail sections shared by the drawer and large cards. */
@@ -1431,7 +1542,7 @@ async function setUnitIgnored(hostname, unit, ignored) {
 }
 
 function wireHardwareActions() {
-    document.getElementById('drawer-sections').addEventListener('click', (event) => {
+    drawerSections.addEventListener('click', (event) => {
         // Let go of focus: the drawer does not redraw under a focused control.
         event.target.closest('button')?.blur();
         const sort = event.target.closest('[data-ctr-sort]');
@@ -1569,6 +1680,7 @@ async function loadHistory(nextRange) {
     range = nextRange;
     document.querySelectorAll('#range-selector button').forEach((btn) => {
         btn.classList.toggle('is-active', btn.dataset.range === range);
+        btn.setAttribute('aria-pressed', String(btn.dataset.range === range));
     });
     document.getElementById('trend-sub').textContent = {
         '6h': 'Last 6 hours', '24h': 'Last 24 hours',
@@ -1576,7 +1688,9 @@ async function loadHistory(nextRange) {
     }[range];
 
     try {
-        samples = await getJson(`/api/power-history?range=${range}`);
+        const history = await getJson(`/api/power-history?range=${nextRange}`);
+        if (nextRange !== range) return;
+        samples = history;
         drawCharts();
         document.getElementById('drawer-history-note').textContent =
             document.getElementById('trend-sub').textContent;
@@ -1628,6 +1742,7 @@ function ingest(device) {
 }
 
 function dropNode(hostname) {
+    if (dragging?.el.dataset.host === hostname) dragging.cancel();
     nodes.delete(hostname);
     nodeHistory.delete(hostname);
     if (cards.has(hostname)) cardSizer.unobserve(cards.get(hostname).el);
@@ -1715,6 +1830,7 @@ async function start() {
         // Also sent on every reconnect, e.g. after a server restart. Merge it
         // rather than starting over, which threw away every sparkline.
         init: (payload) => {
+            receivedNodes = true;
             const known = new Set(payload.map((device) => device.hostname));
             [...nodes.keys()].filter((host) => !known.has(host)).forEach(dropNode);
             payload.forEach(ingest);
@@ -1737,6 +1853,7 @@ async function start() {
         },
         removed: ({ hostname }) => dropNode(hostname),
         alerts: (list) => {
+            receivedAlerts = true;
             serverAlerts = list || [];
             updateFleet();
         },

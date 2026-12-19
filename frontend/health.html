@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link is-active" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,18 +45,18 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell monitoring monitor-health">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Health</h1>
-            <p class="page-head__sub">What the drive, backup, DNS, certificate and VPN checks find. The tailnet, the router and the devices on the network: <a href="network.html">Network</a>.</p>
+            <p class="page-head__sub">Drive, backup, DNS, certificate and VPN checks. <a href="network.html">View network</a></p>
         </div>
     </div>
 
     <section class="health-block" aria-labelledby="drives-title">
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="drives-title">Drive health</h2>
+                <h2 class="section-head__title" id="drives-title"><i class="fa-solid fa-hard-drive" aria-hidden="true"></i>Drive health</h2>
                 <p class="section-head__sub backup__status" id="drives-status">Loading…</p>
             </div>
             <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
@@ -85,22 +67,22 @@
     <section class="health-block" aria-labelledby="backups-title" id="backups-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="backups-title">Backups</h2>
+                <h2 class="section-head__title" id="backups-title"><i class="fa-solid fa-box-archive" aria-hidden="true"></i>Backups</h2>
                 <p class="section-head__sub backup__status" id="backups-status">Loading…</p>
             </div>
             <a class="check-block__link" href="settings.html#backrest" data-admin>Settings</a>
         </div>
         <div class="plans" id="backups-list"></div>
-        <p class="field__hint health-hint">From Backrest, every 5 minutes. Each square is a day: green a good
+        <details class="monitor-help"><summary>How this check works</summary><p class="field__hint health-hint">From Backrest, every 5 minutes. Each square is a day: green a good
             backup, red a failed one, amber one with warnings, underlined a day the plan was overdue. Alerts: a plan's
-            latest backup failing, and a scheduled plan with no good backup for <span id="backups-hours">36</span> hours.</p>
+            latest backup failing, and a scheduled plan with no good backup for <span id="backups-hours">36</span> hours.</p></details>
     </section>
 
     <div class="health-grid">
         <section class="health-block" aria-labelledby="dns-title">
             <div class="section-head">
                 <div>
-                    <h2 class="section-head__title" id="dns-title">DNS</h2>
+                    <h2 class="section-head__title" id="dns-title"><i class="fa-solid fa-globe" aria-hidden="true"></i>DNS</h2>
                     <p class="section-head__sub backup__status" id="dns-status">Loading…</p>
                 </div>
                 <a class="check-block__link" href="settings.html#dns" data-admin>Settings</a>
@@ -111,7 +93,7 @@
         <section class="health-block" aria-labelledby="certs-title">
             <div class="section-head">
                 <div>
-                    <h2 class="section-head__title" id="certs-title">Certificates</h2>
+                    <h2 class="section-head__title" id="certs-title"><i class="fa-solid fa-certificate" aria-hidden="true"></i>Certificates</h2>
                     <p class="section-head__sub backup__status" id="certs-status">Loading…</p>
                 </div>
                 <a class="check-block__link" href="settings.html#certs" data-admin>Settings</a>
@@ -122,14 +104,14 @@
         <section class="health-block" aria-labelledby="vpn-title">
             <div class="section-head">
                 <div>
-                    <h2 class="section-head__title" id="vpn-title">VPN</h2>
+                    <h2 class="section-head__title" id="vpn-title"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i>VPN</h2>
                     <p class="section-head__sub backup__status" id="vpn-status">Loading…</p>
                 </div>
             </div>
             <div class="ctr-list" id="vpn-list"></div>
-            <p class="field__hint health-hint">Agents find running gluetun containers by themselves and compare the public
+            <details class="monitor-help"><summary>How this check works</summary><p class="field__hint health-hint">Agents find running gluetun containers by themselves and compare the public
                 address seen from inside with the machine's own. Set <code>HOMELAB_VPN_CONTAINERS</code> in the agent's
-                environment file to name others, or <code>off</code>.</p>
+                environment file to name others, or <code>off</code>.</p></details>
         </section>
     </div>
 </main>

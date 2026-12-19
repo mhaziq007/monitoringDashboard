@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link is-active" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,18 +45,18 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell monitoring monitor-network">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Network</h1>
-            <p class="page-head__sub">How the machines reach each other over Tailscale, the router's connection to the internet, and the devices on the network.</p>
+            <p class="page-head__sub">Tailscale connections, router status, internet speed and local devices.</p>
         </div>
     </div>
 
     <section class="health-block" aria-labelledby="ts-title">
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="ts-title">Tailscale</h2>
+                <h2 class="section-head__title" id="ts-title"><i class="fa-solid fa-network-wired" aria-hidden="true"></i>Tailscale</h2>
                 <p class="section-head__sub backup__status" id="ts-status">Loading…</p>
             </div>
             <ul class="tsg-legend" aria-label="Path">
@@ -97,7 +79,7 @@
     <section class="health-block" aria-labelledby="router-title" id="router-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="router-title">Router</h2>
+                <h2 class="section-head__title" id="router-title"><i class="fa-solid fa-route" aria-hidden="true"></i>Router</h2>
                 <p class="section-head__sub backup__status" id="router-status">Loading…</p>
             </div>
             <a class="check-block__link" href="settings.html#router" data-admin>Settings</a>
@@ -110,7 +92,7 @@
     <section class="health-block" aria-labelledby="speed-title" id="speed-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="speed-title">Internet speed</h2>
+                <h2 class="section-head__title" id="speed-title"><i class="fa-solid fa-gauge-high" aria-hidden="true"></i>Internet speed</h2>
                 <p class="section-head__sub backup__status" id="speed-status">Loading…</p>
             </div>
             <a class="check-block__link" id="speed-open" target="_blank" rel="noopener" hidden>Open Speedtest Tracker</a>
@@ -128,7 +110,7 @@
     <section class="health-block" aria-labelledby="nax-title" id="nax-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="nax-title">Devices on the network</h2>
+                <h2 class="section-head__title" id="nax-title"><i class="fa-solid fa-laptop" aria-hidden="true"></i>Devices on the network</h2>
                 <p class="section-head__sub backup__status" id="nax-status">Loading…</p>
             </div>
             <a class="check-block__link" id="nax-open" target="_blank" rel="noopener" hidden>Open NetAlertX</a>
