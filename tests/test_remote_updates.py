@@ -58,7 +58,7 @@ def test_access(client, monkeypatch):
 def test_discovery_and_transport(client):
     report(client, "one", secure=False)
     targets = {w["name"]: w for w in client.get(URL).json()["targets"]}
-    assert targets["one"]["reason"] == "Set a LAN key or use HTTPS"
+    assert targets["one"]["reason"] == "Use HTTPS for updates"
     assert targets["two"]["reason"] == "Upgrade agent once"
     assert queue(client, {"one": ""}, "check").status_code == 409
     assert client.post(URL + "/workers", json={}).status_code in (404, 405)
@@ -129,6 +129,9 @@ def repo(tmp_path, monkeypatch):
     git("config", "gpg.format", "ssh")
     git("config", "user.signingkey", key.as_posix())
     git("remote", "add", "origin", ".")
+    (root / "scripts").mkdir()
+    shutil.copyfile(allowed, root / "scripts/release_signers")
+    git("add", "scripts/release_signers")
     git("commit", "--allow-empty", "-m", "base")
     base = git("rev-parse", "HEAD")
     git("switch", "-c", "release")
@@ -190,8 +193,8 @@ def test_restart_targets(monkeypatch):
     assert [c[1] for c in calls if c[0] == "schtasks.exe"] == ["/End", "/Run"]
 
 
-def test_report_to_signed_check(client, repo, monkeypatch):
-    """Run the real report and signed check with in-process HTTP and a temporary origin."""
+def test_report_to_signed_install(client, repo, monkeypatch):
+    """Use the installed signer, an in-process HTTPS client and a temporary origin."""
     import io
     import json
     import threading
@@ -204,7 +207,15 @@ def test_report_to_signed_check(client, repo, monkeypatch):
     monkeypatch.setattr(agent, "AGENT_KEY", main.get_agent_auth_key())
     monkeypatch.setattr(software_updates.socket, "gethostname", lambda: host)
     monkeypatch.setattr(software_updates, "revision", lambda: base)
-    monkeypatch.setenv("HOMELAB_UPDATE_SIGNERS", str(allowed))
+    monkeypatch.delenv("HOMELAB_UPDATE_SIGNERS", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: allowed.parent)
+    monkeypatch.setattr(worker, "system_signers", lambda: allowed.parent / "missing")
+    assert worker.trusted_signers() == worker.ROOT / "scripts/release_signers"
+    restarts = []
+    monkeypatch.setattr(worker, "restart", restarts.append)
+    monkeypatch.setattr(worker, "check_permission", lambda role: None)
+    monkeypatch.setattr(worker.sys, "argv", ["update_worker.py", "--once"])
+    monkeypatch.setattr(worker.Worker, "healthy", lambda self, job, rev, state: rev == tip)
 
     class Reply(io.BytesIO):
         def geturl(self):
@@ -245,3 +256,10 @@ def test_report_to_signed_check(client, repo, monkeypatch):
     assert data["jobs"][0]["state"] == "done"
     assert next(t for t in data["targets"] if t["name"] == host)["candidate"] == tip
     assert worker.git("rev-parse", "HEAD") == base
+    done.clear()
+    queue(client, {host: tip}).raise_for_status()
+    assert agent.send_metrics({"hostname": host})
+    assert done.wait(30)
+    assert client.get(URL).json()["jobs"][0]["state"] == "done"
+    assert worker.git("rev-parse", "HEAD") == tip
+    assert restarts == ["agent"]

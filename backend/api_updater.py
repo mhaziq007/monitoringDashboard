@@ -71,7 +71,7 @@ def target(name, db):
     if not info:
         reason = "Upgrade agent once"
     elif not info.get("secure"):
-        reason = "Set a LAN key or use HTTPS"
+        reason = "Use HTTPS for updates"
     elif not re.fullmatch(SHA, revision):
         reason = "Git checkout required"
     elif info.get("platform") not in ("Linux", "Windows"):
@@ -79,7 +79,6 @@ def target(name, db):
     row = db.execute("SELECT * FROM releases WHERE name=? AND revision=?", (name, revision)).fetchone()
     fresh = bool(row and row["checked"] > time.time() - 3600)
     return dict(name=name, role=role, authenticated=bool(info.get("authenticated")),
-                needs_lan_key=bool(info and not info.get("secure")),
                 revision=revision, platform=info.get("platform") or d.get("os_info"),
                 online=name == SERVER or time.time() - d.get("last_seen", 0) < main.OFFLINE_THRESHOLD,
                 reason=reason, fresh=fresh, available=fresh and row["candidate"] != revision,

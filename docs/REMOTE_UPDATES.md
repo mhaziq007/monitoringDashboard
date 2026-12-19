@@ -2,20 +2,21 @@
 
 Open **Settings → Software updates** as an administrator. Devices come from the existing reports. Choose **Check all**, review the proposed versions, then try one agent before using **Update selected** or **Update all agents**. The dashboard has its own confirmation because its restart briefly disconnects the browser.
 
-## One-time upgrade
+## One-time HTTPS setup
 
-1. Use your normal manual update procedure once for the server and each older agent. Restart the services. The software updates page marks older agents with **Upgrade agent once**.
-2. Use the existing key over HTTPS or configure authenticated private HTTP as described below. Loopback HTTP is supported on the dashboard host. The network must permit reports and the short-lived job callback at `POST /api/updater/progress`. A network limited to `/api/report` alone cannot complete updates.
-3. Provide the trusted publisher's **public** SSH allowed-signers file during that upgrade. The helper checks `HOMELAB_UPDATE_SIGNERS`, then the service account's `~/.config/wyrmwatch/allowed_signers`, then `/etc/wyrmwatch/allowed_signers` on Linux or `%ProgramData%/Wyrmwatch/allowed_signers` on Windows. A line looks like `publisher namespaces="git" ssh-ed25519 AAAA...`. Verify the key independently and keep the private key off the machines.
-4. Ensure the checkout is clean on `main`, with the intended Git origin and noninteractive read access. Use Git with SSH tag verification support and Python 3.10+. The service needs permission to update its checkout and restart its own services.
+1. Manually upgrade older agents once to a trusted checkout containing `scripts/release_signers` and restart them. Keep the existing HTTPS report URL and agent key. The VM can use the same HTTPS address when ready.
+2. Ensure the agent can read its Git origin without prompts, update a clean `main` checkout and restart its service. Use Python 3.10+ and Git with SSH signature verification support. HTTPS Git origins work without an SSH login to the dashboard.
+3. Select **Check** for the device. The next report carries the request back to the agent. Allow both `POST /api/report` and `POST /api/updater/progress` through the reverse proxy. After reviewing the release, select **Update**.
+
+The installed copy of `scripts/release_signers` contains the public key for this project's signed releases. An existing `HOMELAB_UPDATE_SIGNERS` override, service account's `~/.config/wyrmwatch/allowed_signers`, or system signer file takes precedence in that order. The system path is `/etc/wyrmwatch/allowed_signers` on Linux or `%ProgramData%/Wyrmwatch/allowed_signers` on Windows. Forks publishing their own releases should supply their own public key before enabling updates. Keep private signing keys off deployment hosts.
 
 No worker registration, persistent update service or additional long-lived token is required. If you used the previous pilot, stop and disable its standalone updater service or task when transitioning. Keep the monitoring agent and dashboard running.
 
-## Private LAN and Tailscale HTTP
+## Optional private HTTP for installations without HTTPS
 
 No domain is required. Use a literal RFC 1918 address, Tailscale IPv4 address (100.64.0.0/10) or IPv6 unique local address (including Tailscale IPv6). Public IPs, ordinary DNS names, MagicDNS names, redirects and proxies are not accepted for signed HTTP. HTTPS still supports hostnames. Use HTTPS or a trusted local connection for browser administration. Signed messages authenticate the agent and dashboard but do not encrypt plain HTTP traffic.
 
-1. Upgrade the server and the target agent code first. Keep the publisher's trusted public signing key configured as above. Older agent versions send their configured key in a header, so never give them a private HTTP key.
+1. Upgrade the server and the target agent code first. Older agent versions send their configured key in a header, so never give them a private HTTP key.
 2. On the dashboard host, from the repository root as the dashboard service account, run `backend/.venv/bin/python backend/lan_auth.py HOSTNAME` with the exact Devices name. This creates or reads a unique secret in `~/.config/wyrmwatch/lan-keys` (override with `HOMELAB_LAN_KEYS`). Once provisioned, that hostname requires signed reports. Back up the key directory securely. Use `--rotate` to replace a compromised key, then update the agent.
 3. Transfer the result privately to that machine as the **replacement** value of `HOMELAB_AGENT_KEY`. Set `HOMELAB_SERVER_URL` to an address such as `http://192.168.0.107:8000/api/report` or `http://100.74.164.111:8000/api/report`. Linux uses `/etc/homelab-agent.env`. Windows uses the protected `agent/run-agent.cmd` launcher. Restart the agent. No separate worker or registration is needed.
 4. Verify **Signed requests** under Software updates. Keep device clocks within 90 seconds of the dashboard. Allow the report and progress endpoints through the firewall. The server must see a private, loopback or trusted HTTPS connection.
