@@ -804,67 +804,70 @@ body.is-arranging * {
 
 .node__history {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--s-4);
+    align-items: start;
 }
+
+.node__network { grid-column: 1 / -1; }
+.node[data-size='charts'] .node__network { display: none; }
+@container device (min-width: 610px) {
+    .node__history:has([data-r='histGpuBox']:not([hidden])) .node__network { grid-column: span 2; }
+}
+@container device (min-width: 420px) and (max-width: 609px) {
+    .node__history { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .node__history:has([data-r='histGpuBox'][hidden]) .mini:nth-child(3) { grid-column: 1 / -1; }
+}
+@container device (max-width: 419px) {
+    .node__history { grid-template-columns: minmax(0, 1fr); }
+}
+.node__network .section__body {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--s-3);
+}
+.node__network .kv {
+    flex: 1 1 190px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.node__network .kv__item { padding: 6px 8px; }
+.node__network .vpn { padding: 6px 8px; }
 
 .node__details {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-5);
+}
+
+.storage-pair {
+    display: flex;
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    gap: var(--s-4);
+}
+.storage-pair > section { flex: 2 1 448px; min-width: 0; }
+.storage-pair > section + section { flex: 1 1 220px; }
+.storage-pair .section__head .section__note { font-size: var(--t-10); }
+.storage-pair .section__head, .node__details .section__head { flex-wrap: wrap; }
+
+.storage-pair .section__body:has(.disk),
+.storage-pair .ctr-list,
+.node__details > section .ctr-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
     gap: var(--s-4);
     align-items: start;
 }
+.storage-pair .ctr-list, .node__details > section .ctr-list { gap: 6px; }
+.storage-pair .disk + .disk,
+.storage-pair .ctr + .ctr,
+.node__details .ctr-list .ctr + .ctr { margin-top: 0; }
 
-/* A long container list scrolls inside the card instead of stretching it. */
-.node__details .section__body {
-    max-height: 260px;
+.node__details > section:has(.ctr-list) .section__body,
+.node__details .storage-pair .section__body {
+    max-height: 320px;
     overflow-y: auto;
-}
-
-/* Containers take the card's full width below the other sections, laid out
-   side by side, rather than one narrow column beside empty space. */
-.node__details > section:has(.ctr-list) {
-    grid-column: 1 / -1;
-}
-
-.node__details .ctr-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: 6px;
-}
-
-.node__details .ctr-list .ctr + .ctr {
-    margin-top: 0;
-}
-
-.node__details > section:has(.ctr-list) .section__body {
-    max-height: 300px;
-    padding-right: 4px;   /* keeps the scrollbar off the last column */
-}
-
-/* Three or more disks: across the card too, side by side, so they show
-   whole instead of scrolling in one narrow column. */
-.node__details > section:has(.disk ~ .disk ~ .disk) {
-    grid-column: 1 / -1;
-}
-
-.node__details > section:has(.disk ~ .disk ~ .disk) .section__body {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-    gap: var(--s-4);
-    align-items: start;
-    max-height: 340px;
-    padding-right: 4px;
-}
-
-/* One or two disks fit their column; the forecast line made them too tall
-   for the shared cap. So does the GPU, with its figures and processes. */
-.node__details > section:is(:has(.disk), :has([data-metric='vram'])) .section__body {
-    max-height: none;
-}
-
-.node__details > section:has(.disk ~ .disk ~ .disk) .disk + .disk {
-    margin-top: 0;
 }
 
 .node[data-size='compact'] :is(.node__meta, .metric__spark, .node__tiles, .node__foot) {
@@ -906,8 +909,8 @@ body.is-arranging * {
 .size-menu b { font-size: var(--t-13); font-weight: 550; }
 .size-menu small { font-size: var(--t-11); color: var(--fg-subtle); }
 
-/* Below this width the grid has a single column for the span to cover. */
-@media (min-width: 800px) {
+/* Match the single-column breakpoint in layout.css. */
+@media (min-width: 901px) {
     .node[data-size='large'] {
         grid-column: span 2;
     }
@@ -1127,22 +1130,15 @@ body.is-arranging * {
     gap: var(--s-4);
     align-items: start;
 }
-.drawer__sections > section:is(:has(.ctr-list), :has(.disk ~ .disk ~ .disk), :has(.hw-row)) {
+.drawer__sections > section:is(:has(.ctr-list), :has(.hw-row)) {
     grid-column: 1 / -1;
 }
-.drawer__sections .ctr-list {
+.drawer__sections > section .ctr-list {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
     gap: 6px;
 }
 .drawer__sections .ctr-list .ctr + .ctr { margin-top: 0; }
-.drawer__sections > section:has(.disk ~ .disk ~ .disk) .section__body {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
-    gap: var(--s-4);
-}
-.drawer__sections > section:has(.disk ~ .disk ~ .disk) .disk + .disk { margin-top: 0; }
-
 .drawer__body {
     flex: 1;
     overflow-y: auto;
@@ -4086,26 +4082,62 @@ body.is-arranging * {
 .ai-gpu .kv { margin-top: var(--s-3); grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
 .gpu-slow { margin-top: var(--s-2); font-size: var(--t-12); color: var(--fg-muted); }
 .gpu-slow[data-tone='warn'] { color: var(--warn); }
+.gpu-tasks { margin-top: var(--s-3); container: tasks / inline-size; }
+.gpu-tasks__head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--t-12);
+    font-weight: 600;
+    margin-bottom: 6px;
+}
+.gpu-tasks__head b {
+    background: var(--surface-2);
+    padding: 1px 7px;
+    border-radius: var(--r-md);
+    font-size: var(--t-11);
+}
+.gpu-tasks__head span {
+    margin-left: auto;
+    color: var(--fg-subtle);
+    font-size: var(--t-11);
+    font-weight: 400;
+}
 .gpu-procs {
     display: grid;
-    gap: 2px;
-    margin: var(--s-3) 0 0;
+    grid-auto-rows: 32px;
+    gap: 3px;
+    max-height: calc(3 * 32px + 6px);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+    margin: 0;
     padding: 0;
     list-style: none;
 }
+.gpu-procs[tabindex] {
+    cursor: grab;
+    user-select: none;
+    scrollbar-color: var(--fg-subtle) var(--surface-2);
+}
+.gpu-procs[tabindex]:active { cursor: grabbing; }
 .gpu-proc {
     display: grid;
-    grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) 90px 80px;
     gap: var(--s-2);
-    align-items: baseline;
-    padding: 5px var(--s-2);
+    align-items: center;
+    padding-inline: var(--s-2);
     border-radius: var(--r-sm);
     background: var(--surface-2);
     font-size: var(--t-12);
 }
-.gpu-proc__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gpu-proc__what { color: var(--fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gpu-proc__mem { font-variant-numeric: tabular-nums; color: var(--fg-muted); }
+.gpu-proc__name { font-weight: 600; }
+.gpu-proc__name, .gpu-proc__what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gpu-proc__what, .gpu-proc__pid { color: var(--fg-subtle); }
+.gpu-proc__pid, .gpu-proc__mem { font-variant-numeric: tabular-nums; text-align: right; }
+@container tasks (max-width: 440px) {
+    .gpu-proc { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; }
+    .gpu-proc__pid { display: none; }
+}
 
 .ai-models { display: grid; gap: var(--s-3); margin: var(--s-2) 0 0; padding: 0; list-style: none; }
 .ai-model {
@@ -4280,22 +4312,29 @@ body.is-arranging * {
 .statuspage-link { display: flex; gap: var(--s-2); }
 .statuspage-link input { flex: 1; min-width: 0; font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--t-12); }
 
-/* A GPU's details: meters beside its figures where there is room (the full
-   width of a large card or the drawer), stacked where there is not; the
-   processes in columns under both. */
 .gpu {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    container: gpu / inline-size;
     gap: var(--s-3) var(--s-5);
     align-items: start;
 }
-.gpu__meters { display: grid; gap: var(--s-2); }
+.gpu__meters { flex: 1 1 204px; min-width: 0; display: grid; gap: var(--s-2); }
 .gpu__meters .gpu-slow { margin-top: 0; }
-.gpu__facts { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); }
-.gpu-procs { grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); column-gap: var(--s-2); }
-.node__details > section:has(.gpu),
+.gpu .gpu__facts {
+    flex: 1.8 1 414px;
+    min-width: 0;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 0;
+}
+.gpu__facts .kv__item { padding: 6px 8px; }
+.gpu__facts .kv__key { letter-spacing: .02em; }
+.gpu__facts .kv__val { font-size: var(--t-12); white-space: normal; }
+@container gpu (max-width: 405px) {
+    .gpu .gpu__facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .drawer__sections > section:has(.gpu) { grid-column: 1 / -1; }
-.ai-gpu .gpu .kv { margin-top: 0; }
 
 /* Monitoring pages share the overview's type, controls and summary cards. */
 .monitoring .fleet {

@@ -60,14 +60,21 @@ export function gpuBody(gpu) {
     const slow = gpuSlowdown(gpu);
     const procs = gpu.processes || [];
     const list = procs.length ? `
-        <ul class="gpu-procs" aria-label="On the GPU">
-            ${procs.map((p) => `
-                <li class="gpu-proc" title="PID ${esc(p.pid)}">
-                    <span class="gpu-proc__name">${esc(p.container || p.name || `PID ${p.pid}`)}</span>
-                    <span class="gpu-proc__what">${p.container ? esc(p.name) : 'not in a container'}</span>
-                    <span class="gpu-proc__mem">${num(p.mem) ? bytes(p.mem) : ''}</span>
-                </li>`).join('')}
-        </ul>` : (Array.isArray(gpu.processes) ? '<p class="field__hint">Nothing is using it.</p>' : '');
+        <div class="gpu-tasks">
+            <div class="gpu-tasks__head"><i class="fa-solid fa-list"></i> GPU processes
+                <b>${procs.length}</b>
+                ${procs.length > 3 ? '<span>Scroll or drag</span>' : ''}
+            </div>
+            <ul class="gpu-procs" aria-label="GPU processes"${procs.length > 3 ? ' tabindex="0"' : ''}>
+                ${procs.map((p) => `
+                    <li class="gpu-proc" title="${esc([p.name, p.container, `PID ${p.pid}`].filter(Boolean).join(' · '))}">
+                        <span class="gpu-proc__name">${esc(p.container || p.name || `PID ${p.pid}`)}</span>
+                        <span class="gpu-proc__what">${p.container ? esc(p.name) : 'Host'}</span>
+                        <span class="gpu-proc__pid">PID ${esc(p.pid)}</span>
+                        <span class="gpu-proc__mem">${num(p.mem) ? bytes(p.mem) : '—'}</span>
+                    </li>`).join('')}
+            </ul>
+        </div>` : (Array.isArray(gpu.processes) ? '<p class="field__hint">No active GPU processes.</p>' : '');
     return `
         <div class="gpu">
             <div class="gpu__meters">
@@ -78,6 +85,30 @@ export function gpuBody(gpu) {
             <div class="kv gpu__facts">${items.join('')}</div>
         </div>
         ${list}`;
+}
+
+// Preserve the list position when telemetry replaces a card's detail markup.
+export function refreshDetails(root, html) {
+    const previous = root.querySelector('.gpu-procs');
+    const offset = previous?.scrollTop || 0;
+    const focused = previous === document.activeElement;
+    root.innerHTML = html;
+    const list = root.querySelector('.gpu-procs');
+    if (!list) return;
+    list.scrollTop = offset;
+    if (focused) list.focus({ preventScroll: true });
+    if (list.tabIndex !== 0) return;
+    list.addEventListener('pointerdown', (event) => {
+        // Touch uses native scrolling. Leave the scrollbar itself to the browser.
+        if (event.pointerType !== 'mouse' || event.button !== 0
+            || event.clientX >= list.getBoundingClientRect().left + list.clientWidth) return;
+        const start = list.scrollTop;
+        list.setPointerCapture(event.pointerId);
+        list.onpointermove = (move) => {
+            if (move.pointerId === event.pointerId) list.scrollTop = start + event.clientY - move.clientY;
+        };
+        list.onlostpointercapture = () => { list.onpointermove = null; };
+    });
 }
 
 /** A GPU's history chart (createTrendChart): load and VRAM in percent, the

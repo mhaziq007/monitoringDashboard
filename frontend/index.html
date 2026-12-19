@@ -51,7 +51,7 @@
             <h1 class="page-head__title">Overview</h1>
             <p class="page-head__sub">Agent reports every 5 seconds</p>
         </div>
-        <a class="history-link" href="#history"><i class="fa-solid fa-chart-line"></i> View history</a>
+        <a class="history-link" href="#devices"><i class="fa-solid fa-server"></i> View devices</a>
     </div>
 
     <div id="stream-warning" role="status" hidden>Reconnecting. Readings may be out of date.</div>
@@ -73,9 +73,9 @@
         </div>
         <div class="stat">
             <span class="stat__label eyebrow"><i class="fa-solid fa-receipt"></i>Monthly cost</span>
-            <div class="stat__value" id="stat-cost">—</div>
-            <div class="stat__foot" id="stat-cost-foot">Estimated</div>
-
+            <div class="stat__value" id="stat-cost" title="Monthly estimate from the last 30 days of power readings">—</div>
+            <div class="stat__foot cost-line"><span>Current</span><b id="stat-cost-now">—</b></div>
+            <div class="stat__foot cost-line"><span>24h avg</span><b id="stat-cost-foot">—</b></div>
         </div>
         <div class="stat" id="stat-updates-card">
             <span class="stat__label eyebrow"><i class="fa-solid fa-circle-arrow-up"></i>Pending updates</span>
@@ -88,28 +88,6 @@
                 </button>
                 <span class="stat__check-note" id="updates-check-note"></span>
             </div>
-        </div>
-    </div>
-
-    <div class="device-tools" id="devices">
-        <h2>Devices <span id="device-count"></span></h2>
-        <label class="device-search">
-            <i class="fa-solid fa-magnifying-glass"></i>
-            <input id="device-search" type="search" aria-label="Search devices by hostname or IP" placeholder="Search name or IP">
-        </label>
-        <select id="device-filter" aria-label="Device status">
-            <option value="all">All statuses</option>
-            <option value="online">Online</option>
-            <option value="offline">Offline</option>
-        </select>
-    </div>
-    <p id="device-none" role="status" hidden>No matching devices. Try another name or status.</p>
-    <div id="move-status" class="sr-only" role="status"></div>
-    <div class="node-grid" id="node-grid">
-        <div class="empty" id="node-empty" hidden>
-            <span class="empty__icon"><i class="fa-solid fa-satellite-dish"></i></span>
-            <p class="empty__title">No agents reporting yet</p>
-            <p class="empty__sub">Start <code>agent.py</code> on a machine with the server URL and agent key set, and it will appear here within a few seconds.</p>
         </div>
     </div>
 
@@ -185,6 +163,28 @@
             <div class="trend__tip" id="trend-tip"></div>
         </div>
     </section>
+
+    <div class="device-tools" id="devices">
+        <h2>Devices <span id="device-count"></span></h2>
+        <label class="device-search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input id="device-search" type="search" aria-label="Search devices by hostname or IP" placeholder="Search name or IP">
+        </label>
+        <select id="device-filter" aria-label="Device status">
+            <option value="all">All statuses</option>
+            <option value="online">Online</option>
+            <option value="offline">Offline</option>
+        </select>
+    </div>
+    <p id="device-none" role="status" hidden>No matching devices. Try another name or status.</p>
+    <div id="move-status" class="sr-only" role="status"></div>
+    <div class="node-grid" id="node-grid">
+        <div class="empty" id="node-empty" hidden>
+            <span class="empty__icon"><i class="fa-solid fa-satellite-dish"></i></span>
+            <p class="empty__title">No agents reporting yet</p>
+            <p class="empty__sub">Start <code>agent.py</code> on a machine with the server URL and agent key set, and it will appear here within a few seconds.</p>
+        </div>
+    </div>
 
 </main>
 

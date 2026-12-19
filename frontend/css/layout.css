@@ -762,7 +762,16 @@ body:has(.side-dialog[open]) { overflow: hidden; }
     align-items: center;
     gap: 10px;
 }
-.device-tools { flex-wrap: wrap; margin-bottom: 16px; }
+.device-tools { flex-wrap: wrap; margin: 24px 0 16px; scroll-margin-top: 72px; }
+#stat-cost small { font-size: var(--t-11); white-space: nowrap; }
+.cost-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 6px;
+    flex-wrap: wrap;
+}
+.cost-line b { font-weight: 550; color: var(--fg); }
 .device-tools h2, .overview #history h2 { font-size: 19px; }
 .device-tools h2 { margin-right: auto; }
 #device-count {

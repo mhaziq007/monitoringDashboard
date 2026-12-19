@@ -10,7 +10,7 @@ import { getJson } from './api.js';
 import { ago, bytes, esc } from './format.js';
 import { isAdmin } from './role.js';
 import { mountStar } from './tailnet-graph.js';
-import { GPU_CHART, GPU_LEGEND, gpuBody, gpuSlowdown, gpuVersions } from './gpu.js';
+import { GPU_CHART, GPU_LEGEND, gpuBody, gpuSlowdown, gpuVersions, refreshDetails } from './gpu.js';
 import { createTrendChart } from './charts.js';
 import { setModels, startChat } from './chat.js';
 
@@ -361,7 +361,7 @@ function renderGpus() {
         r('name').textContent = [d.gpu.name, gpuVersions(d.gpu)].filter(Boolean).join(' · ');
         r('offline').hidden = !offline;
         r('offline').textContent = offline ? `Offline: last report ${ago(now - d.seen_at)}` : '';
-        r('body').innerHTML = gpuBody(d.gpu);
+        if (!r('body').querySelector('.gpu-procs:active')) refreshDetails(r('body'), gpuBody(d.gpu));
         root.append(card.el);                  // in name order
     });
     const first = list[0];

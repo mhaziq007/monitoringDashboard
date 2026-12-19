@@ -16,7 +16,7 @@ import {
     loadTone, tempTone, latencyTone, deviceIcon,
 } from './format.js';
 import { forecastLine, driveRow } from './drives.js';
-import { GPU_CHART, GPU_LEGEND, gpuBody, gpuVersions } from './gpu.js';
+import { GPU_CHART, GPU_LEGEND, gpuBody, gpuVersions, refreshDetails } from './gpu.js';
 import { isAdmin } from './role.js';
 
 /* --- State -------------------------------------------------------------- */
@@ -251,6 +251,7 @@ const CARD_TEMPLATE = `
                     <canvas class="trend__canvas" data-r="histGpu"></canvas><div class="trend__tip" data-r="histGpuTip"></div>
                 </div>
             </div>
+            <div class="node__network" data-r="network"></div>
         </div>
         <div class="node__details" data-r="details"></div>
     </div>`;
@@ -414,15 +415,18 @@ function updateCard(device) {
     }
 
     if (size === 'large') {
-        // The narrow sections first, so they share a row; the full-width
-        // lists (drive health, containers) below them.
-        const html = [storageSection(device), networkSection(device), gpuSection(device), drivesSection(device),
+        const network = networkSection(device);
+        if (entry.networkHtml !== network) {
+            ref.network.innerHTML = network;
+            entry.networkHtml = network;
+        }
+        const html = [storageAndHealth(device), gpuSection(device),
             device.docker_containers?.length ? containersSection(device) : ''].join('');
         // Rebuilt only when something shown changed, so a hover tooltip on a
         // container is not wiped every few seconds.
         // Nor while a disk's alert dropdown in it has focus, which would close it.
-        if (html !== entry.detailsHtml && !ref.details.contains(document.activeElement)) {
-            ref.details.innerHTML = html;
+        if (html !== entry.detailsHtml && !ref.details.querySelector(':focus:not(.gpu-procs), .gpu-procs:active')) {
+            refreshDetails(ref.details, html);
             entry.detailsHtml = html;
         }
     }
@@ -923,16 +927,21 @@ function updateFleet() {
     set('stat-power-foot', `${drawing} node${drawing === 1 ? '' : 's'} drawing`
         + (vms ? ` · ${vms} VM${vms === 1 ? '' : 's'} excluded` : ''));
 
-    // The headline is the last 24 hours' average, which holds still; what the
-    // lab draws this moment moves with every report, so it goes underneath.
+    // All three estimates use the same tariff and 30-day billing period.
     const peakMonth = TARIFF.peakMonths.includes(new Date().getMonth() + 1);
     const rate = `$${effectiveRate().toFixed(2)}/kWh ${peakMonth ? 'peak/off-peak blend' : 'off-peak'}`;
-    const average = labPower?.avg_24h;
-    const known = average !== null && average !== undefined;
-    set('stat-cost', money(monthlyCost(known ? average : power)));
-    set('stat-cost-foot', known ? '24h average' : 'Current draw');
-    set('stat-cost-avg', `${rate} · Right now ${money(monthlyCost(power))}/mo`
-        + (known ? ` · from ${labPower.samples_24h} readings` : ''));
+    const month = labPower?.avg_30d;
+    const day = labPower?.avg_24h;
+    const basis = month != null ? '30d avg' : day != null ? '24h avg' : 'current';
+    const estimate = month ?? day ?? (drawing ? power : null);
+    const projected = (watts) => watts == null ? '—' : `${money(monthlyCost(watts))}/mo`;
+    set('stat-cost', estimate == null ? '—' : `${money(monthlyCost(estimate))} <small>${basis}</small>`);
+    document.getElementById('stat-cost').title = estimate == null ? 'Waiting for power readings'
+        : `Estimated monthly cost at ${estimate.toFixed(1)} W (${basis})`;
+    set('stat-cost-now', projected(drawing ? power : null));
+    set('stat-cost-foot', projected(day));
+    set('stat-cost-avg', estimate == null ? rate : `${rate} · Monthly estimate based on ${basis}`
+        + (month != null && labPower.samples_30d ? ` · ${labPower.samples_30d} readings` : ''));
 
     const load = fleetLoad(live);
     const pct = (value) => (value === null ? '—' : `${value.toFixed(0)}<small>%</small>`);
@@ -1071,6 +1080,7 @@ jump.addEventListener('change', () => {
 
 function openDrawer(hostname) {
     openHost = hostname;
+    drawerSections.replaceChildren();
     drawer.classList.add('is-open');
     drawer.setAttribute('aria-hidden', 'false');
     document.getElementById('drawer-icon').className = `fa-solid ${deviceIcon(hostname)}`;
@@ -1302,7 +1312,7 @@ function renderDrawer() {
         ${meterRow('Memory', ramPct,
             device.memory ? `${bytes(device.memory.used)} of ${bytes(device.memory.total)}` : '', 'ram')}`));
 
-    parts.push(gpuSection(device), storageSection(device), drivesSection(device), hardwareSection(device),
+    parts.push(gpuSection(device), storageAndHealth(device), hardwareSection(device),
         unitsSection(device), networkSection(device));
     if (device.docker_containers?.length) {
         parts.push(containersSection(device));
@@ -1312,9 +1322,9 @@ function renderDrawer() {
     // Content height is stable between ticks, so keeping scrollTop is enough
     // to make the live refresh invisible to someone reading mid-list.
     // The history charts above these sections stay put; only they refresh.
-    if (drawerSections.contains(document.activeElement)) return;
+    if (drawerSections.querySelector(':focus:not(.gpu-procs), .gpu-procs:active')) return;
     const scroll = drawerBody.scrollTop;
-    drawerSections.innerHTML = parts.join('');
+    refreshDetails(drawerSections, parts.join(''));
     syncDrawerLinks();
     drawerBody.scrollTop = scroll;
 }
@@ -1326,6 +1336,13 @@ function gpuSection(device) {
     if (!gpu) return '';
     return section('Graphics', 'fa-display', gpuBody(gpu),
         esc([gpu.name, gpuVersions(gpu)].filter(Boolean).join(' · ')));
+}
+
+function storageAndHealth(device) {
+    const storage = storageSection(device);
+    const health = drivesSection(device);
+    if (!storage && !health) return '';
+    return `<div class="storage-pair">${storage}${health}</div>`;
 }
 
 function storageSection(device) {
