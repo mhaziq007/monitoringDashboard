@@ -16,6 +16,7 @@ env/
 
 # Server database: password hashes, session tokens and the agent key
 backend/history.db
+backend/history.db.updates*
 backend/history.db-*
 # The database a restore replaced, and its scratch space (scripts/restore.sh)
 backend/history.db.before-restore-*

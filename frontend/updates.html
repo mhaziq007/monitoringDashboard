@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0d">
+<script src="js/theme-boot.js"></script>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<!-- Add to home screen. use-credentials: behind a sign-in proxy (Authelia) the
+     manifest is fetched with the proxy's cookie, as the pages are. -->
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<meta name="apple-mobile-web-app-title" content="Wyrmwatch">
+<title>Updates · Wyrmwatch</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/components.css">
+<link rel="stylesheet" href="css/updates.css">
+</head>
+<body>
+
+<header class="topbar">
+    <div class="topbar__inner shell">
+        <div class="topbar__right">
+            <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
+                <i class="fa-solid fa-circle-half-stroke"></i>
+            </button>
+            <div class="link-state" id="link-state" data-state="idle">
+                <span class="link-state__dot"></span><span class="link-state__label">Connecting</span>
+            </div>
+            <button class="icon-btn" id="account-btn" type="button" title="Account" aria-label="Account">
+                <i class="fa-solid fa-user-gear"></i>
+            </button>
+            <button class="icon-btn icon-btn--danger" id="logout-btn" type="button" title="Sign out" aria-label="Sign out">
+                <i class="fa-solid fa-right-from-bracket"></i>
+            </button>
+        </div>
+    </div>
+</header>
+
+<main class="shell monitoring updates">
+    <div class="page-head">
+        <div>
+            <h1 class="page-head__title">Software updates</h1>
+            <p class="page-head__sub">Dashboard and agent releases from each machine's Git origin</p>
+        </div>
+        <button class="btn" id="check-all" disabled><i class="fa-solid fa-rotate"></i> Check all</button>
+    </div>
+    <p id="feedback" role="status">Loading update workers...</p>
+    <div id="management" hidden>
+        <section>
+            <h2>Dashboard server</h2>
+            <p id="running"></p>
+            <div id="server"></div>
+        </section>
+        <section>
+            <div class="update-head">
+                <h2>Agents</h2>
+                <button class="btn" id="selected" disabled>Update selected</button>
+                <button class="btn" id="install-all" disabled>Update all agents</button>
+            </div>
+            <p>One machine at a time. The queue stops if an install fails.</p>
+            <div id="agents"></div>
+            <p id="unmanaged"></p>
+        </section>
+        <details>
+            <summary>Register a worker</summary>
+            <p>Run one worker per checkout. Use the exact device hostname. For a shared server and agent checkout choose Both.</p>
+            <form id="register">
+                <input class="input" name="name" aria-label="Hostname" placeholder="Hostname" required maxlength="63">
+                <select name="role" aria-label="Services">
+                    <option value="agent">Agent</option><option value="server">Server</option><option value="both">Both</option>
+                </select>
+                <button class="btn" type="submit">Create worker token</button>
+            </form>
+            <div id="secret" hidden>
+                <p>Save this token now. Follow docs/REMOTE_UPDATES.md to install the worker. The token is shown only once.</p>
+                <input aria-label="Worker token" readonly><button class="btn" id="dismiss">Clear</button>
+            </div>
+        </details>
+        <section>
+            <h2>Recent activity</h2>
+            <div id="activity"></div>
+        </section>
+    </div>
+</main>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- Sign in / first-run registration -->
+<div class="auth" id="auth">
+    <div class="auth__card">
+        <div class="auth__mark"><i class="fa-solid fa-dragon"></i></div>
+        <h1 class="auth__title" id="auth-title">Sign in</h1>
+        <p class="auth__sub" id="auth-sub">Enter your credentials to reach the lab monitor.</p>
+        <form class="auth__form" id="auth-form">
+            <div class="field">
+                <label for="auth-username">Username</label>
+                <input type="text" id="auth-username" autocomplete="username" required placeholder="admin">
+            </div>
+            <div class="field">
+                <label for="auth-password">Password</label>
+                <input type="password" id="auth-password" autocomplete="current-password" required placeholder="••••••••">
+            </div>
+            <p class="auth__error" id="auth-error"></p>
+            <button type="submit" class="btn" id="auth-submit">
+                <span>Sign in</span><i class="fa-solid fa-arrow-right"></i>
+            </button>
+        </form>
+    </div>
+</div>
+
+<script type="module" src="js/updates.js"></script>
+</body>
+</html>

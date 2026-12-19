@@ -1,0 +1,59 @@
+.updates { padding-bottom: 64px; }
+.updates .btn { width: auto; padding: 0 14px; height: 36px; font-size: var(--t-13); }
+.updates .btn:disabled { opacity: .45; cursor: not-allowed; }
+.updates section, .updates details {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: clamp(14px, 2vw, 24px);
+    margin-top: 18px;
+}
+.updates h2 { font-size: 17px; margin-right: auto; }
+.updates p, .updates small, .update-log time { color: var(--fg-subtle); }
+.updates p:not(:empty) { margin: 6px 0 12px; font-size: var(--t-13); }
+.updates summary { font-weight: 600; cursor: pointer; }
+.updates form, .update-head, .identity, .update-actions, #secret {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.updates input:not([type=checkbox]), .updates select {
+    min-width: 0;
+    padding: 8px 12px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background: var(--surface-inset);
+    color: var(--fg);
+}
+#secret[hidden] { display: none; }
+#secret p { width: 100%; }
+#secret input { flex: 1; font-family: monospace; }
+.worker, .update-log {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) 1fr 1fr 1.3fr auto;
+    align-items: center;
+    gap: 12px;
+    font-size: var(--t-13);
+    border-top: 1px solid var(--border-subtle);
+    padding: 14px 0;
+    overflow-wrap: anywhere;
+}
+.worker:last-child { padding-bottom: 0; }
+.identity { flex-wrap: nowrap; }
+.identity input { accent-color: var(--accent); }
+.worker small { display: block; font-size: var(--t-11); }
+.update-log { grid-template-columns: 1.2fr 1.6fr .8fr 2fr; }
+#activity { margin-top: 12px; }
+.update-state { color: var(--accent-hover); font-weight: 550; }
+.update-state:is([data-state="Current"], [data-state="done"]) { color: var(--ok); }
+.update-state:is([data-state="Offline"], [data-state="cancelled"]) { color: var(--fg-subtle); }
+.update-state[data-state="failed"] { color: var(--crit); }
+@media (max-width: 1140px) {
+    .worker, .update-log { grid-template-columns: 1fr 1fr; }
+    .identity, .update-actions, .update-log span:last-child { grid-column: 1 / -1; }
+}
+@media (max-width: 620px) {
+    .updates .page-head { flex-wrap: wrap; gap: 12px; }
+    .update-head h2 { width: 100%; }
+}
