@@ -1,6 +1,7 @@
 """No system services or network hosts are touched in these tests."""
 import importlib.util
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -103,6 +104,73 @@ def test_server_not_delivered_to_agent(client, monkeypatch):
     job = api_updater.take("one")
     assert job["role"] == "both"
     assert finish(client, "one", job).json()["server"] == OLD
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_manual_upgrade_invalidates_old_check(client, legacy):
+    report(client, "one")
+    report(client, "two")
+    queue(client, {"one": "", "two": ""}, "latest").raise_for_status()
+    checking = report(client, "one")
+    if legacy:
+        with api_updater.store() as db:
+            db.execute("UPDATE jobs SET check_revision=NULL WHERE id=?", (checking["job"],))
+    assert report(client, "one") is None
+    finish(client, "two", report(client, "two")).raise_for_status()
+    assert report(client, "one", NEW) is None
+    assert finish(client, "one", checking).status_code == 403
+    assert report(client, "two")["action"] == "install"
+    jobs = [j for j in client.get(URL).json()["jobs"] if j["name"] == "one"]
+    assert len(jobs) == 2 and all(j["state"] == "cancelled" for j in jobs)
+    queue(client, {"one": ""}, "check").raise_for_status()
+    assert report(client, "one", NEW)["action"] == "check"
+
+
+def test_legacy_db_migration_and_already_installed_target(client):
+    with sqlite3.connect(str(main.DB_PATH) + ".updates") as db:
+        db.execute("""CREATE TABLE jobs(id INTEGER PRIMARY KEY, name TEXT, action TEXT, actor TEXT,
+                   created REAL, changed REAL, state TEXT, tag TEXT, target TEXT, detail TEXT DEFAULT '')""")
+    report(client, "one")
+    queue(client, {"one": ""}, "latest").raise_for_status()
+    finish(client, "one", report(client, "one")).raise_for_status()
+    assert report(client, "one", NEW) is None
+    jobs = client.get(URL).json()["jobs"]
+    assert jobs[0]["state"] == "cancelled" and jobs[0]["detail"] == "Release already installed"
+    assert jobs[1]["check_revision"] == OLD
+
+
+def test_live_install_survives_revision_change(client):
+    report(client, "one")
+    queue(client, {"one": ""}, "latest").raise_for_status()
+    finish(client, "one", report(client, "one")).raise_for_status()
+    install = report(client, "one")
+    finish(client, "one", install, "restarting").raise_for_status()
+    assert report(client, "one", NEW) is None
+    finish(client, "one", install, revision=NEW).raise_for_status()
+
+
+def test_git_failure_still_reports(monkeypatch, tmp_path):
+    import io
+    import json
+    calls = []
+    callbacks = []
+
+    def denied(*args):
+        calls.append(args)
+        raise subprocess.CalledProcessError(128, args, stderr="fatal: detected dubious ownership in repository")
+
+    def respond(self, req, timeout):
+        callbacks.append(json.loads(req.data))
+        return io.BytesIO(b"{}")
+
+    monkeypatch.setattr(worker, "run", denied)
+    monkeypatch.setattr(worker, "trusted_signers", lambda: tmp_path / "signers")
+    monkeypatch.setattr("urllib.request.OpenerDirector.open", respond)
+    worker.once(dict(name="kraken", token="test", url="https://example.invalid", action="check",
+                     job=1, role="agent", revision=OLD))
+    assert len(calls) == len(callbacks) == 1
+    assert callbacks[0]["state"] == "failed" and callbacks[0]["revision"] == OLD
+    assert "ownership" in callbacks[0]["detail"]
 
 
 def test_transport(tmp_path):

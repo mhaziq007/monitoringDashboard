@@ -56,7 +56,7 @@ def dispatch(url, job, receipt=None):
     # The dashboard can select a release. It cannot supply a program, URL or service.
     command = {key: job.get(key) for key in ("action", "job", "target", "tag")}
     command.update(role="agent", name=socket.gethostname(), url=url.removesuffix("/api/report"),
-                   token=token, authenticated=bool(receipt))
+                   token=token, authenticated=bool(receipt), revision=revision())
 
     def execute():
         try:

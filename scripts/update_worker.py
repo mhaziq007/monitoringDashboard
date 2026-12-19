@@ -13,6 +13,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "agent"))
 import update_auth  # noqa: E402
+import software_updates  # noqa: E402
 TAG = re.compile(r"v([0-9]{1,8})\.([0-9]{1,8})\.([0-9]{1,8})")
 SHA = re.compile("[0-9a-f]{40}")
 TASK = "HomeLab Dashboard Agent"
@@ -35,9 +36,16 @@ def run(*args):
 
 
 def git(*args):
-    if os.name == "posix" and os.getuid() == 0 and ROOT.stat().st_uid != 0:
-        return run("sudo", "-n", "-u", "#" + str(ROOT.stat().st_uid), "--", "git", *args)
-    return run("git", *args)
+    try:
+        if os.name == "posix" and os.getuid() == 0 and ROOT.stat().st_uid != 0:
+            return run("sudo", "-n", "-u", "#" + str(ROOT.stat().st_uid), "--", "git", *args)
+        return run("git", *args)
+    except subprocess.CalledProcessError as exc:
+        if "dubious ownership" in (exc.stderr or "").lower():
+            raise Blocked("Git rejected checkout ownership. Run the agent as the checkout owner.") from None
+        if args[0] in ("ls-remote", "fetch"):
+            raise Blocked("Git origin unavailable. Check noninteractive access for the service account.") from None
+        raise
 
 
 def clean():
@@ -122,14 +130,20 @@ class Worker:
         ):
             raise Blocked("Unsupported service role")
         self.token = config["token"]
+        self.running_revision = config.get("revision")
         self.signers = Path(config["signers"]).resolve()
         if ROOT in self.signers.parents and self.signers != ROOT / "scripts/release_signers":
             raise Blocked("Keep trusted signers outside the checkout")
         self.http = build_opener(NoRedirect)
 
     def poll(self, **fields):
+        if fields.get("state") == "failed":
+            # A Git failure must not require another successful Git invocation to report.
+            revision = self.running_revision or software_updates.revision()
+        else:
+            revision = git("rev-parse", "HEAD")
         data = dict(name=self.name, role=self.role, platform=platform.system(),
-                    revision=git("rev-parse", "HEAD"), **fields)
+                    revision=revision, **fields)
         payload = json.dumps(data).encode()
         if self.authenticated:
             body, _ = update_auth.post(self.url + update_auth.PROGRESS, update_auth.PROGRESS,
