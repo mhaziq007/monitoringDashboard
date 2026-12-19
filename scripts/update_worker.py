@@ -1,5 +1,5 @@
-"""Independent, opt-in release worker. See docs/REMOTE_UPDATES.md."""
-import argparse
+"""One release job started by an agent or the dashboard. See docs/REMOTE_UPDATES.md."""
+import sys
 import json
 import os
 from pathlib import Path
@@ -33,6 +33,8 @@ def run(*args):
 
 
 def git(*args):
+    if os.name == "posix" and os.getuid() == 0 and ROOT.stat().st_uid != 0:
+        return run("sudo", "-n", "-u", "#" + str(ROOT.stat().st_uid), "--", "git", *args)
     return run("git", *args)
 
 
@@ -86,8 +88,19 @@ def restart(role):
         return
     for service in (["homelab-dashboard"] if role != "agent" else []) + (
             ["homelab-agent"] if role != "server" else []):
-        run("sudo", "-n", "/usr/bin/systemctl", "restart", service + ".service")
+        prefix = () if os.name == "posix" and os.getuid() == 0 else ("sudo", "-n")
+        run(*prefix, "/usr/bin/systemctl", "restart", service + ".service")
         run("/usr/bin/systemctl", "is-active", "--quiet", service + ".service")
+
+
+def check_permission(role):
+    if platform.system() == "Linux" and os.getuid() != 0:
+        names = {"server": ["dashboard"], "both": ["dashboard", "agent"], "agent": ["agent"]}
+        for service in names[role]:
+            try:
+                run("sudo", "-n", "-l", "/usr/bin/systemctl", "restart", "homelab-" + service + ".service")
+            except (OSError, subprocess.CalledProcessError):
+                raise Blocked("Grant service restart permission before installing") from None
 
 
 class Worker:
@@ -105,7 +118,7 @@ class Worker:
         ):
             raise Blocked("Unsupported service role")
         self.token = config["token"]
-        self.signers = Path(config["signers"]).resolve(strict=True)
+        self.signers = Path(config["signers"]).resolve()
         if ROOT in self.signers.parents:
             raise Blocked("Keep trusted signers outside the checkout")
         self.http = build_opener(NoRedirect)
@@ -113,7 +126,7 @@ class Worker:
     def poll(self, **fields):
         data = dict(name=self.name, role=self.role, platform=platform.system(),
                     revision=git("rev-parse", "HEAD"), **fields)
-        request = Request(self.url + "/api/updater/poll", data=json.dumps(data).encode(),
+        request = Request(self.url + "/api/updater/progress", data=json.dumps(data).encode(),
                           headers={"Content-Type": "application/json", "X-Update-Token": self.token})
         with self.http.open(request, timeout=8) as response:
             return json.load(response)
@@ -128,7 +141,8 @@ class Worker:
                 continue
             server = self.role == "agent" or result.get("server") == revision
             age = result.get("agent_age", float("inf"))
-            agent = self.role == "server" or 0 <= age < min(15, time.monotonic() - start)
+            agent = self.role == "server" or (0 <= age < min(15, time.monotonic() - start)
+                    and result.get("agent_revision") == revision)
             if server and agent and time.monotonic() - start >= 8:
                 return True
         return False
@@ -137,6 +151,8 @@ class Worker:
         job = command["job"]
         clean()
         before = git("rev-parse", "HEAD")
+        if not self.signers.is_file():
+            raise Blocked("Install the trusted public release signer during the initial upgrade")
         tag, target = release(self.signers)
         if command["action"] == "check":
             return dict(job=job, state="done", tag=tag, candidate=target,
@@ -151,6 +167,7 @@ class Worker:
             paths.append("agent/requirements.txt")
         if git("diff", "--name-only", before, target, "--", *paths):
             raise Blocked("Dependencies changed. Update manually on this host.")
+        check_permission(self.role)
         if not self.poll(job=job, state="restarting", detail="Applying " + tag).get("accepted"):
             raise Blocked("Job is no longer active")
         clean()
@@ -175,32 +192,52 @@ class Worker:
                           else "Recovery unconfirmed. Inspect this host.")) from None
         return dict(job=job, state="done", detail=tag + " installed and healthy")
 
-    def serve(self):
-        pending = None
-        while True:
-            try:
-                if pending:
-                    self.poll(**pending)
-                    pending = None
-                else:
-                    command = self.poll()
-                    if command.get("job"):
-                        try:
-                            pending = self.execute(command)
-                        except Exception as exc:
-                            detail = str(exc) if isinstance(exc, Blocked) else (
-                                "Worker error: " + type(exc).__name__ + ". Check Git access and service permissions.")
-                            pending = dict(job=command["job"], state="failed", detail=detail)
-                        continue
-            except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                print("Worker unavailable:", type(exc).__name__, flush=True)
-            time.sleep(10)
+
+def trusted_signers():
+    explicit = os.getenv("HOMELAB_UPDATE_SIGNERS")
+    if explicit:
+        return explicit
+    default = Path.home() / ".config/wyrmwatch/allowed_signers"
+    if default.exists():
+        return default
+    if os.name == "nt":
+        return Path(os.environ["ProgramData"]) / "Wyrmwatch/allowed_signers"
+    return Path("/etc/wyrmwatch/allowed_signers")
+
+
+def transient(command):
+    """An install must outlive systemctl restarting the calling service."""
+    env = dict(os.environ)
+    args = ["systemd-run", "--quiet", "--collect", "--pipe", "--wait"]
+    if os.getuid() != 0:
+        args.append("--user")
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    if os.getenv("HOMELAB_UPDATE_SIGNERS"):
+        args.append("--setenv=HOMELAB_UPDATE_SIGNERS")
+    subprocess.run([*args, sys.executable, str(Path(__file__).resolve()), "--once"],
+                   input=json.dumps(command), text=True, env=env, check=True)
+
+
+def once(command):
+    helper = Worker(dict(command, signers=trusted_signers()))
+    try:
+        if command["action"] == "install" and platform.system() == "Linux" and "--once" not in sys.argv:
+            transient(command)
+            return
+        result = helper.execute(command)
+    except Exception as exc:
+        detail = str(exc) if isinstance(exc, Blocked) else (
+            "Update error: " + type(exc).__name__ + ". Check Git access and restart permissions.")
+        result = dict(job=command["job"], state="failed", detail=detail)
+    for attempt in range(6):
+        try:
+            helper.poll(**result)
+            return
+        except (ValueError, OSError):
+            if attempt == 5:
+                raise
+            time.sleep(5)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("config", type=Path)
-    config = parser.parse_args().config.resolve(strict=True)
-    if ROOT in config.parents:
-        parser.error("Keep the worker configuration outside the checkout")
-    Worker(json.loads(config.read_text(encoding="utf-8-sig"))).serve()
+    once(json.load(sys.stdin))

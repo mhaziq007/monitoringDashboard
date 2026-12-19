@@ -113,6 +113,7 @@ After=network.target
 Type=simple
 User=$RUN_USER
 WorkingDirectory=$BACKEND_DIR
+Environment=HOMELAB_UPDATE_PORT=$PORT
 ExecStart=$VENV_DIR/bin/uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips $TRUSTED_PROXY --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=5

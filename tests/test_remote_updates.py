@@ -30,18 +30,18 @@ def client(tmp_path, monkeypatch):
     return c
 
 
-def register(client, name):
-    key = client.post(URL + "/workers", json={"name": name, "role": "agent"}).json()["token"]
-    assert key not in client.get(URL).text
+def report(client, name, revision=OLD, secure=True):
+    data = dict(hostname=name, software_update=dict(platform="Linux", revision=revision, secure=secure))
+    response = client.post("/api/report", json=data, headers={"X-Agent-Key": main.get_agent_auth_key()})
+    response.raise_for_status()
+    return response.json().get("software_update")
 
-    def poll(**fields):
-        data = dict(name=name, role="agent", platform="Linux", revision=OLD)
-        data.update(fields)
-        response = client.post(URL + "/poll", headers={"X-Update-Token": key}, json=data)
-        response.raise_for_status()
-        return response.json()
-    assert poll() == {}
-    return poll
+
+def finish(client, name, command, state="done", revision=OLD):
+    data = dict(name=name, revision=revision, job=command["job"], state=state)
+    if command["action"] == "check" and state == "done":
+        data.update(tag="v1.2.3", candidate=NEW)
+    return client.post(URL + "/progress", headers={"X-Update-Token": command["token"]}, json=data)
 
 
 def queue(c, targets, action="install"):
@@ -50,50 +50,59 @@ def queue(c, targets, action="install"):
 
 def test_access(client, monkeypatch):
     assert TestClient(main.app).get(URL).status_code == 401
-    assert client.post(URL + "/poll", json=dict(name="one", role="agent",
-                       platform="Linux", revision=OLD)).status_code == 403
     monkeypatch.setattr(main, "user_role", lambda _: "viewer")
     assert client.get(URL).status_code == 403
     assert queue(client, {"one": NEW}).status_code == 403
-    assert client.post(URL + "/workers", json=dict(name="one", role="agent")).status_code == 403
 
 
-def test_rolling_queue(client):
-    one, two = register(client, "one"), register(client, "two")
+def test_discovery_and_transport(client):
+    report(client, "one", secure=False)
+    targets = {w["name"]: w for w in client.get(URL).json()["targets"]}
+    assert targets["one"]["reason"] == "HTTPS required"
+    assert targets["two"]["reason"] == "Upgrade agent once"
+    assert queue(client, {"one": ""}, "check").status_code == 409
+    assert client.post(URL + "/workers", json={}).status_code in (404, 405)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_rolling_queue(client, fails):
+    for host in ("one", "two"):
+        assert report(client, host) is None
     assert queue(client, {"one": NEW}).status_code == 409
     queue(client, {"one": "", "two": ""}, "check").raise_for_status()
-    for poll in (one, two):
-        check = poll()
-        assert poll() == {}  # no duplicate delivery
-        poll(job=check["job"], state="done", tag="v1.2.3", candidate=NEW)
+    for host in ("one", "two"):
+        check = report(client, host)
+        assert report(client, host) is None
+        assert check["token"] not in client.get(URL).text
+        assert finish(client, "wrong", check).status_code == 403
+        finish(client, host, check).raise_for_status()
+        assert finish(client, host, check).status_code == 403
     assert queue(client, {"one": NEW, "two": OLD}).status_code == 409
     queue(client, {"one": NEW, "two": NEW}).raise_for_status()
-    assert two() == {}
-    first = one()
+    assert report(client, "two") is None
+    first = report(client, "one")
     assert first["target"] == NEW
     assert queue(client, {"one": NEW}).status_code == 409
-    assert two(job=first["job"], state="failed") == {"accepted": False}
-    one(job=first["job"], state="restarting")
-    assert two() == {}
-    one(job=first["job"], state="done", revision=NEW)
-    assert two()["action"] == "install"
-    data = client.get(URL).json()
-    assert not data["unmanaged"]
-    assert not data["workers"][0]["available"]
+    finish(client, "one", first, "restarting").raise_for_status()
+    assert report(client, "two") is None
+    if fails:
+        finish(client, "one", first, "failed").raise_for_status()
+        assert report(client, "two") is None
+        assert client.get(URL).json()["jobs"][0]["state"] == "cancelled"
+    else:
+        finish(client, "one", first, revision=NEW).raise_for_status()
+        assert report(client, "two")["action"] == "install"
 
 
-def test_failure_stops_queue(client):
-    one, two = register(client, "one"), register(client, "two")
-    queue(client, {"one": "", "two": ""}, "check").raise_for_status()
-    for poll in (one, two):
-        poll(job=poll()["job"], state="done", tag="v1.0.0", candidate=NEW)
-    queue(client, {"one": NEW, "two": NEW}).raise_for_status()
-    one(job=one()["job"], state="failed")
-    assert two() == {}
-    assert client.get(URL).json()["jobs"][0]["state"] == "cancelled"
-    client.delete(URL + "/workers/one").raise_for_status()
-    with api_updater.store() as db:
-        assert not db.execute("SELECT 1 FROM workers WHERE name='one'").fetchone()
+def test_server_not_delivered_to_agent(client, monkeypatch):
+    monkeypatch.setattr(api_updater, "SERVER", "one")
+    monkeypatch.setattr(main, "RUNNING_COMMIT", OLD)
+    monkeypatch.setattr(api_updater, "dispatch_server", lambda: None)
+    queue(client, {"one": ""}, "check").raise_for_status()
+    assert report(client, "one") is None
+    job = api_updater.take("one")
+    assert job["role"] == "both"
+    assert finish(client, "one", job).json()["server"] == OLD
 
 
 def test_transport(tmp_path):
@@ -138,6 +147,7 @@ def test_signed_install_and_recovery(repo, monkeypatch, healthy):
     monkeypatch.setattr(w, "poll", lambda **kwargs: {"accepted": True})
     monkeypatch.setattr(w, "healthy", lambda job, rev, state: healthy or rev == base)
     calls = []
+    monkeypatch.setattr(worker, "check_permission", lambda role: None)
     monkeypatch.setattr(worker, "restart", calls.append)
     result = w.execute(dict(job=1, action="check"))
     assert result["candidate"] == tip
@@ -169,25 +179,6 @@ def test_unsigned_and_dirty(repo):
         worker.clean()
 
 
-def test_server_registration_and_health(client, monkeypatch):
-    monkeypatch.setattr(main, "RUNNING_COMMIT", NEW)
-    monkeypatch.setattr(main, "devices", {"one": {"last_seen": api_updater.time.time()}})
-    reg = dict(name="one", role="both")
-    key = client.post(URL + "/workers", json=reg).json()["token"]
-    assert client.post(URL + "/workers", json=dict(name="two", role="server")).status_code == 409
-    headers = {"X-Update-Token": key}
-    data = dict(**reg, platform="Linux", revision=OLD)
-    assert client.post(URL + "/poll", headers=headers, json=dict(data, name="two")).status_code == 403
-    client.post(URL + "/poll", headers=headers, json=data).raise_for_status()
-    queue(client, {"one": ""}, "check").raise_for_status()
-    job = client.post(URL + "/poll", headers=headers, json=data).json()["job"]
-    result = client.post(URL + "/poll", headers=headers, json=dict(
-        data, job=job, state="done", candidate=NEW, tag="v2.0.0")).json()
-    assert result["server"] == NEW and result["agent_age"] < 10
-    client.delete(URL + "/workers/one").raise_for_status()
-    assert client.post(URL + "/poll", headers=headers, json=data).status_code == 403
-
-
 def test_restart_targets(monkeypatch):
     calls = []
     monkeypatch.setattr(worker, "run", lambda *args: calls.append(args))
@@ -197,3 +188,60 @@ def test_restart_targets(monkeypatch):
     monkeypatch.setattr(worker.platform, "system", lambda: "Windows")
     worker.restart("agent")
     assert [c[1] for c in calls if c[0] == "schtasks.exe"] == ["/End", "/Run"]
+
+
+def test_report_to_signed_check(client, repo, monkeypatch):
+    """Run the real report and signed check with in-process HTTP and a temporary origin."""
+    import io
+    import json
+    import threading
+    import agent
+    import software_updates
+
+    allowed, base, tip = repo
+    host = "one"
+    monkeypatch.setattr(agent, "SERVER_URL", "https://dashboard.test/api/report")
+    monkeypatch.setattr(agent, "AGENT_KEY", main.get_agent_auth_key())
+    monkeypatch.setattr(software_updates.socket, "gethostname", lambda: host)
+    monkeypatch.setattr(software_updates, "revision", lambda: base)
+    monkeypatch.setenv("HOMELAB_UPDATE_SIGNERS", str(allowed))
+
+    class Reply(io.BytesIO):
+        def geturl(self):
+            return agent.SERVER_URL
+
+    def respond(req, timeout):
+        response = client.post("/api/report", json=json.loads(req.data),
+                               headers={"X-Agent-Key": req.get_header("X-agent-key")})
+        response.raise_for_status()
+        return Reply(response.content)
+
+    def progress(helper, **fields):
+        payload = dict(fields, name=helper.name, revision=worker.git("rev-parse", "HEAD"))
+        result = client.post(URL + "/progress", json=payload, headers={"X-Update-Token": helper.token})
+        result.raise_for_status()
+        return result.json()
+
+    done = threading.Event()
+    original_run = subprocess.run
+
+    def launch(args, **kwargs):
+        if len(args) == 2 and args[1] == str(software_updates.HELPER):
+            command = json.loads(kwargs["input"])
+            assert command["role"] == "agent" and command["url"] == "https://dashboard.test"
+            worker.once(command)
+            done.set()
+            return
+        return original_run(args, **kwargs)
+
+    monkeypatch.setattr(agent.urllib.request, "urlopen", respond)
+    monkeypatch.setattr(worker.Worker, "poll", progress)
+    monkeypatch.setattr(subprocess, "run", launch)
+    assert agent.send_metrics({"hostname": host})
+    queue(client, {host: ""}, "check").raise_for_status()
+    assert agent.send_metrics({"hostname": host})
+    assert done.wait(20)
+    data = client.get(URL).json()
+    assert data["jobs"][0]["state"] == "done"
+    assert next(t for t in data["targets"] if t["name"] == host)["candidate"] == tip
+    assert worker.git("rev-parse", "HEAD") == base

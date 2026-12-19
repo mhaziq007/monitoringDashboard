@@ -54,7 +54,7 @@
         </div>
         <button class="btn" id="check-all" disabled><i class="fa-solid fa-rotate"></i> Check all</button>
     </div>
-    <p id="feedback" role="status">Loading update workers...</p>
+    <p id="feedback" role="status">Loading devices...</p>
     <div id="management" hidden>
         <section>
             <h2>Dashboard server</h2>
@@ -69,23 +69,9 @@
             </div>
             <p>One machine at a time. The queue stops if an install fails.</p>
             <div id="agents"></div>
-            <p id="unmanaged"></p>
+            <p id="upgrade-help" hidden>Older agents need one manual upgrade. Once restarted, they appear here automatically.</p>
         </section>
-        <details>
-            <summary>Register a worker</summary>
-            <p>Run one worker per checkout. Use the exact device hostname. For a shared server and agent checkout choose Both.</p>
-            <form id="register">
-                <input class="input" name="name" aria-label="Hostname" placeholder="Hostname" required maxlength="63">
-                <select name="role" aria-label="Services">
-                    <option value="agent">Agent</option><option value="server">Server</option><option value="both">Both</option>
-                </select>
-                <button class="btn" type="submit">Create worker token</button>
-            </form>
-            <div id="secret" hidden>
-                <p>Save this token now. Follow docs/REMOTE_UPDATES.md to install the worker. The token is shown only once.</p>
-                <input aria-label="Worker token" readonly><button class="btn" id="dismiss">Clear</button>
-            </div>
-        </details>
+
         <section>
             <h2>Recent activity</h2>
             <div id="activity"></div>
