@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link is-active" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,14 +45,17 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell monitoring monitor-services">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Services</h1>
-            <p class="page-head__sub">Reachability of each self-hosted app, probed from the dashboard server.</p>
+            <p class="page-head__sub">Availability and response times for self-hosted apps.</p>
         </div>
+        <label class="device-search">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input type="search" id="service-search" placeholder="Find service or category" aria-label="Search services and check-ins">
+        </label>
     </div>
-
     <div class="fleet">
         <div class="stat">
             <span class="stat__label eyebrow"><i class="fa-solid fa-layer-group"></i>Tracked</span>
@@ -85,7 +70,7 @@
         <div class="stat" id="stat-down-card">
             <span class="stat__label eyebrow"><i class="fa-solid fa-circle-xmark"></i>Down</span>
             <div class="stat__value" id="stat-down">0</div>
-            <div class="stat__foot" id="stat-down-foot">Nothing down</div>
+            <div class="stat__foot" id="stat-down-foot">Checking services…</div>
         </div>
         <div class="stat">
             <span class="stat__label eyebrow"><i class="fa-solid fa-stopwatch"></i>Avg latency</span>
@@ -97,7 +82,7 @@
     <!-- One range selector scopes the uptime bar on every service. -->
     <div class="section-head">
         <div>
-            <h2 class="section-head__title">Uptime</h2>
+            <h2 class="section-head__title"><i class="fa-solid fa-chart-line" aria-hidden="true"></i>Uptime</h2>
             <p class="section-head__sub" id="uptime-sub">Last 24 hours</p>
         </div>
         <div class="section-head__tools">
@@ -115,6 +100,7 @@
         </div>
     </div>
 
+    <p class="alert-empty" role="status" id="service-none" hidden>No matching services or check-ins.</p>
     <div class="board" id="service-groups"></div>
 
     <div class="empty" id="service-empty" hidden>

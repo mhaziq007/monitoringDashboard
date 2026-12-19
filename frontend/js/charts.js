@@ -139,6 +139,15 @@ export function createTrendChart(canvas, tip, opts) {
     let points = [];
     let range = '6h';
     let hoverIndex = -1;
+    const summary = canvas.closest('.overview .panel.trend') ? document.createElement('div') : null;
+    if (summary) {
+        summary.className = 'trend-summary';
+        canvas.parentElement.after(summary);
+    }
+    canvas.tabIndex = 0;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', series.map((s) => s.label).join(' and ') + ' history. Use arrow keys to inspect readings.');
+    tip.setAttribute('role', 'status');
     let peak = 1;
     // Its own copy: the left gutter widens to fit this chart's widest label.
     const PAD = { ...BASE_PAD };
@@ -190,18 +199,20 @@ export function createTrendChart(canvas, tip, opts) {
 
         const values = points.flatMap((p) => series.map((s) => valueOf(p, s))).filter((v) => v !== null);
         if (points.length < 2 || !values.length) {
-            ctx.fillStyle = cssVar('--fg-faint');
+            ctx.fillStyle = cssVar('--fg-muted');
             ctx.font = `500 13px ${cssVar('--font-ui') || 'Inter, sans-serif'}`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('Accumulating telemetry…', width / 2, height / 2);
+            ctx.fillText('Waiting for readings', width / 2, height / 2, width - 8);
             return;
         }
 
         peak = Math.min(max, Math.max(minPeak, ...values) * 1.12) || 1;
         // Wide enough for the longest axis label ("131.3M" did not fit 38 px).
         ctx.font = axisFont();
-        const widest = Math.max(...[0, 1, 2, 3].map((i) => ctx.measureText(axis((peak / 3) * i)).width));
+        const intervals = height < 95 ? 2 : height < 150 ? 3 : 4;
+        const levels = Array.from({ length: intervals + 1 }, (_, i) => peak * i / intervals);
+        const widest = Math.max(...levels.map((level) => ctx.measureText(axis(level)).width));
         PAD.left = Math.max(BASE_PAD.left, Math.ceil(widest) + 12);
         const g = geometry();
         const { xAt } = g;
@@ -210,14 +221,15 @@ export function createTrendChart(canvas, tip, opts) {
 
         // Horizontal grid with value labels on the left gutter.
         ctx.strokeStyle = cssVar('--border');
-        ctx.fillStyle = cssVar('--fg-faint');
+        ctx.fillStyle = cssVar('--fg-muted');
         ctx.font = axisFont();
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         ctx.lineWidth = 1;
 
-        for (let i = 0; i <= 3; i++) {
-            const value = (peak / 3) * i;
+        ctx.save();
+        for (const value of levels) {
+            ctx.setLineDash(value ? [3, 4] : []);
             const y = Math.round(yAt(value)) + 0.5;
             ctx.beginPath();
             ctx.moveTo(PAD.left, y);
@@ -225,6 +237,8 @@ export function createTrendChart(canvas, tip, opts) {
             ctx.stroke();
             ctx.fillText(axis(value), PAD.left - 8, y);
         }
+
+        ctx.restore();
 
         for (const s of series) {
             const color = cssVar(s.color);
@@ -242,7 +256,7 @@ export function createTrendChart(canvas, tip, opts) {
                 // series muddy each other.
                 if (series.length === 1) {
                     const gradient = ctx.createLinearGradient(0, PAD.top, 0, baseline);
-                    gradient.addColorStop(0, withAlpha(color, 0.2));
+                    gradient.addColorStop(0, withAlpha(color, 0.32));
                     gradient.addColorStop(1, withAlpha(color, 0));
                     ctx.beginPath();
                     ctx.moveTo(xAt(run[0].time), baseline);
@@ -259,18 +273,21 @@ export function createTrendChart(canvas, tip, opts) {
                     else ctx.lineTo(xAt(p.time), yAt(valueOf(p, s)));
                 });
                 ctx.strokeStyle = color;
-                ctx.lineWidth = 1.75;
+                ctx.lineWidth = height < 100 ? 1.6 : 2.2;
                 ctx.lineJoin = 'round';
                 ctx.lineCap = 'round';
                 ctx.stroke();
             }
         }
 
-        // Time axis: four labels evenly spaced in time across the window.
-        ctx.fillStyle = cssVar('--fg-faint');
+        // Fit labels to the actual plot width, including small drawer charts.
+        ctx.fillStyle = cssVar('--fg-muted');
         ctx.font = axisFont();
         ctx.textBaseline = 'top';
-        const ticks = [0, 1 / 3, 2 / 3, 1];
+        const labelWidth = Math.max(...[0, .5, 1].map((f) =>
+            ctx.measureText(timeLabel(g.start + f * SPAN[range], range)).width));
+        const count = Math.max(2, Math.min(7, Math.floor(g.plotW / (labelWidth + 22))));
+        const ticks = Array.from({ length: count }, (_, i) => i / (count - 1));
         ticks.forEach((f, n) => {
             const time = g.start + f * SPAN[range];
             ctx.textAlign = n === 0 ? 'left' : n === ticks.length - 1 ? 'right' : 'center';
@@ -320,7 +337,11 @@ export function createTrendChart(canvas, tip, opts) {
         const rect = canvas.getBoundingClientRect();
         const g = geometry();
         const x = Math.max(PAD.left, Math.min(PAD.left + g.plotW, event.clientX - rect.left));
-        const index = nearest(g.timeAt(x));
+        inspect(nearest(g.timeAt(x)));
+    }
+
+    function inspect(index) {
+        const g = geometry();
 
         if (index !== hoverIndex) {
             hoverIndex = index;
@@ -337,33 +358,73 @@ export function createTrendChart(canvas, tip, opts) {
             : present.map((s) => `<i style="background:${cssVar(s.color)}"></i>${s.label} <b>${read(s)}</b>`);
         tip.innerHTML = `${rows.join('<br>') || '<b>No data</b>'}<br><span>${fullLabel(p.time, range)}</span>`;
 
-        const top = Math.max(0, ...present.map((s) => valueOf(p, s)));
-        tip.style.left = `${g.xAt(p.time)}px`;
-        tip.style.top = `${PAD.top + g.plotH - (top / peak) * g.plotH - 10}px`;
+        // Keep the readout inside the panel even at the earliest and latest sample.
+        const x = canvas.offsetLeft + g.xAt(p.time);
+        const w = tip.offsetWidth;
+        const left = x + 12 + w <= g.width ? x + 12 : x - w - 12;
+        tip.style.left = `${Math.max(0, Math.min(left, g.width - w))}px`;
+        tip.style.top = '0';
         tip.classList.add('is-visible');
     }
 
     function onLeave() {
         hoverIndex = -1;
         tip.classList.remove('is-visible');
+        tip.textContent = '';
         draw();
     }
 
-    canvas.addEventListener('mousemove', onMove);
-    canvas.addEventListener('mouseleave', onLeave);
-    window.addEventListener('resize', draw);
-    window.addEventListener('themechange', draw);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerdown', onMove);
+    canvas.addEventListener('pointerleave', (event) => {
+        if (event.pointerType !== 'touch') onLeave();
+    });
+    canvas.addEventListener('pointercancel', onLeave);
+    canvas.addEventListener('blur', onLeave);
+    canvas.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') return onLeave();
+        if (points.length < 2) return;
+        const last = points.length - 1;
+        const next = { Home: 0, End: last, ArrowLeft: hoverIndex < 0 ? last : hoverIndex - 1,
+            ArrowRight: hoverIndex + 1 }[event.key];
+        if (typeof next !== 'number') return;
+        event.preventDefault();
+        event.stopPropagation();
+        inspect(Math.max(0, Math.min(last, next)));
+    });
+    const redraw = () => {
+        draw();
+        if (hoverIndex >= 0) inspect(hoverIndex);
+    };
+    new ResizeObserver(redraw).observe(canvas);
+    window.addEventListener('themechange', redraw);
 
     return {
         setData(nextPoints, nextRange) {
+            const selected = nextRange && range !== nextRange ? null : points[hoverIndex]?.time;
             if (nextRange) range = nextRange;
             // The 6h buffer can run a few minutes past the window; drop those
             // so neither the line nor the hover reaches into the axis gutter.
             const all = nextPoints || [];
             const end = all.length ? all[all.length - 1].time : 0;
             points = all.filter((p) => p.time >= end - SPAN[range]);
-            draw();
+            if (summary) {
+                const stats = series.flatMap((s) => {
+                    const values = points.map((p) => valueOf(p, s)).filter((v) => v !== null);
+                    if (!values.length) return [];
+                    const format = s.readout || readout;
+                    const peakLabel = series.length === 1 ? 'Peak' : `${s.label} peak`;
+                    const high = [peakLabel, format(Math.max(...values))];
+                    return series.length === 1 ? [['Low', format(Math.min(...values))], high] : [high];
+                });
+                summary.hidden = !stats.length;
+                summary.innerHTML = stats.map(([label, value]) => `<span>${label} <b>${value}</b></span>`).join('');
+            }
+            if (selected != null && points.length > 1 && selected >= points[0].time) {
+                hoverIndex = nearest(selected);
+                redraw();
+            } else onLeave();
         },
-        redraw: draw,
+        redraw,
     };
 }

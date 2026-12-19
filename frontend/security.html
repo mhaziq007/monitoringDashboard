@@ -28,24 +28,6 @@
 
 <header class="topbar">
     <div class="topbar__inner shell">
-        <a class="brand" href="index.html">
-            <span class="brand__mark"><i class="fa-solid fa-dragon"></i></span>
-            <span class="brand__name">Wyrm<span>watch</span></span>
-        </a>
-
-        <nav class="nav" aria-label="Sections">
-            <a class="nav__link" href="index.html"><i class="fa-solid fa-microchip"></i><span>Devices</span></a>
-            <a class="nav__link" href="services.html"><i class="fa-solid fa-circle-nodes"></i><span>Services</span></a>
-            <a class="nav__link" href="alerts.html"><i class="fa-solid fa-bell"></i><span>Alerts</span></a>
-            <a class="nav__link" href="health.html"><i class="fa-solid fa-heart-pulse"></i><span>Health</span></a>
-            <a class="nav__link" href="network.html"><i class="fa-solid fa-network-wired"></i><span>Network</span></a>
-            <a class="nav__link" href="media.html"><i class="fa-solid fa-images"></i><span>Media</span></a>
-            <a class="nav__link" href="music.html"><i class="fa-solid fa-music"></i><span>Music</span></a>
-            <a class="nav__link" href="ai.html"><i class="fa-solid fa-brain"></i><span>AI</span></a>
-            <a class="nav__link is-active" href="security.html"><i class="fa-solid fa-shield-halved"></i><span>Security</span></a>
-            <a class="nav__link" href="settings.html" data-admin><i class="fa-solid fa-sliders"></i><span>Settings</span></a>
-        </nav>
-
         <div class="topbar__right">
             <button class="icon-btn" id="theme-btn" type="button" title="Theme" aria-label="Theme">
                 <i class="fa-solid fa-circle-half-stroke"></i>
@@ -63,17 +45,18 @@
     </div>
 </header>
 
-<main class="shell">
+<main class="shell monitoring monitor-security">
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Security</h1>
-            <p class="page-head__sub">Where you are signed in, who signed in from where, and every change to accounts, keys and alert settings.</p>
+            <p class="page-head__sub">Sessions, sign-in activity and account changes.</p>
         </div>
+        <a class="history-link" href="#audit-heading" data-admin><i class="fa-solid fa-list-check"></i> Audit log</a>
     </div>
 
     <div class="section-head">
         <div>
-            <h2 class="section-head__title">Signed-in sessions</h2>
+            <h2 class="section-head__title"><i class="fa-solid fa-desktop" aria-hidden="true"></i>Signed-in sessions</h2>
             <p class="section-head__sub" id="sessions-sub">Every browser and script signed in to your account</p>
         </div>
         <div class="section-head__tools">
@@ -93,7 +76,7 @@
     <section data-admin aria-labelledby="geo-title">
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="geo-title">Where they come from</h2>
+                <h2 class="section-head__title" id="geo-title"><i class="fa-solid fa-earth-americas" aria-hidden="true"></i>IP locations</h2>
                 <p class="section-head__sub" id="geo-sub">Located on this server; no address is sent anywhere</p>
             </div>
         </div>
@@ -142,7 +125,7 @@
     <section data-admin aria-labelledby="au-title" id="au-block" hidden>
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="au-title">Sign-ins at Authelia</h2>
+                <h2 class="section-head__title" id="au-title"><i class="fa-solid fa-key" aria-hidden="true"></i>Sign-ins at Authelia</h2>
                 <p class="section-head__sub backup__status" id="au-status">Loading…</p>
             </div>
             <div class="section-head__tools">
@@ -175,7 +158,7 @@
     <section data-admin aria-labelledby="crowdsec-title">
         <div class="section-head">
             <div>
-                <h2 class="section-head__title" id="crowdsec-title">CrowdSec</h2>
+                <h2 class="section-head__title" id="crowdsec-title"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i>CrowdSec</h2>
                 <p class="section-head__sub" id="cs-sub">Bans CrowdSec has made on this server</p>
             </div>
             <div class="section-head__tools">
@@ -285,7 +268,7 @@
             <div>
                 <div class="section-head">
                     <div>
-                        <h2 class="section-head__title">Audit log</h2>
+                        <h2 class="section-head__title" id="audit-heading"><i class="fa-solid fa-list-check" aria-hidden="true"></i>Audit log</h2>
                         <p class="section-head__sub" id="audit-sub">Newest first</p>
                     </div>
                     <div class="section-head__tools">

@@ -60,6 +60,7 @@ const lasted = (seconds) => (seconds < 60 ? 'under a minute' : uptime(seconds));
 const expanded = new Set();
 const keyOf = (alert) => `${alert.id ?? ''}:${alert.started}:${alert.title}`;
 let historyShown = 25;
+let loaded = false;
 
 /** One alert, open or closed. A note (the daily summary, a reboot) does not resolve. */
 function row(alert) {
@@ -91,7 +92,7 @@ function row(alert) {
              data-acked="${Boolean(alert.acked_at)}" data-key="${esc(key)}"${expanded.has(key) ? ' data-expanded' : ''}>
             <span class="alert-row__icon"><i class="fa-solid ${ICONS[alert.kind] || 'fa-bell'}"></i></span>
             <div class="alert-row__body">
-                <div class="alert-row__title">${esc(alert.title)}${note ? `<span class="alert-row__note">${note}</span>` : ''}</div>
+                <div class="alert-row__title" role="button" tabindex="0" aria-expanded="${expanded.has(key)}">${esc(alert.title)}${note ? `<span class="alert-row__note">${note}</span>` : ''}</div>
                 ${alert.message ? `<div class="alert-row__message">${esc(alert.message)}</div>` : ''}
                 ${outcome}
             </div>
@@ -123,7 +124,7 @@ function group(kind, alerts) {
                  data-key="${key}"${open ? ' data-expanded' : ''}>
                 <span class="alert-row__icon"><i class="fa-solid ${ICONS[kind]}"></i></span>
                 <div class="alert-row__body">
-                    <div class="alert-row__title">${GROUPS[kind](alerts.length)}</div>
+                    <div class="alert-row__title" role="button" tabindex="0" aria-expanded="${open}">${GROUPS[kind](alerts.length)}</div>
                     <div class="alert-row__message">${esc(names)}</div>
                 </div>
                 <div class="alert-row__aside">
@@ -159,18 +160,28 @@ function toggleRow(event) {
     if (expanded.has(key)) expanded.delete(key);
     else expanded.add(key);
     item.toggleAttribute('data-expanded', expanded.has(key));
+    item.querySelector('.alert-row__title').setAttribute('aria-expanded', String(expanded.has(key)));
+}
+
+function renderHistory() {
+    const query = $('history-search').value.trim().toLowerCase();
+    const matches = query ? history.filter((alert) =>
+        [alert.title, alert.message, alert.resolved_title, alert.kind, alert.severity]
+            .some((value) => value?.toLowerCase().includes(query))) : history;
+    const empty = query ? 'No matching alerts.' : 'Nothing yet. Alerts appear here once the server raises them.';
+    $('history-list').innerHTML = matches.length ? matches.slice(0, historyShown).map(row).join('')
+        : `<div class="alert-empty">${empty}</div>`;
+    const remaining = Math.max(0, matches.length - historyShown);
+    $('history-more').hidden = !remaining;
+    $('history-more').textContent = `Show ${Math.min(25, remaining)} more`;
 }
 
 function render() {
+    if (!loaded) return;
     $('active-list').innerHTML = active.length
         ? activeRows()
         : '<div class="alert-empty"><i class="fa-solid fa-circle-check"></i>All clear</div>';
-    $('history-list').innerHTML = history.length
-        ? history.slice(0, historyShown).map(row).join('')
-        : '<div class="alert-empty">Nothing yet. Alerts appear here once the server raises them.</div>';
-    const more = $('history-more');
-    more.hidden = history.length <= historyShown;
-    more.textContent = `Show ${Math.min(25, history.length - historyShown)} more`;
+    renderHistory();
 
     const crit = active.some((a) => a.severity === 'crit');
     $('stat-active').textContent = String(active.length);
@@ -207,8 +218,10 @@ function renderDelivery() {
 async function loadAlerts() {
     try {
         ({ active, history } = await getJson('/api/alerts'));
+        loaded = true;
         render();
     } catch (err) {
+        if (!loaded) $('stat-active-foot').textContent = 'Unable to load alerts';
         console.error('Alerts request failed:', err);
     }
 }
@@ -219,6 +232,7 @@ async function loadSettings() {
         settings = await getJson('/api/settings/notifications');
         renderDelivery();
     } catch (err) {
+        if (!settings) $('stat-delivery-foot').textContent = 'Unable to load channels';
         console.error('Notification settings request failed:', err);
     }
 }
@@ -252,7 +266,18 @@ async function start() {
 
     mountShell();
     $('active-list').addEventListener('click', toggleAck);
-    for (const list of ['active-list', 'history-list']) $(list).addEventListener('click', toggleRow);
+    for (const list of ['active-list', 'history-list']) {
+        $(list).addEventListener('click', toggleRow);
+        $(list).addEventListener('keydown', (event) => {
+            if (!event.target.matches('.alert-row__title') || !['Enter', ' '].includes(event.key)) return;
+            event.preventDefault();
+            toggleRow(event);
+        });
+    }
+    $('history-search').addEventListener('input', () => {
+        historyShown = 25;
+        if (loaded) renderHistory();
+    });
     $('history-more').addEventListener('click', () => {
         historyShown += 25;
         render();
@@ -264,6 +289,7 @@ async function start() {
         // Active alerts arrive on the stream; history and delivery status
         // change with them, so those are fetched again.
         alerts: (list) => {
+            loaded = true;
             active = list;
             render();
             loadAlerts();
