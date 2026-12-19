@@ -2,9 +2,9 @@
 
 Open **Settings → Software updates** as an administrator. Devices come from the existing reports. Choose **Check all**, review the proposed versions, then try one agent before using **Update selected** or **Update all agents**. The dashboard has its own confirmation because its restart briefly disconnects the browser.
 
-## One-time HTTPS setup
+## One-time setup
 
-1. Manually upgrade older agents once to a trusted checkout containing `scripts/release_signers` and restart them. Keep the existing HTTPS report URL and agent key. The VM can use the same HTTPS address when ready.
+1. Upgrade the dashboard first. Then manually upgrade older agents once and restart them. Keep the existing agent key. Use the dashboard's HTTPS address or a private HTTP address such as `http://192.168.0.107:8000/api/report` or `http://100.74.164.111:8000/api/report`. No domain or certificate is needed on a private network.
 2. Ensure the agent can read its Git origin without prompts, update a clean `main` checkout and restart its service. Use Python 3.10+ and Git with SSH signature verification support. HTTPS Git origins work without an SSH login to the dashboard.
 3. Select **Check** for the device. The next report carries the request back to the agent. Allow both `POST /api/report` and `POST /api/updater/progress` through the reverse proxy. After reviewing the release, select **Update**.
 
@@ -16,12 +16,11 @@ No worker registration, persistent update service or additional long-lived token
 
 No domain is required. Use a literal RFC 1918 address, Tailscale IPv4 address (100.64.0.0/10) or IPv6 unique local address (including Tailscale IPv6). Public IPs, ordinary DNS names, MagicDNS names, redirects and proxies are not accepted for signed HTTP. HTTPS still supports hostnames. Use HTTPS or a trusted local connection for browser administration. Signed messages authenticate the agent and dashboard but do not encrypt plain HTTP traffic.
 
-1. Upgrade the server and the target agent code first. Older agent versions send their configured key in a header, so never give them a private HTTP key.
-2. On the dashboard host, from the repository root as the dashboard service account, run `backend/.venv/bin/python backend/lan_auth.py HOSTNAME` with the exact Devices name. This creates or reads a unique secret in `~/.config/wyrmwatch/lan-keys` (override with `HOMELAB_LAN_KEYS`). Once provisioned, that hostname requires signed reports. Back up the key directory securely. Use `--rotate` to replace a compromised key, then update the agent.
-3. Transfer the result privately to that machine as the **replacement** value of `HOMELAB_AGENT_KEY`. Set `HOMELAB_SERVER_URL` to an address such as `http://192.168.0.107:8000/api/report` or `http://100.74.164.111:8000/api/report`. Linux uses `/etc/homelab-agent.env`. Windows uses the protected `agent/run-agent.cmd` launcher. Restart the agent. No separate worker or registration is needed.
-4. Verify **Signed requests** under Software updates. Keep device clocks within 90 seconds of the dashboard. Allow the report and progress endpoints through the firewall. The server must see a private, loopback or trusted HTTPS connection.
+Agents automatically sign private HTTP reports using the existing agent key. No additional setup is needed. If HTTPS ends at a reverse proxy and the dashboard sees a private HTTP connection, the dashboard requests a signed report on the next interval. Look for **Signed requests** under Software updates. Keep device clocks within 90 seconds of the dashboard.
 
-Each signed request binds its endpoint, body, timestamp and random nonce with HMAC-SHA256. SQLite records accepted proofs through their expiry, including across server restarts. Replies are bound to the exact request. A job-specific credential is derived independently at both ends and never sent over HTTP. The helper also verifies the Git release signature and pinned commit before any installation. Existing shared-key agents on plain remote HTTP can continue monitoring but cannot receive update jobs.
+All devices holding the shared key can authenticate messages for one another. Only share it among mutually trusted machines. Older HTTP agents transmit that key in clear text. Rotate it after upgrading if it may have been exposed. Existing per-device keys still take precedence for their hostnames.
+
+Each signed request binds its endpoint, body, timestamp and random nonce with HMAC-SHA256. SQLite records accepted proofs through their expiry, including across server restarts. Replies are bound to the exact request. A job-specific credential is derived independently at both ends and never sent over HTTP. The helper also verifies the Git release signature and pinned commit before any installation. Older agents sending unsigned reports on remote HTTP can continue monitoring but cannot receive update jobs.
 
 ## Service permissions
 

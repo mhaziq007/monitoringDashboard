@@ -49,18 +49,21 @@ def request(client, path, key, data):
     return response.json(), proof
 
 
-def test_report_and_callback(lab):
+@pytest.mark.parametrize("name", ["example", "shared"])
+def test_report_and_callback(lab, name):
     client, key = lab
-    data = dict(hostname="example", software_update=dict(revision="a"*40, platform="Linux", secure=True))
+    if name == "shared":
+        key = main.get_agent_auth_key()
+    data = dict(hostname=name, software_update=dict(revision="a"*40, platform="Linux", secure=True))
     request(client, wire.REPORT, key, data)
     with api_updater.store() as db:
         db.execute("""INSERT INTO jobs(name,action,state,created,changed)
-                      VALUES('example','check','queued',?,?)""", (time.time(), time.time()))
+                      VALUES(?,'check','queued',?,?)""", (name, time.time(), time.time()))
     reply, proof = request(client, wire.REPORT, key, data)
     job = reply["software_update"]
     assert "token" not in job
     token = wire.job_token(key, proof)
-    progress = dict(name="example", job=job["job"], revision="a"*40,
+    progress = dict(name=name, job=job["job"], revision="a"*40,
                     state="done", tag="v1.2.0", candidate="b"*40)
     assert client.post(wire.PROGRESS, json=progress, headers={"X-Update-Token": token}).status_code == 403
     payload = json.dumps(progress).encode()
@@ -73,7 +76,20 @@ def test_report_and_callback(lab):
     assert response.headers[wire.HEADER] == wire.reply_signature(mac_key, headers[wire.HEADER], response.content)
     assert client.post(wire.PROGRESS, content=payload, headers=headers).status_code == 403
     with api_updater.store() as db:
-        assert api_updater.target("example", db)["available"]
+        assert api_updater.target(name, db)["available"]
+
+
+def test_previous_shared_key_reports_only(lab, monkeypatch):
+    client, _ = lab
+    monkeypatch.setattr(main, "read_previous_agent_key", lambda now: {"key": "previous"})
+    data = dict(hostname="rotating", software_update=dict(revision="a"*40, platform="Linux", secure=True))
+    with api_updater.store() as db:
+        db.execute("""INSERT INTO jobs(name,action,state,created,changed)
+                      VALUES('rotating','check','queued',?,?)""", (time.time(), time.time()))
+    old, _ = request(client, wire.REPORT, "previous", data)
+    assert "software_update" not in old
+    current, _ = request(client, wire.REPORT, main.get_agent_auth_key(), data)
+    assert current["software_update"]["action"] == "check"
 
 
 def test_reject_stale_tampered_and_downgraded_requests(lab, monkeypatch):
@@ -91,10 +107,31 @@ def test_reject_stale_tampered_and_downgraded_requests(lab, monkeypatch):
     assert "example" not in main.devices
 
 
-def test_agent_rejects_replayed_reply(lab, monkeypatch):
-    client, key = lab
-    monkeypatch.setattr(agent, "SERVER_URL", "http://100.74.164.111:8000/api/report")
+@pytest.mark.parametrize("name,url", [
+    ("example", "http://100.74.164.111:8000"),
+    ("shared", "http://100.74.164.111:8000"),
+    ("shared", "http://192.168.0.107:8000"),
+    ("shared", "https://dashboard.test"),
+])
+def test_agent_rejects_replayed_reply(lab, monkeypatch, name, url):
+    client, device_key = lab
+    key = device_key if name == "example" else main.get_agent_auth_key()
+    monkeypatch.setattr(agent, "SERVER_URL", url + wire.REPORT)
     monkeypatch.setattr(agent, "AGENT_KEY", key)
+    monkeypatch.setattr(agent, "_sign_https_reports", False)
+    if url.startswith("https"):
+        import io
+
+        def proxy(req, timeout):
+            result = client.post(wire.REPORT, content=req.data, headers=dict(req.header_items()))
+            assert result.json() == {"status": "ok", "sign_reports": True}
+            response = io.BytesIO(result.content)
+            response.geturl = lambda: agent.SERVER_URL
+            return response
+
+        monkeypatch.setattr(agent.urllib.request, "urlopen", proxy)
+        assert agent.send_metrics({"hostname": name})
+        assert not main.devices[name]["software_update"]["secure"]
     saved = []
 
     class Transport:
@@ -121,8 +158,18 @@ def test_agent_rejects_replayed_reply(lab, monkeypatch):
             return Response()
 
     monkeypatch.setattr(wire, "build_opener", lambda *_: Transport())
-    assert agent.send_metrics({"hostname": "example"})
-    assert not agent.send_metrics({"hostname": "example"})
+    assert agent.send_metrics({"hostname": name})
+    assert main.devices[name]["software_update"]["authenticated"]
+    assert not agent.send_metrics({"hostname": name})
+
+
+def test_device_key_cannot_be_overridden_by_shared_key(lab):
+    client, _ = lab
+    payload = json.dumps({"hostname": "example"}).encode()
+    proof = wire.sign(main.get_agent_auth_key(), wire.REPORT, payload)
+    result = client.post(wire.REPORT, content=payload,
+                         headers={wire.HEADER: proof, "Content-Type": "application/json"})
+    assert result.status_code == 401
 
 
 def test_signed_progress_is_idempotent_under_replay(lab):

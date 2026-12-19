@@ -1587,10 +1587,16 @@ def check_requested(reply):
     state.last_update_check = 0.0
     state.last_docker_check = 0.0
 
+_sign_https_reports = False
+
+
 def send_metrics(data):
     """POST JSON payload to server with verification key."""
+    global _sign_https_reports
     # Last thing before sending: the dashboard compares it with its own clock.
-    signed = AGENT_KEY.startswith(update_auth.PREFIX)
+    https = urllib.parse.urlsplit(SERVER_URL).scheme == "https"
+    signed = (AGENT_KEY.startswith(update_auth.PREFIX) or update_auth.private_http(SERVER_URL)
+              or (https and _sign_https_reports))
     data["software_update"] = software_updates.capabilities(SERVER_URL, signed)
     data["sent_at"] = time.time()
     payload = json.dumps(data).encode("utf-8")
@@ -1607,6 +1613,10 @@ def send_metrics(data):
         try:
             reply = json.loads(body)
             check_requested(reply)
+            # A TLS terminator may leave the dashboard seeing only HTTP.
+            if direct and https and isinstance(reply, dict) and reply.get("sign_reports") is True:
+                _sign_https_reports = True
+                return True
             if direct and isinstance(reply, dict) and reply.get("software_update"):
                 receipt = update_auth.job_token(AGENT_KEY, proof) if signed else None
                 software_updates.dispatch(SERVER_URL, reply["software_update"], receipt)
