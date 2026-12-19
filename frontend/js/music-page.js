@@ -10,12 +10,14 @@ import { connectStream } from './stream.js';
 import { getJson } from './api.js';
 import { ago, esc } from './format.js';
 import { fillImages } from './blob-images.js';
+import { mountSummary, summaryCard } from './app-summary.js';
 
 const $ = (id) => document.getElementById(id);
 const n = (value) => Number(value).toLocaleString();
 const plural = (count, word) => `${n(count)} ${word}${count === 1 ? '' : 's'}`;
 const fact = (html, tone = '') => `<span class="qb__fact"${tone ? ` data-tone="${tone}"` : ''}>${html}</span>`;
 const loaded = { nd: null, ex: null };
+const summary = mountSummary($('music-summary'), ['library', 'discovery']);
 
 function headline(el, status, app, line, tone, hasData) {
     if (status.ok === false) {
@@ -99,21 +101,23 @@ async function readNavidrome() {
     loaded.nd = d.status.configured;
     $('nd-block').hidden = !d.status.configured;
     showEmpty();
-    if (!d.status.configured) return;
+    if (!d.status.configured) return summary('library', '');
     openLink('nd-open', d.url);
     const scan = d.scan;
     const playingCount = d.playing_count ?? 0;
     headline($('nd-status'), d.status, 'Navidrome',
         scan ? `${plural(scan.songs ?? 0, 'song')}${playingCount ? ` · ${playingCount} playing` : ''}` : 'Navidrome',
         scan?.error ? 'warn' : 'ok', Boolean(scan));
-    $('nd-strip').innerHTML = scan ? [
-        fact(`<i class="fa-solid fa-music"></i><b>${n(scan.songs ?? 0)}</b> songs`),
-        scan.folders ? fact(`<b>${n(scan.folders)}</b> folders`) : '',
-        scan.scanning ? fact('<i class="fa-solid fa-rotate fa-spin"></i>Scanning the library', 'ok')
-            : scan.last ? fact(`Last scan ${ago(d.now - scan.last)}`) : '',
-        scan.error ? fact(`<i class="fa-solid fa-triangle-exclamation"></i>Scan failed: ${esc(scan.error)}`, 'crit') : '',
-        fact(`<b>${playingCount}</b> playing`, playingCount ? 'ok' : ''),
-    ].join('') : '';
+    const scanNote = scan?.error ? 'Last scan failed' : scan?.scanning ? 'Scanning library'
+        : scan?.last ? `Scanned ${ago(d.now - scan.last)}` : 'Navidrome library';
+    summary('library', [
+        summaryCard('music', 'Songs', scan?.songs == null ? null : n(scan.songs), scanNote, scan?.error ? 'warn' : ''),
+        summaryCard('folder-open', 'Folders', scan?.folders == null ? null : n(scan.folders), 'Library folders'),
+        summaryCard('headphones', 'Now playing', d.playing_count, playingCount ? 'Listening sessions' :
+            d.playing_count == null ? 'Awaiting playback data' : 'No active sessions', playingCount ? 'ok' : ''),
+    ].join(''));
+    $('nd-strip').hidden = !scan?.error;
+    $('nd-strip').textContent = scan?.error ? `Scan failed: ${scan.error}` : '';
     $('nd-names').hidden = d.names;
     const playing = d.playing || [];
     $('nd-now-part').hidden = !playing.length;
@@ -134,10 +138,24 @@ async function readNavidrome() {
 let explo = null;
 let exploTab = localStorage.getItem('exploTab') || '';
 
+function filterTracks() {
+    const query = $('ex-search').value.trim().toLowerCase();
+    const filter = $('ex-filter').value;
+    const rows = $('ex-tracks').children;
+    let visible = 0;
+    for (const row of rows) {
+        row.hidden = (filter !== 'all' && row.dataset.library !== filter)
+            || !row.querySelector('.ex-track__text').textContent.toLowerCase().includes(query);
+        if (!row.hidden) visible++;
+    }
+    $('ex-result').textContent = visible ? `${visible} of ${rows.length}` : 'No matching tracks';
+}
+
 function renderExploTracks() {
     const lists = explo?.playlists || [];
     const list = lists.find((p) => p.id === exploTab) || lists[0];
     if (!list) {
+        $('ex-filters').hidden = true;
         // Accounts not shown the tracks: each playlist's counts only.
         $('ex-tracks').innerHTML = '';
         $('ex-strip').innerHTML = (explo?.counts || []).map((c) => fact(`${esc(c.name)} <b>${c.tracks}</b>${
@@ -153,22 +171,27 @@ function renderExploTracks() {
         b.setAttribute('aria-selected', String(on));
     });
     const found = list.tracks.filter((t) => t.in_library === true).length;
-    const known = list.tracks.some((t) => t.in_library !== null);
+    const missing = list.tracks.filter(t => t.in_library === false).length;
+    const known = found + missing > 0;
+    $('ex-filters').hidden = !list.tracks.length;
+    $('ex-filter').hidden = !known;
+    if (!known) $('ex-filter').value = 'all';
     $('ex-strip').innerHTML = [
         fact(`<b>${list.tracks.length}</b> tracks`),
         known ? fact(`<i class="fa-solid fa-check"></i><b>${found}</b> in the library`, 'ok') : '',
-        known && list.tracks.length - found ? fact(`<b>${list.tracks.length - found}</b> not found`, 'warn') : '',
+        missing ? fact(`<b>${missing}</b> not found`, 'warn') : '',
         list.custom && list.source ? fact(`Imported from ${esc(list.source.replace('_', ' '))}`) : '',
         list.fetched ? fact(`Fetched ${ago(Date.now() / 1000 - list.fetched)}`) : '',
     ].join('');
     $('ex-tracks').innerHTML = list.tracks.map((t) => `
-        <li class="ex-track"${t.in_library === false ? ' data-missing="true"' : ''}>
+        <li class="ex-track" data-library="${t.in_library == null ? 'unknown' : t.in_library ? 'found' : 'missing'}"${t.in_library === false ? ' data-missing="true"' : ''}>
             <span class="ex-track__rank">${t.rank ?? ''}</span>
             ${cover(t.cover ? `/api/explo/covers/${encodeURIComponent(t.cover)}` : '', 'cover cover--sm')}
             <span class="ex-track__text"><b>${esc(t.title)}</b><span>${esc([t.artist, t.album].filter(Boolean).join(' — '))}</span></span>
             <span class="ex-track__state">${t.in_library === true ? '<i class="fa-solid fa-check"></i>In the library'
                 : t.in_library === false ? 'Not found' : ''}</span>
         </li>`).join('');
+    filterTracks();
     fillImages($('ex-tracks'));
 }
 
@@ -183,9 +206,11 @@ async function readExplo() {
     loaded.ex = d.status.configured;
     $('ex-block').hidden = !d.status.configured;
     showEmpty();
-    if (!d.status.configured) return;
+    if (!d.status.configured) return summary('discovery', '');
     openLink('ex-open', d.url);
     const counts = d.counts || [];
+    summary('discovery', summaryCard('compass', 'Playlists', d.counts ? counts.length : null,
+        d.run?.running ? 'Refreshing playlists' : 'Explo discovery'));
     headline($('ex-status'), d.status, 'Explo',
         `${plural(counts.length, 'playlist')}${d.run?.running ? ' · a run is going' : d.run?.exit_code
             ? ` · the last run ended with code ${d.run.exit_code}` : ''}`,
@@ -202,10 +227,15 @@ async function readExplo() {
 async function start() {
     if (!await ensureAuthenticated()) return;
     mountShell();
+    $('ex-search').addEventListener('input', filterTracks);
+    $('ex-filter').addEventListener('change', filterTracks);
     $('ex-tabs').addEventListener('click', (event) => {
         const btn = event.target.closest('button[data-id]');
         if (!btn) return;
         exploTab = btn.dataset.id;
+        $('ex-search').value = '';
+        $('ex-filter').value = 'all';
+        $('ex-tracks').scrollTop = 0;
         localStorage.setItem('exploTab', exploTab);
         renderExploTracks();
     });
