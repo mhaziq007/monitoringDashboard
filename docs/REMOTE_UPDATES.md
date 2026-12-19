@@ -1,6 +1,8 @@
 # Updating from the dashboard
 
-Open **Settings → Software updates** as an administrator. Devices come from the existing reports. Choose **Check all**, review the proposed versions, then try one agent before using **Update selected** or **Update all agents**. The dashboard has its own confirmation because its restart briefly disconnects the browser.
+Open **Settings → Software updates** as an administrator. The dashboard checks itself and eligible online agents every 45 minutes, even when the page is closed. New agents are picked up on the next minute scan. Failed checks retry after 15 minutes. **Check all** refreshes results on demand. Background checks never authorize an installation.
+
+Choose **Update all agents** and confirm once. The queue uses the exact versions shown in the confirmation, reuses checks in progress and checks the remaining eligible agents for their latest signed release. Current agents are skipped. The queue continues if you close the page. An installation failure stops further installs. Use **Update selected** to limit the rollout. The dashboard requires separate approval because its restart briefly disconnects the browser.
 
 ## One-time setup
 
@@ -43,4 +45,4 @@ The helper checks the highest numeric vMAJOR.MINOR.PATCH tag, verifies its SSH s
 
 Agent jobs arrive with the next authenticated report. A random receipt authorizes progress only for that job. Installations run one at a time and a failure stops the queue. The helper checks for a fresh report from the expected revision and, where applicable, the running server commit. Failed restarts or missing health confirmation trigger an attempt to restore the prior Git commit. Back up the database before upgrading. Code rollback cannot undo database migrations or recover a machine that loses power.
 
-History and job state live in a separate SQLite file next to the dashboard database with a `.updates` suffix. Queued jobs expire after an hour. Active jobs time out after 15 minutes without progress.
+History and job state live in a separate SQLite file next to the dashboard database with a `.updates` suffix. Queued installs expire after an hour. Checks and active installs time out after 15 minutes without progress.

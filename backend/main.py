@@ -1741,6 +1741,7 @@ async def startup_event():
     asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
     asyncio.create_task(cert_check_loop())
+    asyncio.create_task(api_updater.check_loop())
 
 async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.

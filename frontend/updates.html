@@ -50,7 +50,7 @@
     <div class="page-head">
         <div>
             <h1 class="page-head__title">Software updates</h1>
-            <p class="page-head__sub">Dashboard and agent releases from each machine's Git origin</p>
+            <p class="page-head__sub">Checks for signed releases automatically every 45 minutes.</p>
         </div>
         <button class="btn" id="check-all" disabled><i class="fa-solid fa-rotate"></i> Check all</button>
     </div>
@@ -67,7 +67,7 @@
                 <button class="btn" id="selected" disabled>Update selected</button>
                 <button class="btn" id="install-all" disabled>Update all agents</button>
             </div>
-            <p>One machine at a time. The queue stops if an install fails.</p>
+            <p>Update all agents checks online devices and skips those already up to date. Installs run one at a time and stop on failure.</p>
             <div id="agents"></div>
             <p id="lan-help" hidden>Use HTTP with a private LAN or Tailscale IP, or use HTTPS. Keep your existing agent key. Older agents need a one-time upgrade and restart.</p>
             <p id="upgrade-help" hidden>Older agents need one manual upgrade. Once restarted, they appear here automatically.</p>
