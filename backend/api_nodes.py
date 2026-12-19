@@ -96,13 +96,22 @@ async def request_update_check(current_user: str = Depends(main.require_admin)):
 MAX_NODES = 200
 
 def signed_report(request, name, raw):
+    current = True
     try:
         key = lan_auth.key_file(name).read_text(encoding="ascii").strip()
     except FileNotFoundError:
-        raise HTTPException(401, "Authentication failed") from None
+        # An explicitly provisioned device key always takes precedence.
+        key = main.get_agent_auth_key()
+        header = request.headers.get(lan_auth.wire.HEADER, "")
+        if not key or not lan_auth.wire.validate(key, lan_auth.wire.REPORT, raw, header):
+            previous = main.read_previous_agent_key(time.time())
+            if not previous:
+                raise HTTPException(401, "Authentication failed") from None
+            key = previous["key"]
+            current = False
     with main.api_updater.store() as db:
         proof = lan_auth.authenticate(db, request, key, lan_auth.wire.REPORT, raw)
-    return key, proof
+    return key, proof, current
 
 
 @router.post("/api/report")
@@ -113,8 +122,7 @@ async def report_metrics(data: dict, request: Request, x_agent_key: str = Header
     if signed:
         if not report_shape.valid_hostname(hostname) or x_agent_key is not None:
             raise HTTPException(401, "Authentication failed")
-        key, proof = await asyncio.to_thread(signed_report, request, hostname, await request.body())
-        on_new_key = True
+        key, proof, on_new_key = await asyncio.to_thread(signed_report, request, hostname, await request.body())
     else:
         stored_key = main.get_agent_auth_key()
         on_new_key = bool(x_agent_key and stored_key and secrets.compare_digest(x_agent_key, stored_key))
@@ -133,9 +141,11 @@ async def report_metrics(data: dict, request: Request, x_agent_key: str = Header
         raise HTTPException(status_code=429, detail=f"Already watching {MAX_NODES} nodes; remove one first")
     data = report_shape.clean(data)
     info = data.get("software_update")
+    request_proof = False
     if info:
         # Never trust a client-supplied claim that its connection was secure.
         tls = request.url.scheme == "https" or (request.client and request.client.host in ("127.0.0.1", "::1"))
+        request_proof = bool(not signed and not tls and info.get("secure") and lan_auth.allowed(request))
         info["secure"] = bool(signed or (tls and info.get("secure")))
         info["authenticated"] = signed
     if on_new_key:
@@ -173,6 +183,8 @@ async def report_metrics(data: dict, request: Request, x_agent_key: str = Header
     enriched = main.get_device_status(data, current_time)
     await main.broadcast("metrics", enriched)
     reply = {"status": "ok"}
+    if request_proof:
+        reply["sign_reports"] = True
     if main.update_check["id"] is not None:
         reply["check_updates"] = main.update_check["id"]   # agents older than this ignore it
     if info and info.get("secure") and hostname != main.api_updater.SERVER and on_new_key:

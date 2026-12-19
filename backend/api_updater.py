@@ -71,7 +71,7 @@ def target(name, db):
     if not info:
         reason = "Upgrade agent once"
     elif not info.get("secure"):
-        reason = "Use HTTPS for updates"
+        reason = "Update connection required"
     elif not re.fullmatch(SHA, revision):
         reason = "Git checkout required"
     elif info.get("platform") not in ("Linux", "Windows"):

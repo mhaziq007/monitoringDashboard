@@ -58,7 +58,7 @@ def test_access(client, monkeypatch):
 def test_discovery_and_transport(client):
     report(client, "one", secure=False)
     targets = {w["name"]: w for w in client.get(URL).json()["targets"]}
-    assert targets["one"]["reason"] == "Use HTTPS for updates"
+    assert targets["one"]["reason"] == "Update connection required"
     assert targets["two"]["reason"] == "Upgrade agent once"
     assert queue(client, {"one": ""}, "check").status_code == 409
     assert client.post(URL + "/workers", json={}).status_code in (404, 405)

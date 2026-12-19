@@ -51,7 +51,7 @@ function render(data) {
     };
     paint('server', row(server));
     paint('agents', agents.map(row).join('') || '<p>No other devices have reported yet.</p>');
-    $('lan-help').hidden = !agents.some(w => w.reason === 'Use HTTPS for updates');
+    $('lan-help').hidden = !agents.some(w => w.reason === 'Update connection required');
     $('upgrade-help').hidden = !agents.some(w => w.reason === 'Upgrade agent once');
     $('check-all').disabled = !devices.some(w => w.online && !w.job && !w.reason);
     $('selected').disabled = !selected.size;
