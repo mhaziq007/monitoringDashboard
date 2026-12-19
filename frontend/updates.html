@@ -69,10 +69,7 @@
             </div>
             <p>One machine at a time. The queue stops if an install fails.</p>
             <div id="agents"></div>
-            <p id="lan-help" hidden>Using HTTP on a private LAN or Tailscale? Upgrade the agent first. On the dashboard host, run
-                <code>backend/.venv/bin/python backend/lan_auth.py HOSTNAME</code> from the repository as the dashboard account.
-                Replace HOSTNAME with the exact device name. Transfer the result privately into that agent's
-                <code>HOMELAB_AGENT_KEY</code>, use the dashboard's private IP address and restart the agent.</p>
+            <p id="lan-help" hidden>Set the agent's server URL to your dashboard's HTTPS address and restart the agent. Keep the existing agent key.</p>
             <p id="upgrade-help" hidden>Older agents need one manual upgrade. Once restarted, they appear here automatically.</p>
         </section>
 

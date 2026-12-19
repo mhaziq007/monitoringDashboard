@@ -123,7 +123,7 @@ class Worker:
             raise Blocked("Unsupported service role")
         self.token = config["token"]
         self.signers = Path(config["signers"]).resolve()
-        if ROOT in self.signers.parents:
+        if ROOT in self.signers.parents and self.signers != ROOT / "scripts/release_signers":
             raise Blocked("Keep trusted signers outside the checkout")
         self.http = build_opener(NoRedirect)
 
@@ -161,7 +161,7 @@ class Worker:
         clean()
         before = git("rev-parse", "HEAD")
         if not self.signers.is_file():
-            raise Blocked("Install the trusted public release signer during the initial upgrade")
+            raise Blocked("Release signer missing. Check the configured path or upgrade the agent once.")
         tag, target = release(self.signers)
         if command["action"] == "check":
             return dict(job=job, state="done", tag=tag, candidate=target,
@@ -202,6 +202,12 @@ class Worker:
         return dict(job=job, state="done", detail=tag + " installed and healthy")
 
 
+def system_signers():
+    if os.name == "nt":
+        return Path(os.environ["ProgramData"]) / "Wyrmwatch/allowed_signers"
+    return Path("/etc/wyrmwatch/allowed_signers")
+
+
 def trusted_signers():
     explicit = os.getenv("HOMELAB_UPDATE_SIGNERS")
     if explicit:
@@ -209,9 +215,11 @@ def trusted_signers():
     default = Path.home() / ".config/wyrmwatch/allowed_signers"
     if default.exists():
         return default
-    if os.name == "nt":
-        return Path(os.environ["ProgramData"]) / "Wyrmwatch/allowed_signers"
-    return Path("/etc/wyrmwatch/allowed_signers")
+    system = system_signers()
+    if system.exists():
+        return system
+    # Verify with the already installed release's key, never one from the candidate.
+    return ROOT / "scripts/release_signers"
 
 
 def transient(command):
