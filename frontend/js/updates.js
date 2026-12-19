@@ -19,7 +19,7 @@ function row(w) {
         <div class="identity">
             ${w.role === 'agent' ? `<input type="checkbox" aria-label="Select ${esc(w.name)}"
                 ${selected.has(w.name) ? 'checked' : ''} ${w.ready ? '' : 'disabled'}>` : ''}
-            <div><strong>${esc(w.name)}</strong><small>${esc(w.platform || 'Awaiting connection')}${w.role === 'both' ? ' · Server + agent' : ''}</small></div>
+            <div><strong>${esc(w.name)}</strong><small>${esc(w.platform || 'Awaiting connection')}${w.role === 'both' ? ' · Server + agent' : ''}${w.authenticated ? ' / Signed requests' : ''}</small></div>
         </div>
         <div><small>Installed</small><code>${esc(short(w.revision))}</code></div>
         <div><small>Release</small>${esc(w.tag || '—')} <small>${w.candidate ? esc(short(w.candidate)) : ''}</small></div>
@@ -51,6 +51,7 @@ function render(data) {
     };
     paint('server', row(server));
     paint('agents', agents.map(row).join('') || '<p>No other devices have reported yet.</p>');
+    $('lan-help').hidden = !agents.some(w => w.needs_lan_key);
     $('upgrade-help').hidden = !agents.some(w => w.reason === 'Upgrade agent once');
     $('check-all').disabled = !devices.some(w => w.online && !w.job && !w.reason);
     $('selected').disabled = !selected.size;

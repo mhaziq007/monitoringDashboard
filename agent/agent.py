@@ -15,6 +15,7 @@ import psutil
 
 from backup import Backup
 import software_updates
+import update_auth
 
 # Configuration. The install script writes these into an environment file
 # (/etc/homelab-agent.env on Linux) so this source file stays identical on
@@ -1589,26 +1590,26 @@ def check_requested(reply):
 def send_metrics(data):
     """POST JSON payload to server with verification key."""
     # Last thing before sending: the dashboard compares it with its own clock.
-    data["software_update"] = software_updates.capabilities(SERVER_URL)
+    signed = AGENT_KEY.startswith(update_auth.PREFIX)
+    data["software_update"] = software_updates.capabilities(SERVER_URL, signed)
     data["sent_at"] = time.time()
     payload = json.dumps(data).encode("utf-8")
-    req = urllib.request.Request(
-        SERVER_URL,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "X-Agent-Key": AGENT_KEY
-        }
-    )
     try:
-        with urllib.request.urlopen(req, timeout=3) as response:
-            body = response.read()
-            direct = response.geturl() == SERVER_URL
+        if signed:
+            body, proof = update_auth.post(SERVER_URL, update_auth.REPORT, AGENT_KEY, payload, 3)
+            direct = True
+        else:
+            req = urllib.request.Request(SERVER_URL, data=payload,
+                headers={"Content-Type": "application/json", "X-Agent-Key": AGENT_KEY})
+            with urllib.request.urlopen(req, timeout=3) as response:
+                body = response.read()
+                direct = response.geturl() == SERVER_URL
         try:
             reply = json.loads(body)
             check_requested(reply)
             if direct and isinstance(reply, dict) and reply.get("software_update"):
-                software_updates.dispatch(SERVER_URL, reply["software_update"])
+                receipt = update_auth.job_token(AGENT_KEY, proof) if signed else None
+                software_updates.dispatch(SERVER_URL, reply["software_update"], receipt)
         except ValueError:
             pass
         return True

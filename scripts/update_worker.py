@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "agent"))
+import update_auth  # noqa: E402
 TAG = re.compile(r"v([0-9]{1,8})\.([0-9]{1,8})\.([0-9]{1,8})")
 SHA = re.compile("[0-9a-f]{40}")
 TASK = "HomeLab Dashboard Agent"
@@ -106,11 +108,13 @@ def check_permission(role):
 class Worker:
     def __init__(self, config):
         self.url = config["url"].rstrip("/")
+        self.authenticated = config.get("authenticated") is True
         url = urlsplit(self.url)
         if not url.hostname or url.username or url.query or url.fragment or not (
-            url.scheme == "https" or (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1"))
+            url.scheme == "https" or (self.authenticated and update_auth.private_http(self.url))
+            or (url.scheme == "http" and url.hostname in ("127.0.0.1", "::1"))
         ):
-            raise Blocked("Use HTTPS or a loopback HTTP address")
+            raise Blocked("Use HTTPS, loopback, or authenticated private HTTP")
         self.name = config["name"]
         self.role = config["role"]
         if self.role not in ("server", "agent", "both") or (
@@ -126,7 +130,12 @@ class Worker:
     def poll(self, **fields):
         data = dict(name=self.name, role=self.role, platform=platform.system(),
                     revision=git("rev-parse", "HEAD"), **fields)
-        request = Request(self.url + "/api/updater/progress", data=json.dumps(data).encode(),
+        payload = json.dumps(data).encode()
+        if self.authenticated:
+            body, _ = update_auth.post(self.url + update_auth.PROGRESS, update_auth.PROGRESS,
+                                       update_auth.progress_key(self.token), payload, 8)
+            return json.loads(body)
+        request = Request(self.url + update_auth.PROGRESS, data=payload,
                           headers={"Content-Type": "application/json", "X-Update-Token": self.token})
         with self.http.open(request, timeout=8) as response:
             return json.load(response)
