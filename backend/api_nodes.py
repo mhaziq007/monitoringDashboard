@@ -148,6 +148,15 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     reply = {"status": "ok"}
     if main.update_check["id"] is not None:
         reply["check_updates"] = main.update_check["id"]   # agents older than this ignore it
+    info = data.get("software_update")
+    if info and info.get("secure") and hostname != main.api_updater.SERVER and on_new_key:
+        try:
+            job = await asyncio.to_thread(main.api_updater.take, hostname)
+            if job:
+                reply["software_update"] = job
+        except sqlite3.Error:
+            # A busy update queue must not break monitoring.
+            pass
     return reply
 
 @router.get("/api/devices")

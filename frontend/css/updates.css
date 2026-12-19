@@ -1,7 +1,7 @@
 .updates { padding-bottom: 64px; }
 .updates .btn { width: auto; padding: 0 14px; height: 36px; font-size: var(--t-13); }
 .updates .btn:disabled { opacity: .45; cursor: not-allowed; }
-.updates section, .updates details {
+.updates section {
     background: var(--surface-1);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
@@ -11,24 +11,12 @@
 .updates h2 { font-size: 17px; margin-right: auto; }
 .updates p, .updates small, .update-log time { color: var(--fg-subtle); }
 .updates p:not(:empty) { margin: 6px 0 12px; font-size: var(--t-13); }
-.updates summary { font-weight: 600; cursor: pointer; }
-.updates form, .update-head, .identity, .update-actions, #secret {
+.update-head, .identity, .update-actions {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 10px;
 }
-.updates input:not([type=checkbox]), .updates select {
-    min-width: 0;
-    padding: 8px 12px;
-    border-radius: var(--r-md);
-    border: 1px solid var(--border);
-    background: var(--surface-inset);
-    color: var(--fg);
-}
-#secret[hidden] { display: none; }
-#secret p { width: 100%; }
-#secret input { flex: 1; font-family: monospace; }
 .worker, .update-log {
     display: grid;
     grid-template-columns: minmax(0, 2fr) 1fr 1fr 1.3fr auto;

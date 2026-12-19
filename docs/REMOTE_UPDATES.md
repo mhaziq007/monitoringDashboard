@@ -1,68 +1,35 @@
-# Dashboard and agent releases
+# Updating from the dashboard
 
-The **Settings → Software updates** page controls opt-in workers. Existing OS and Docker checks remain separate. A worker polls the dashboard every ten seconds. It needs outbound access to the dashboard and the checkout's Git origin. The browser can request a check or approve a particular release. It cannot supply commands, repositories, paths or service names.
+Open **Settings → Software updates** as an administrator. Devices come from the existing reports. Choose **Check all**, review the proposed versions, then try one agent before using **Update selected** or **Update all agents**. The dashboard has its own confirmation because its restart briefly disconnects the browser.
 
-## Before enabling updates
+## One-time upgrade
 
-1. Merge the updater into the main branch you deploy. Bootstrap the dashboard and each participating checkout once using your normal manual installation process. Back up the database and reconcile any tracked changes on the host first. Keep the previous manual update method available.
-2. Use a clean checkout on local `main` with the intended `origin`, Git with SSH signing support, OpenSSH with `ssh-keygen -Y`, and Python 3.10 or later. Run Git as the checkout owner. Private repositories need noninteractive read access. Protect the checkout and service definitions against writes by other accounts.
-3. Select a trusted release publisher. Place their **public** SSH signing key in a protected allowed-signers file outside each checkout. Verify the key with the publisher independently. An example line is `publisher namespaces="git" ssh-ed25519 AAAA...`. Use a dedicated release key. Keep the private key off the managed machines.
-4. From the trusted publishing machine, review the intended main commit and create a signed annotated tag. Choose an unused version. For example, with the signing key configured locally, run
+1. Use your normal manual update procedure once for the server and each older agent. Restart the services. The software updates page marks older agents with **Upgrade agent once**.
+2. Use your existing agent key and a trusted HTTPS report URL for remote machines. Loopback HTTP is supported on the dashboard host. The network must permit reports and the short-lived job callback at `POST /api/updater/progress`. A network limited to `/api/report` alone cannot complete updates.
+3. Provide the trusted publisher's **public** SSH allowed-signers file during that upgrade. The helper checks `HOMELAB_UPDATE_SIGNERS`, then the service account's `~/.config/wyrmwatch/allowed_signers`, then `/etc/wyrmwatch/allowed_signers` on Linux or `%ProgramData%/Wyrmwatch/allowed_signers` on Windows. A line looks like `publisher namespaces="git" ssh-ed25519 AAAA...`. Verify the key independently and keep the private key off the machines.
+4. Ensure the checkout is clean on `main`, with the intended Git origin and noninteractive read access. Use Git with SSH tag verification support and Python 3.10+. The service needs permission to update its checkout and restart its own services.
+
+No worker registration, persistent update service or additional long-lived token is required. If you used the previous pilot, stop and disable its standalone updater service or task when transitioning. Keep the monitoring agent and dashboard running.
+
+## Service permissions
+
+Linux installs use a transient systemd service to survive the restart. Non-root installations require a running systemd user manager and noninteractive permission to restart the relevant units. Restrict that permission to the required commands, for example `/usr/bin/systemctl restart homelab-agent.service`. On a shared host the dashboard account needs permission to restart both the dashboard and the agent. Protect service files and the checkout against untrusted writers.
+
+The dashboard expects its own agent to share its checkout and hostname. It contacts its own HTTP listener on port 8000 by default. For an existing installation with another port, set `HOMELAB_UPDATE_PORT` on the dashboard service. The Linux server installer sets this from its port option.
+
+Windows agents use the existing **HomeLab Dashboard Agent** scheduled task. The agent account needs access to Git, the checkout and the task. The dashboard server uses Linux systemd.
+
+## Publishing and recovery
+
+Publish an annotated SSH-signed release tag on an approved main commit. For example, on the publishing machine with the correct key and reviewed checkout
 
 ```sh
 git -c gpg.format=ssh -c user.signingkey="$HOME/.ssh/release" tag -s v1.0.0 -m "Dashboard release 1.0.0" HEAD
 git push origin refs/tags/v1.0.0
 ```
 
-The worker takes the highest numeric `vMAJOR.MINOR.PATCH` tag from origin, verifies its name and SSH signature and requires a fast-forward from HEAD. An invalid highest tag blocks installation. A branch push alone does not publish a release. Only publish tags on approved main commits with compatible dependencies and reversible database changes.
+The helper checks the highest numeric vMAJOR.MINOR.PATCH tag, verifies its SSH signature, and requires a fast-forward. A branch push alone does not publish a release. Each installation rechecks the exact approved revision. A changed dependency list requires a manual update.
 
-## Register each checkout
+Agent jobs arrive with the next authenticated report. A random receipt authorizes progress only for that job. Installations run one at a time and a failure stops the queue. The helper checks for a fresh report from the expected revision and, where applicable, the running server commit. Failed restarts or missing health confirmation trigger an attempt to restore the prior Git commit. Back up the database before upgrading. Code rollback cannot undo database migrations or recover a machine that loses power.
 
-Sign in as an administrator over HTTPS or loopback. Choose **Register a worker**. Use the agent's exact hostname from Devices. Use **Both** for a machine like apu where the server and agent share one checkout. One worker manages both services together. Windows supports the agent role only.
-
-Copy the one-time token into a protected JSON file outside the repository. Each worker has its own token. Keep this separate from the metrics agent key. Example server configuration for `/etc/wyrmwatch/worker.json`
-
-```json
-{
-  "url": "http://127.0.0.1:8000",
-  "name": "apu",
-  "role": "both",
-  "token": "replace-with-one-time-token",
-  "signers": "/etc/wyrmwatch/allowed_signers"
-}
-```
-
-For remote agents, use `"role": "agent"` and a trusted HTTPS dashboard URL without `/api/report`. Plain HTTP works only on 127.0.0.1 or ::1. Allow the worker to POST to `/api/updater/poll`. A report-only network policy that only allows `/api/report` prevents updates. Leave such nodes unmanaged until a permitted management route exists. The worker refuses redirects.
-
-Run `python scripts/update_worker.py PATH_TO_JSON` as the checkout owner to confirm the worker comes online. Stop the foreground copy before enabling the background service.
-
-### Linux with systemd
-
-Make the JSON readable only by the worker account and protect the signer file against modification by the worker. The worker uses noninteractive sudo for exact service restart commands. With visudo grant only the installed services for that machine to the checkout owner. For example, on a combined host replace USERNAME in
-
-```text
-USERNAME ALL=(root) NOPASSWD: /usr/bin/systemctl restart homelab-dashboard.service, /usr/bin/systemctl restart homelab-agent.service
-```
-
-Copy `scripts/homelab-updater.service` to `/etc/systemd/system/` and edit the installed copy. Set User to the checkout owner, confirm the Python and repository paths, then enable it.
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now homelab-updater.service
-journalctl -u homelab-updater.service -n 30
-```
-
-### Windows with Task Scheduler
-
-Use the existing **HomeLab Dashboard Agent** scheduled task installed by `scripts/install-agent.ps1`. Store the JSON and allowed signers under a protected directory such as `C:/ProgramData/Wyrmwatch/`. Use forward slashes in JSON. Restrict the token to the worker identity and administrators. Ensure the same identity can run Git, read origin, and end and start the existing agent task.
-
-Create a separate **Wyrmwatch Updater** task at startup under the checkout owner. Select a machine-wide Python executable, set the arguments to `"C:/path/to/monitoringDashboard/scripts/update_worker.py" "C:/ProgramData/Wyrmwatch/worker.json"`, and set the working directory to the checkout. Allow running without an interactive login, disable the execution time limit and prevent parallel instances. Start the task. Leave the metrics task unchanged.
-
-## Operate and recover
-
-- **Check all** checks connected workers. Review the tag and commit. Use **Update** on one test node first. An installation requires a check within the last hour and rechecks the signature and commit before changing files.
-- **Update selected** and **Update all agents** cover eligible agent-only machines. The dashboard and combined host have their own confirmation. Installations run one at a time. A failed installation cancels queued installs. Offline workers cannot receive new jobs. Queued jobs expire after an hour and active jobs after 15 minutes without progress.
-- The dashboard can briefly disconnect during restart. The worker looks for the running server commit and a fresh agent report as applicable. Failed restarts or missing health confirmation trigger an attempt to restore the previous Git commit and restart again. This restores tracked code only. It cannot undo database migrations, recover a powered-off machine or guarantee recovery after the worker itself crashes. Inspect the host if recovery is unconfirmed. Do not issue another update until health is confirmed.
-- Updates that change the relevant Python requirements need a manual update. Restart the independent worker manually after changes to its own code. Keep one instance per checkout.
-- Registration hashes and job history live next to the configured history database in a separate `.updates` SQLite file. The page shows active jobs and the latest 40 entries. Revoking a worker invalidates its token. Register again to rotate it. Stop its local service to disable polling.
-
+History and job state live in a separate SQLite file next to the dashboard database with a `.updates` suffix. Queued jobs expire after an hour. Active jobs time out after 15 minutes without progress.

@@ -9,11 +9,11 @@ const base = '/api/updater';
 const selected = new Map();
 const active = job => !['done', 'failed', 'cancelled'].includes(job.state);
 const short = hash => hash?.slice(0, 8) || 'Unknown';
-let workers = [];
+let devices = [];
 let busy = false;
 
 function row(w) {
-    const status = w.job?.state || (!w.online ? 'Offline' : w.available ? 'Update available'
+    const status = w.job?.state || w.reason || (!w.online ? 'Offline' : w.available ? 'Update available'
         : w.fresh && w.candidate === w.revision ? 'Current' : 'Check required');
     return `<article class="worker" data-name="${esc(w.name)}">
         <div class="identity">
@@ -25,23 +25,22 @@ function row(w) {
         <div><small>Release</small>${esc(w.tag || '—')} <small>${w.candidate ? esc(short(w.candidate)) : ''}</small></div>
         <span class="update-state" data-state="${esc(status)}">${esc(status)}</span>
         <div class="update-actions">
-            <button class="btn btn--quiet" data-action="check" ${w.online && !w.job ? '' : 'disabled'}>Check</button>
+            <button class="btn btn--quiet" data-action="check" ${w.online && !w.job && !w.reason ? '' : 'disabled'}>Check</button>
             <button class="btn" data-action="install" ${w.ready ? '' : 'disabled'}>Update</button>
-            <button class="icon-btn" ${w.job ? 'disabled' : ''} data-action="revoke" title="Revoke worker" aria-label="Revoke ${esc(w.name)}"><i class="fa-solid fa-unlink"></i></button>
         </div></article>`;
 }
 
 function render(data) {
-    workers = data.workers;
-    for (const w of workers) {
+    devices = data.targets;
+    for (const w of devices) {
         w.job = data.jobs.find(j => active(j) && j.name === w.name);
-        w.ready = w.available && w.online && !w.job;
+        w.ready = w.available && w.online && !w.job && !w.reason;
     }
     for (const [name, target] of selected) {
-        if (!workers.some(w => w.ready && w.name === name && w.candidate === target)) selected.delete(name);
+        if (!devices.some(w => w.ready && w.name === name && w.candidate === target)) selected.delete(name);
     }
-    const agents = workers.filter(w => w.role === 'agent');
-    const server = workers.find(w => w.role !== 'agent');
+    const agents = devices.filter(w => w.role === 'agent');
+    const server = devices.find(w => w.role !== 'agent');
     $('management').hidden = false;
     $('running').textContent = 'Running commit ' + short(data.server);
     const paint = (id, html) => {
@@ -50,10 +49,10 @@ function render(data) {
         el.innerHTML = html;
         el.dataset.rendered = html;
     };
-    paint('server', server ? row(server) : '<p>Register a server worker below to enable updates.</p>');
-    paint('agents', agents.map(row).join('') || '<p>No separate agent workers registered.</p>');
-    $('unmanaged').textContent = data.unmanaged.length ? 'Without a worker · ' + data.unmanaged.join(', ') : '';
-    $('check-all').disabled = !workers.some(w => w.online && !w.job);
+    paint('server', row(server));
+    paint('agents', agents.map(row).join('') || '<p>No other devices have reported yet.</p>');
+    $('upgrade-help').hidden = !agents.some(w => w.reason === 'Upgrade agent once');
+    $('check-all').disabled = !devices.some(w => w.online && !w.job && !w.reason);
     $('selected').disabled = !selected.size;
     $('install-all').disabled = !agents.some(w => w.ready);
     paint('activity', data.jobs.map(j => `<div class="update-log">
@@ -114,24 +113,9 @@ async function start() {
     const locationLabel = document.querySelector('.side-location');
     if (locationLabel) locationLabel.textContent = 'Settings / Software updates';
     document.querySelector('.sidebar a[href="settings.html"]')?.setAttribute('aria-current', 'location');
-    $('register').onsubmit = event => {
-        event.preventDefault();
-        perform(async () => {
-            const result = await change('/workers', Object.fromEntries(new FormData(event.target)));
-            $('secret').hidden = false;
-            $('secret').querySelector('input').value = result.token;
-            event.target.reset();
-        });
-    };
-    const clearToken = () => {
-        $('secret').querySelector('input').value = '';
-        $('secret').hidden = true;
-    };
-    $('dismiss').onclick = clearToken;
-    window.addEventListener('pagehide', clearToken);
     $('agents').onchange = event => {
         const name = event.target.closest('.worker').dataset.name;
-        if (event.target.checked) selected.set(name, workers.find(w => w.name === name).candidate);
+        if (event.target.checked) selected.set(name, devices.find(w => w.name === name).candidate);
         else selected.delete(name);
         $('agents').dataset.rendered = '';
         $('selected').disabled = !selected.size;
@@ -140,15 +124,11 @@ async function start() {
         const action = event.target.closest('[data-action]')?.dataset.action;
         if (!action) return;
         const name = event.target.closest('.worker').dataset.name;
-        if (action === 'revoke') {
-            if (confirm('Revoke access for ' + name + '? A running installation may still finish.')) {
-                perform(() => change('/workers/' + encodeURIComponent(name), undefined, 'DELETE'));
-            }
-        } else perform(() => submit(action, workers.filter(w => w.name === name)));
+        perform(() => submit(action, devices.filter(w => w.name === name)));
     };
-    $('check-all').onclick = () => perform(() => submit('check', workers.filter(w => w.online && !w.job)));
-    $('selected').onclick = () => perform(() => submit('install', workers.filter(w => selected.has(w.name))));
-    $('install-all').onclick = () => perform(() => submit('install', workers.filter(w => w.role === 'agent' && w.ready)));
+    $('check-all').onclick = () => perform(() => submit('check', devices.filter(w => w.online && !w.job && !w.reason)));
+    $('selected').onclick = () => perform(() => submit('install', devices.filter(w => selected.has(w.name))));
+    $('install-all').onclick = () => perform(() => submit('install', devices.filter(w => w.role === 'agent' && w.ready)));
     await refresh();
     setInterval(refresh, 5000);
 }

@@ -14,6 +14,7 @@ import urllib.error
 import psutil
 
 from backup import Backup
+import software_updates
 
 # Configuration. The install script writes these into an environment file
 # (/etc/homelab-agent.env on Linux) so this source file stays identical on
@@ -1588,6 +1589,7 @@ def check_requested(reply):
 def send_metrics(data):
     """POST JSON payload to server with verification key."""
     # Last thing before sending: the dashboard compares it with its own clock.
+    data["software_update"] = software_updates.capabilities(SERVER_URL)
     data["sent_at"] = time.time()
     payload = json.dumps(data).encode("utf-8")
     req = urllib.request.Request(
@@ -1601,8 +1603,12 @@ def send_metrics(data):
     try:
         with urllib.request.urlopen(req, timeout=3) as response:
             body = response.read()
+            direct = response.geturl() == SERVER_URL
         try:
-            check_requested(json.loads(body))
+            reply = json.loads(body)
+            check_requested(reply)
+            if direct and isinstance(reply, dict) and reply.get("software_update"):
+                software_updates.dispatch(SERVER_URL, reply["software_update"])
         except ValueError:
             pass
         return True
@@ -1618,6 +1624,7 @@ def main():
         print("Set it in the agent environment file, or re-run the install script.")
         return
 
+    software_updates.revision()
     state.is_vm, reason = resolve_is_vm()
 
     print(f"Starting Enhanced Home Lab Dashboard Agent...")
