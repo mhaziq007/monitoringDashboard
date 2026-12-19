@@ -6,15 +6,16 @@ import { esc } from './format.js';
 
 const $ = id => document.getElementById(id);
 const base = '/api/updater';
-const selected = new Map();
+const selected = new Set();
 const active = job => !['done', 'failed', 'cancelled'].includes(job.state);
 const short = hash => hash?.slice(0, 8) || 'Unknown';
 let devices = [];
 let busy = false;
 
 function row(w) {
-    const status = w.job?.state || w.reason || (!w.online ? 'Offline' : w.available ? 'Update available'
-        : w.fresh && w.candidate === w.revision ? 'Current' : 'Check required');
+    const status = w.job?.detail === 'Waiting for signed release check' ? 'Checking before update'
+        : w.job?.state || w.reason || (!w.online ? 'Offline' : w.available ? 'Update available'
+        : w.fresh ? 'Current' : 'Awaiting check');
     return `<article class="worker" data-name="${esc(w.name)}">
         <div class="identity">
             ${w.role === 'agent' ? `<input type="checkbox" aria-label="Select ${esc(w.name)}"
@@ -22,7 +23,8 @@ function row(w) {
             <div><strong>${esc(w.name)}</strong><small>${esc(w.platform || 'Awaiting connection')}${w.role === 'both' ? ' · Server + agent' : ''}${w.authenticated ? ' / Signed requests' : ''}</small></div>
         </div>
         <div><small>Installed</small><code>${esc(short(w.revision))}</code></div>
-        <div><small>Release</small>${esc(w.tag || '—')} <small>${w.candidate ? esc(short(w.candidate)) : ''}</small></div>
+        <div><small>Release</small>${esc(w.tag || '—')} <small>${w.candidate ? esc(short(w.candidate)) : ''}</small>
+            ${w.checked ? '<small>Checked ' + esc(new Date(w.checked * 1000).toLocaleTimeString()) + '</small>' : ''}</div>
         <span class="update-state" data-state="${esc(status)}">${esc(status)}</span>
         <div class="update-actions">
             <button class="btn btn--quiet" data-action="check" ${w.online && !w.job && !w.reason ? '' : 'disabled'}>Check</button>
@@ -34,10 +36,12 @@ function render(data) {
     devices = data.targets;
     for (const w of devices) {
         w.job = data.jobs.find(j => active(j) && j.name === w.name);
-        w.ready = w.available && w.online && !w.job && !w.reason;
+        w.eligible = w.role === 'agent' && w.online && !w.reason && (!w.job || w.job.action === 'check');
+        w.ready = w.role === 'agent' ? w.eligible && (!w.fresh || w.available || !!w.job)
+            : w.online && !w.reason && w.available && !w.job;
     }
-    for (const [name, target] of selected) {
-        if (!devices.some(w => w.ready && w.name === name && w.candidate === target)) selected.delete(name);
+    for (const name of selected) {
+        if (!devices.some(w => w.ready && w.name === name)) selected.delete(name);
     }
     const agents = devices.filter(w => w.role === 'agent');
     const server = devices.find(w => w.role !== 'agent');
@@ -55,7 +59,7 @@ function render(data) {
     $('upgrade-help').hidden = !agents.some(w => w.reason === 'Upgrade agent once');
     $('check-all').disabled = !devices.some(w => w.online && !w.job && !w.reason);
     $('selected').disabled = !selected.size;
-    $('install-all').disabled = !agents.some(w => w.ready);
+    $('install-all').disabled = !agents.some(w => w.eligible);
     paint('activity', data.jobs.map(j => `<div class="update-log">
         <time>${esc(new Date(j.created * 1000).toLocaleString())}</time>
         <span><b>${esc(j.name)}</b> · ${esc(j.action)} ${esc(j.tag)} · ${esc(j.actor)}</span>
@@ -90,12 +94,14 @@ async function change(path, body, method = 'POST') {
 async function submit(action, list) {
     if (!list.length) return;
     if (action === 'install') {
-        const releases = list.map(w => w.name + ' → ' + w.tag + ' (' + short(w.candidate) + ')');
-        if (!confirm('Install and restart these services?\n\n' + releases.join('\n') +
+        const releases = list.map(w => w.name + ' → ' + (w.available && !w.job
+            ? w.tag + ' (' + short(w.candidate) + ')' : 'Latest signed release if available'));
+        if (!confirm('Install updates and restart updated services?\n\n' + releases.join('\n') +
             (list.some(w => w.role !== 'agent') ? '\n\nThe dashboard will briefly disconnect.' : ''))) return;
+        if (list.every(w => w.role === 'agent')) action = 'latest';
     }
     await change('/jobs', { action, targets: Object.fromEntries(
-        list.map(w => [w.name, action === 'install' ? w.candidate : ''])) });
+        list.map(w => [w.name, action !== 'check' && w.available && !w.job ? w.candidate : ''])) });
 }
 
 async function perform(fn) {
@@ -116,7 +122,7 @@ async function start() {
     document.querySelector('.sidebar a[href="settings.html"]')?.setAttribute('aria-current', 'location');
     $('agents').onchange = event => {
         const name = event.target.closest('.worker').dataset.name;
-        if (event.target.checked) selected.set(name, devices.find(w => w.name === name).candidate);
+        if (event.target.checked) selected.add(name);
         else selected.delete(name);
         $('agents').dataset.rendered = '';
         $('selected').disabled = !selected.size;
@@ -129,7 +135,7 @@ async function start() {
     };
     $('check-all').onclick = () => perform(() => submit('check', devices.filter(w => w.online && !w.job && !w.reason)));
     $('selected').onclick = () => perform(() => submit('install', devices.filter(w => selected.has(w.name))));
-    $('install-all').onclick = () => perform(() => submit('install', devices.filter(w => w.role === 'agent' && w.ready)));
+    $('install-all').onclick = () => perform(() => submit('install', devices.filter(w => w.eligible)));
     await refresh();
     setInterval(refresh, 5000);
 }

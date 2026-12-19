@@ -110,6 +110,70 @@ def test_transport(tmp_path):
         worker.Worker(dict(url="http://example.com"))
 
 
+def test_automatic_checks(client, monkeypatch):
+    report(client, "one")
+    report(client, "two", secure=False)
+    monkeypatch.setattr(main, "RUNNING_COMMIT", OLD)
+    calls = []
+    monkeypatch.setattr(api_updater, "dispatch_server", lambda: calls.append(True))
+    api_updater.schedule_checks()
+    api_updater.schedule_checks()
+    jobs = client.get(URL).json()["jobs"]
+    assert calls == [True]
+    assert sorted(j["name"] for j in jobs) == sorted(["one", api_updater.SERVER])
+    assert all(j["action"] == "check" for j in jobs)
+    finish(client, "one", report(client, "one")).raise_for_status()
+    api_updater.schedule_checks()
+    assert report(client, "one") is None
+    with api_updater.store() as db:
+        db.execute("UPDATE releases SET checked=checked-2701")
+    api_updater.schedule_checks()
+    assert report(client, "one")["action"] == "check"
+
+
+def test_latest_reuses_check_and_pins_release(client):
+    report(client, "one")
+    report(client, "two", revision=NEW)
+    queue(client, {"one": ""}, "check").raise_for_status()
+    first = report(client, "one")
+    queue(client, {"one": "", "two": ""}, "latest").raise_for_status()
+    assert report(client, "one") is None
+    assert queue(client, {"one": ""}, "latest").status_code == 409
+    assert queue(client, {api_updater.SERVER: ""}, "latest").status_code == 409
+    finish(client, "two", report(client, "two", NEW), revision=NEW).raise_for_status()
+    finish(client, "one", first).raise_for_status()
+    install = report(client, "one")
+    assert (install["action"], install["target"], install["tag"]) == ("install", NEW, "v1.2.3")
+    finish(client, "one", install, revision=NEW).raise_for_status()
+    assert report(client, "two", NEW) is None
+    assert report(client, "one", NEW) is None
+    agents = [t for t in client.get(URL).json()["targets"] if t["role"] == "agent"]
+    assert all(t["fresh"] and not t["available"] for t in agents)
+
+
+def test_latest_failure_stops_pending_install(client):
+    for host in ("one", "two"):
+        report(client, host)
+    queue(client, {"one": "", "two": ""}, "latest").raise_for_status()
+    finish(client, "one", report(client, "one")).raise_for_status()
+    pending = report(client, "two")
+    finish(client, "one", report(client, "one"), "failed").raise_for_status()
+    finish(client, "two", pending).raise_for_status()
+    assert report(client, "two") is None
+
+
+def test_check_timeout_does_not_block_next_install(client):
+    for host in ("one", "two"):
+        report(client, host)
+    queue(client, {"one": "", "two": ""}, "latest").raise_for_status()
+    finish(client, "two", report(client, "two")).raise_for_status()
+    assert report(client, "two") is None
+    with api_updater.store() as db:
+        db.execute("UPDATE jobs SET changed=0 WHERE name='one' AND action='check'")
+    assert report(client, "two")["action"] == "install"
+    assert report(client, "one") is None
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     if not shutil.which("ssh-keygen"):
