@@ -1842,6 +1842,9 @@ for _area in (api_accounts, api_checks, api_alerts, api_backups, api_nodes, api_
               api_integrations, api_ai, api_more):
     app.include_router(_area.router)
 
+import api_updater  # noqa: E402
+app.include_router(api_updater.router)
+
 # Mount frontend static files
 backend_dir = os.path.dirname(os.path.abspath(__file__))
 frontend_dir = os.path.abspath(os.path.join(backend_dir, "../frontend"))
