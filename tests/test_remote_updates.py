@@ -22,7 +22,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "lab.db"))
     monkeypatch.setattr(main, "devices", {"one": {}, "two": {}})
     main.init_db()
-    c = TestClient(main.app)
+    c = TestClient(main.app, base_url="https://testserver")
     account = {"username": "admin", "password": "a-long-password"}
     c.post("/api/auth/register", json=account).raise_for_status()
     token = c.post("/api/auth/login", json=account).json()["token"]
@@ -58,7 +58,7 @@ def test_access(client, monkeypatch):
 def test_discovery_and_transport(client):
     report(client, "one", secure=False)
     targets = {w["name"]: w for w in client.get(URL).json()["targets"]}
-    assert targets["one"]["reason"] == "HTTPS required"
+    assert targets["one"]["reason"] == "Set a LAN key or use HTTPS"
     assert targets["two"]["reason"] == "Upgrade agent once"
     assert queue(client, {"one": ""}, "check").status_code == 409
     assert client.post(URL + "/workers", json={}).status_code in (404, 405)

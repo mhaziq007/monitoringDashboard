@@ -19,6 +19,7 @@ import auth
 import alerting
 import mutes
 import report_shape
+import lan_auth
 import sessions as session_store
 
 import main
@@ -94,16 +95,36 @@ async def request_update_check(current_user: str = Depends(main.require_admin)):
 # key cannot fill the server's memory with made-up nodes.
 MAX_NODES = 200
 
-@router.post("/api/report")
-async def report_metrics(data: dict, x_agent_key: str = Header(None)):
-    stored_key = main.get_agent_auth_key()
-    on_new_key = bool(x_agent_key and stored_key and secrets.compare_digest(x_agent_key, stored_key))
-    if not on_new_key:
-        previous = await asyncio.to_thread(main.read_previous_agent_key, time.time()) if x_agent_key else None
-        if not previous or not secrets.compare_digest(x_agent_key, previous["key"]):
-            raise HTTPException(status_code=401, detail="Unauthorized agent key")
+def signed_report(request, name, raw):
+    try:
+        key = lan_auth.key_file(name).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        raise HTTPException(401, "Authentication failed") from None
+    with main.api_updater.store() as db:
+        proof = lan_auth.authenticate(db, request, key, lan_auth.wire.REPORT, raw)
+    return key, proof
 
+
+@router.post("/api/report")
+async def report_metrics(data: dict, request: Request, x_agent_key: str = Header(None)):
     hostname = data.get("hostname")
+    signed = lan_auth.wire.HEADER in request.headers
+    key = proof = None
+    if signed:
+        if not report_shape.valid_hostname(hostname) or x_agent_key is not None:
+            raise HTTPException(401, "Authentication failed")
+        key, proof = await asyncio.to_thread(signed_report, request, hostname, await request.body())
+        on_new_key = True
+    else:
+        stored_key = main.get_agent_auth_key()
+        on_new_key = bool(x_agent_key and stored_key and secrets.compare_digest(x_agent_key, stored_key))
+        if not on_new_key:
+            previous = await asyncio.to_thread(main.read_previous_agent_key, time.time()) if x_agent_key else None
+            if not previous or not secrets.compare_digest(x_agent_key, previous["key"]):
+                raise HTTPException(status_code=401, detail="Unauthorized agent key")
+        if report_shape.valid_hostname(hostname) and lan_auth.key_file(hostname).exists():
+            raise HTTPException(401, "Signed report required")
+
     if not hostname:
         return {"status": "error", "message": "Missing hostname"}
     if not report_shape.valid_hostname(hostname):
@@ -111,6 +132,12 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     if hostname not in main.devices and len(main.devices) >= MAX_NODES:
         raise HTTPException(status_code=429, detail=f"Already watching {MAX_NODES} nodes; remove one first")
     data = report_shape.clean(data)
+    info = data.get("software_update")
+    if info:
+        # Never trust a client-supplied claim that its connection was secure.
+        tls = request.url.scheme == "https" or (request.client and request.client.host in ("127.0.0.1", "::1"))
+        info["secure"] = bool(signed or (tls and info.get("secure")))
+        info["authenticated"] = signed
     if on_new_key:
         main.old_key_hosts.discard(hostname)
     else:
@@ -148,16 +175,16 @@ async def report_metrics(data: dict, x_agent_key: str = Header(None)):
     reply = {"status": "ok"}
     if main.update_check["id"] is not None:
         reply["check_updates"] = main.update_check["id"]   # agents older than this ignore it
-    info = data.get("software_update")
     if info and info.get("secure") and hostname != main.api_updater.SERVER and on_new_key:
         try:
-            job = await asyncio.to_thread(main.api_updater.take, hostname)
+            receipt = lan_auth.wire.job_token(key, proof) if signed else None
+            job = await asyncio.to_thread(main.api_updater.take, hostname, receipt)
             if job:
                 reply["software_update"] = job
         except sqlite3.Error:
             # A busy update queue must not break monitoring.
             pass
-    return reply
+    return lan_auth.answer(reply, key, proof) if signed else reply
 
 @router.get("/api/devices")
 async def get_devices(current_user: str = Depends(main.get_current_user)):

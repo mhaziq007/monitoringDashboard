@@ -13,10 +13,11 @@ import time
 from contextlib import closing, contextmanager
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import Request, APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 import main
+import lan_auth
 
 router = APIRouter(prefix="/api/updater")
 ACTIVE = ("queued", "checking", "verifying", "restarting", "recovering")
@@ -70,14 +71,16 @@ def target(name, db):
     if not info:
         reason = "Upgrade agent once"
     elif not info.get("secure"):
-        reason = "HTTPS required"
+        reason = "Set a LAN key or use HTTPS"
     elif not re.fullmatch(SHA, revision):
         reason = "Git checkout required"
     elif info.get("platform") not in ("Linux", "Windows"):
         reason = "Unsupported platform"
     row = db.execute("SELECT * FROM releases WHERE name=? AND revision=?", (name, revision)).fetchone()
     fresh = bool(row and row["checked"] > time.time() - 3600)
-    return dict(name=name, role=role, revision=revision, platform=info.get("platform") or d.get("os_info"),
+    return dict(name=name, role=role, authenticated=bool(info.get("authenticated")),
+                needs_lan_key=bool(info and not info.get("secure")),
+                revision=revision, platform=info.get("platform") or d.get("os_info"),
                 online=name == SERVER or time.time() - d.get("last_seen", 0) < main.OFFLINE_THRESHOLD,
                 reason=reason, fresh=fresh, available=fresh and row["candidate"] != revision,
                 tag=row and row["tag"], candidate=row and row["candidate"])
@@ -142,7 +145,7 @@ def dispatch_server():
                 stop_queue(db)
 
 
-def take(name):
+def take(name, receipt=None):
     """Claim at most one job. Never expose a server job on the reporting route."""
     with store() as db:
         job = db.execute("SELECT * FROM jobs WHERE name=? AND state='queued'", (name,)).fetchone()
@@ -160,12 +163,15 @@ def take(name):
                 db.execute("UPDATE jobs SET state='failed',detail='Run another check' WHERE id=?", (job["id"],))
                 stop_queue(db)
                 return None
-        token = secrets.token_urlsafe(32)
+        token = receipt or secrets.token_urlsafe(32)
         state = "checking" if job["action"] == "check" else "verifying"
         db.execute("UPDATE jobs SET state=?,changed=? WHERE id=?", (state, time.time(), job["id"]))
-        db.execute("INSERT INTO receipts VALUES(?,?)", (job["id"], digest(token)))
-        return dict(job=job["id"], action=job["action"], tag=job["tag"], target=job["target"],
-                    role=w["role"], token=token)
+        stored = "mac:" + digest(token) if receipt else digest(token)
+        db.execute("INSERT INTO receipts VALUES(?,?)", (job["id"], stored))
+        command = dict(job=job["id"], action=job["action"], tag=job["tag"], target=job["target"], role=w["role"])
+        if not receipt:
+            command["token"] = token
+        return command
 
 
 class Progress(BaseModel):
@@ -179,13 +185,21 @@ class Progress(BaseModel):
 
 
 @router.post("/progress")
-def progress(body: Progress, x_update_token: str = Header(default="")):
+def progress(body: Progress, request: Request, raw: bytes = Depends(lan_auth.raw_body),
+             x_update_token: str = Header(default="")):
     now = time.time()
     with store() as db:
-        job = db.execute("""SELECT jobs.* FROM jobs JOIN receipts ON jobs.id=receipts.job
-                          WHERE id=? AND name=? AND digest=?""",
-                         (body.job, body.name, digest(x_update_token))).fetchone()
+        job = db.execute("""SELECT jobs.*, receipts.digest FROM jobs JOIN receipts ON jobs.id=receipts.job
+                          WHERE id=? AND name=?""", (body.job, body.name)).fetchone()
         if not job or job["state"] not in ACTIVE:
+            raise HTTPException(403, "Unknown update job")
+        stored = job["digest"]
+        proof = None
+        if stored.startswith("mac:"):
+            if x_update_token:
+                raise HTTPException(403, "Signed callback required")
+            proof = lan_auth.authenticate(db, request, stored[4:], lan_auth.wire.PROGRESS, raw)
+        elif not secrets.compare_digest(stored, digest(x_update_token)):
             raise HTTPException(403, "Unknown update job")
         if job["action"] == "check":
             if body.state not in ("failed", "done"):
@@ -205,6 +219,7 @@ def progress(body: Progress, x_update_token: str = Header(default="")):
         if body.state == "failed" and job["action"] == "install":
             stop_queue(db)
         device = main.devices.get(body.name, {})
-        return {"accepted": True, "server": main.RUNNING_COMMIT,
+        response = {"accepted": True, "server": main.RUNNING_COMMIT,
                 "agent_age": now - device.get("last_seen", 0),
                 "agent_revision": (device.get("software_update") or {}).get("revision")}
+    return lan_auth.answer(response, stored[4:], proof) if proof else response
