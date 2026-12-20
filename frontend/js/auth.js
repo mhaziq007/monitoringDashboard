@@ -1,6 +1,7 @@
 /* Auth overlay: first-run registration, sign in, sign out. Shared by both pages. */
 
 import { api, postJson, token, Unauthorized } from './api.js';
+import { sessionPath, setPages } from './capabilities.js';
 import { setRole } from './role.js';
 
 let isFirstRun = false;
@@ -64,17 +65,18 @@ export async function ensureAuthenticated() {
         // Confirm the stored token is still valid, otherwise the dashboard
         // flashes into view and then bounces back to the login screen.
         try {
-            const response = await api('/api/auth/me');
+            const response = await api(sessionPath);
             if (response.ok) {
-                setRole((await response.json()).role);
-                return true;
+                const session = await response.json();
+                setRole(session.role);
+                return setPages(session.pages);
             }
         } catch (err) {
             if (!(err instanceof Unauthorized)) {
                 // Server unreachable rather than session expired: let the page
                 // load so the connection indicator can report the outage.
                 console.warn('Could not verify session:', err);
-                return true;
+                return setPages(undefined);
             }
         }
         token.clear();

@@ -3,10 +3,11 @@
    settings (the Settings page).
    Server: backend/dnscheck.py, backend/certcheck.py, agent.py's VPN check. */
 
+import { hasPanel } from './capabilities.js';
 import { api, getJson } from './api.js';
 import { toast } from './toast.js';
 import { ago, esc } from './format.js';
-import { pathState, renderTailnet } from './tailnet-graph.js';
+let pathState, renderTailnet;
 
 const $ = (id) => document.getElementById(id);
 const checkedAgo = (t) => (t ? ` · checked ${ago(Date.now() / 1000 - t)}` : '');
@@ -207,9 +208,9 @@ function renderTailscale(ts) {
 async function load() {
     try {
         const data = await getJson('/api/netchecks');
-        renderDns(data.dns);
-        renderCerts(data.certs, data.certs.warn_days);
-        renderVpn(data.vpn);
+        if (hasPanel('dns')) renderDns(data.dns);
+        if (hasPanel('certs')) renderCerts(data.certs, data.certs.warn_days);
+        if (hasPanel('vpn')) renderVpn(data.vpn);
     } catch (err) {
         console.error('Network checks request failed:', err);
     }
@@ -319,7 +320,8 @@ export function startNetChecksPanel() {
 }
 
 /** The Network page: the tailnet map. */
-export function startTailscalePanel() {
+export async function startTailscalePanel() {
+    ({ pathState, renderTailnet } = await import('./tailnet-graph.js'));
     loadTailscale();
     setInterval(loadTailscale, 60000);
 }

@@ -2,6 +2,7 @@
    reach admins only; device names reach viewers only when Settings allows.
    Server: backend/api_integrations.py (router.py, netalertx.py). */
 
+import { hasPanel } from './capabilities.js';
 import { getJson } from './api.js';
 import { esc, ago, bytes, speed, uptime } from './format.js';
 
@@ -143,8 +144,12 @@ async function readDevices() {
 }
 
 export function startNetworkPanels() {
-    readRouter();
-    readDevices();
-    setInterval(readRouter, ROUTER_EVERY);
-    setInterval(readDevices, DEVICES_EVERY);
+    if (hasPanel('router')) {
+        readRouter();
+        setInterval(readRouter, ROUTER_EVERY);
+    }
+    if (hasPanel('netalertx')) {
+        readDevices();
+        setInterval(readDevices, DEVICES_EVERY);
+    }
 }

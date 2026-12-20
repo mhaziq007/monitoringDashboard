@@ -527,3 +527,46 @@ def test_admin_password_checks_count_toward_the_limit(signed_in):
     for _ in range(5):
         assert add_user(signed_in, current="wrong-guess").status_code == 403
     assert add_user(signed_in).status_code == 429
+
+
+def test_navigation_tracks_configuration_and_reports(viewer, monkeypatch):
+    admin, reader = viewer
+    monkeypatch.setattr(main, "services_list", [])
+    monkeypatch.setattr(main.locator, "info", lambda: None)
+    path = "/api/auth/me?navigation=true"
+    assert TestClient(main.app).get(path).status_code == 401
+
+    def pages(c):
+        return c.get(path).json()["pages"]
+
+    empty = {"music": [], "media": [], "network": [], "health": [], "ai": [], "security": ["sessions"]}
+    assert pages(admin) == pages(reader) == empty
+    main.navidrome.write_settings(main.DB_PATH, {"enabled": True, "url": "https://offline"})
+    assert pages(admin) == empty  # missing credentials
+    music = {"enabled": True, "url": "https://offline", "api_key": "private"}
+    main.navidrome.write_settings(main.DB_PATH, music)
+    # No successful poll is needed, even for viewers. Only panel names are returned.
+    assert pages(admin) == pages(reader) == {**empty, "music": ["navidrome"]}
+    main.navidrome.write_settings(main.DB_PATH, {**music, "enabled": False})
+    assert pages(reader) == empty
+
+    main.devices["host"] = {"gpu": {"name": "GPU"}, "vpn_checks": [{"name": "vpn"}],
+                            "tailscale": {"peers": []}}
+    assert pages(reader) == {**empty, "ai": ["gpu"], "health": ["vpn"], "network": ["tailscale"]}
+    main.devices.clear()
+    main.services_list.append({"url": "https://example.org"})
+    main.authelia.write_settings(main.DB_PATH, {"enabled": True, "url": "https://login"})
+    assert pages(admin) == {**empty, "health": ["certs"], "security": ["authelia", "sessions"]}
+    assert pages(reader) == {**empty, "health": ["certs"]}
+
+
+def test_navigation_groups_enabled_panels(signed_in, monkeypatch):
+    monkeypatch.setattr(main, "services_list", [])
+    main.downloads.write_settings(main.DB_PATH, {"qbit": {"enabled": True, "url": "http://local"}})
+    main.ollama.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
+    main.scrutiny.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
+    main.tdarr.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
+    pages = signed_in.get("/api/auth/me?navigation=true").json()["pages"]
+    assert pages["media"] == ["tdarr", "downloads"]
+    assert pages["ai"] == ["ollama"]
+    assert pages["health"] == ["scrutiny"]

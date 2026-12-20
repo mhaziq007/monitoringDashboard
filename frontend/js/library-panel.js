@@ -2,6 +2,7 @@
    asked and file names reach viewers only when Settings allows.
    Server: backend/api_integrations.py (seerr.py, tdarr.py). */
 
+import { hasPanel } from './capabilities.js';
 import { getJson } from './api.js';
 import { esc, ago } from './format.js';
 
@@ -182,8 +183,12 @@ async function readTdarr() {
 export function startLibraryPanels(connected) {
     const seerr = async () => { const on = await readSeerr(); if (on !== undefined) connected('seerr', on); };
     const tdarr = async () => { const on = await readTdarr(); if (on !== undefined) connected('tdarr', on); };
-    seerr();
-    tdarr();
-    setInterval(seerr, SEERR_EVERY);
-    setInterval(tdarr, TDARR_EVERY);
+    if (hasPanel('seerr')) {
+        seerr();
+        setInterval(seerr, SEERR_EVERY);
+    }
+    if (hasPanel('tdarr')) {
+        tdarr();
+        setInterval(tdarr, TDARR_EVERY);
+    }
 }

@@ -28,6 +28,7 @@ For exhaustive technical guides, please refer to the dedicated documentation sui
 
 - **🌐 Push-Based Telemetry**: Client nodes push telemetry outbound every 5 seconds. Seamlessly operates through NATs, firewalls, and VPN tunnels without requiring open inbound ports on monitored hosts.
 - **⚡ Real-Time SSE Streaming**: Live updates stream directly into your browser over an efficient persistent HTTP Server-Sent Events connection.
+- **Automatic navigation** — Media, Music, AI, Health and Network appear when they have configured integrations or relevant agent reports. Disabled panels skip their requests and polling. A configured service stays visible during an outage. Security includes your signed-in sessions. Admins can connect integrations in Settings. Navigation refreshes after saving settings, when returning to a tab and once a minute while visible.
 - **🎨 Zero-Build Modern UI**: Built with vanilla ES6 JavaScript modules, HTML5 Canvas, and a token-driven CSS architecture. Zero `npm build`, Webpack, or framework bloat required.
 - **🔒 Multi-Layer Security**:
   - Administrative access secured with **PBKDF2-HMAC-SHA256** password hashing and 14-day bearer session tokens.
