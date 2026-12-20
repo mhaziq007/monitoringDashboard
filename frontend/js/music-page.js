@@ -4,7 +4,7 @@
    playlists reach viewers only when Settings allows. Covers come through the
    dashboard server. Server: backend/api_more.py (navidrome.py, explo.py). */
 
-import { ensureAuthenticated } from './auth.js';
+import { hasPanel } from './capabilities.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
 import { getJson } from './api.js';
@@ -16,7 +16,7 @@ const $ = (id) => document.getElementById(id);
 const n = (value) => Number(value).toLocaleString();
 const plural = (count, word) => `${n(count)} ${word}${count === 1 ? '' : 's'}`;
 const fact = (html, tone = '') => `<span class="qb__fact"${tone ? ` data-tone="${tone}"` : ''}>${html}</span>`;
-const loaded = { nd: null, ex: null };
+const loaded = { nd: hasPanel('navidrome') ? null : false, ex: hasPanel('explo') ? null : false };
 const summary = mountSummary($('music-summary'), ['library', 'discovery']);
 
 function headline(el, status, app, line, tone, hasData) {
@@ -224,8 +224,7 @@ async function readExplo() {
     renderExploTracks();
 }
 
-async function start() {
-    if (!await ensureAuthenticated()) return;
+function start() {
     mountShell();
     $('ex-search').addEventListener('input', filterTracks);
     $('ex-filter').addEventListener('change', filterTracks);
@@ -239,10 +238,14 @@ async function start() {
         localStorage.setItem('exploTab', exploTab);
         renderExploTracks();
     });
-    readNavidrome();
-    readExplo();
-    setInterval(readNavidrome, 30000);
-    setInterval(readExplo, 5 * 60000);
+    if (hasPanel('navidrome')) {
+        readNavidrome();
+        setInterval(readNavidrome, 30000);
+    }
+    if (hasPanel('explo')) {
+        readExplo();
+        setInterval(readExplo, 5 * 60000);
+    }
     connectStream({});   // keeps the topbar's link indicator honest
 }
 

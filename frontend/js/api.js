@@ -25,6 +25,9 @@ export async function api(path, options = {}) {
 
     const response = await fetch(`${base}${path}`, { ...options, headers });
     if (response.status === 401) throw new Unauthorized('Session rejected');
+    if (response.ok && options.method === 'PUT' && path.startsWith('/api/settings/')) {
+        window.dispatchEvent(new Event('settings-saved'));
+    }
     return response;
 }
 

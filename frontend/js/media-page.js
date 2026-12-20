@@ -4,14 +4,11 @@
    (library-panel.js). Server: backend/api_media.py, api_downloads.py and
    api_integrations.py; settings: settings.html. */
 
-import { ensureAuthenticated } from './auth.js';
+import { hasPanel } from './capabilities.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
 import { api, getJson } from './api.js';
 import { esc, ago, bytes } from './format.js';
-import { startJellyfinPanel } from './jellyfin-panel.js';
-import { startDownloadsPanel } from './downloads-panel.js';
-import { startLibraryPanels } from './library-panel.js';
 import { fillImages } from './blob-images.js';
 
 const $ = (id) => document.getElementById(id);
@@ -316,17 +313,27 @@ function connected(part, on) {
 }
 
 async function start() {
-    if (!await ensureAuthenticated()) return;
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
-    frame.mount();
-    mountMemories();
-    mountPhotoSize();
-    startJellyfinPanel((on) => connected('jellyfin', on));
-    startDownloadsPanel((on) => connected('downloads', on));
-    startLibraryPanels(connected);
-    await read();
-    setInterval(read, READ_EVERY);
+    for (const name of Object.keys(parts)) {
+        if (!hasPanel(name)) parts[name] = false;
+    }
+    if (hasPanel('jellyfin')) {
+        import('./jellyfin-panel.js').then(m => m.startJellyfinPanel(on => connected('jellyfin', on)));
+    }
+    if (hasPanel('downloads')) {
+        import('./downloads-panel.js').then(m => m.startDownloadsPanel(on => connected('downloads', on)));
+    }
+    if (hasPanel('seerr') || hasPanel('tdarr')) {
+        import('./library-panel.js').then(m => m.startLibraryPanels(connected));
+    }
+    if (hasPanel('immich')) {
+        frame.mount();
+        mountMemories();
+        mountPhotoSize();
+        await read();
+        setInterval(read, READ_EVERY);
+    }
 }
 
 start();

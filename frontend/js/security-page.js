@@ -1,15 +1,12 @@
 /* Security page: your signed-in sessions (everyone), and the audit log of
    sign-ins and sensitive changes (admins only). */
 
-import { ensureAuthenticated } from './auth.js';
+import { hasPanel } from './capabilities.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
 import { api, getJson } from './api.js';
 import { logout } from './auth.js';
 import { toast } from './toast.js';
-import { startCrowdsec } from './crowdsec-panel.js';
-import { startGeo } from './geo-panel.js';
-import { startAuthelia } from './authelia-panel.js';
 import { esc, ago } from './format.js';
 import { isAdmin } from './role.js';
 
@@ -304,7 +301,6 @@ async function refresh() {
 }
 
 async function start() {
-    if (!await ensureAuthenticated()) return;
     mountShell();
     connectStream({});   // keeps the topbar's link indicator honest
 
@@ -326,9 +322,11 @@ async function start() {
     });
     $('audit-more').addEventListener('click', () => loadLog({ append: true }));
 
-    startCrowdsec();
-    startGeo();
-    startAuthelia();
+    $('crowdsec-title').closest('section').hidden = !hasPanel('crowdsec');
+    $('geo-title').closest('section').hidden = !hasPanel('geo');
+    if (hasPanel('crowdsec')) import('./crowdsec-panel.js').then(m => m.startCrowdsec());
+    if (hasPanel('geo')) import('./geo-panel.js').then(m => m.startGeo());
+    if (hasPanel('authelia')) import('./authelia-panel.js').then(m => m.startAuthelia());
     await Promise.all([loadSessions(), loadLog(), loadSummary()]);
 }
 

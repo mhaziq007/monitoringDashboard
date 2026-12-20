@@ -1,5 +1,6 @@
 /* Devices page: fleet summary, node grid, detail drawer, threshold alerts. */
 
+import { hasPanel } from './capabilities.js';
 import { ensureAuthenticated } from './auth.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
@@ -1620,6 +1621,13 @@ async function loadDiskForecasts() {
 }
 
 async function loadDrives() {
+    if (!hasPanel('scrutiny', 'health')) {
+        if (drives.length) {
+            drives = [];
+            redrawDetails();
+        }
+        return;
+    }
     try {
         drives = (await getJson('/api/drives')).drives || [];
         redrawDetails();
@@ -1829,6 +1837,7 @@ async function start() {
     loadLabPower();
     loadDiskForecasts();
     loadDrives();
+    window.addEventListener('navigation-change', loadDrives);
     loadUpdateCheck();
     loadHardware();
     loadIgnoredUnits();

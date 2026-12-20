@@ -2,19 +2,18 @@
    (netchecks-panel.js, tailnet-graph.js), the router and the devices
    NetAlertX sees (network-panel.js), and the internet's speed (speed-panel.js). Their settings: settings.html. */
 
-import { ensureAuthenticated } from './auth.js';
+import { hasPanel } from './capabilities.js';
 import { mountShell } from './shell.js';
 import { connectStream } from './stream.js';
-import { startTailscalePanel } from './netchecks-panel.js';
-import { startNetworkPanels } from './network-panel.js';
-import { startSpeedPanel } from './speed-panel.js';
 
-async function start() {
-    if (!await ensureAuthenticated()) return;
+function start() {
     mountShell();
-    startTailscalePanel();
-    startNetworkPanels();
-    startSpeedPanel();
+    document.getElementById('ts-title').closest('section').hidden = !hasPanel('tailscale');
+    if (hasPanel('tailscale')) import('./netchecks-panel.js').then(m => m.startTailscalePanel());
+    if (hasPanel('router') || hasPanel('netalertx')) {
+        import('./network-panel.js').then(m => m.startNetworkPanels());
+    }
+    if (hasPanel('speedtest')) import('./speed-panel.js').then(m => m.startSpeedPanel());
     connectStream({});   // keeps the topbar's link indicator honest
 }
 

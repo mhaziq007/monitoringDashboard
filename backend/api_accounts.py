@@ -12,6 +12,7 @@ from typing import Optional
 from fastapi import APIRouter, Request, Header, Query, HTTPException, Depends
 
 import audit
+import capabilities
 import auth
 import sessions as session_store
 
@@ -145,8 +146,15 @@ async def login(payload: dict, request: Request):
     return session
 
 @router.get("/api/auth/me")
-async def who_am_i(current_user: str = Depends(main.get_current_user)):
-    return {"username": current_user, "role": await asyncio.to_thread(main.user_role, current_user)}
+async def who_am_i(current_user: str = Depends(main.get_current_user), navigation: bool = False):
+    role = await asyncio.to_thread(main.user_role, current_user)
+    result = {"username": current_user, "role": role}
+    if navigation:
+        pages = await asyncio.to_thread(capabilities.pages, main.DB_PATH, role == "admin",
+                                        main.services_list, main.locator)
+        capabilities.add_reports(pages, main.devices)
+        result["pages"] = pages
+    return result
 
 @router.put("/api/auth/account")
 async def change_account(payload: dict, request: Request, current_user: str = Depends(main.get_current_user)):
