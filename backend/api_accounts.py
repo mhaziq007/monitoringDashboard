@@ -152,7 +152,7 @@ async def who_am_i(current_user: str = Depends(main.get_current_user), navigatio
     if navigation:
         pages = await asyncio.to_thread(capabilities.pages, main.DB_PATH, role == "admin",
                                         main.services_list, main.locator)
-        capabilities.add_reports(pages, main.devices)
+        capabilities.add_reports(pages, main.devices, main.drive_health.any())
         result["pages"] = pages
     return result
 

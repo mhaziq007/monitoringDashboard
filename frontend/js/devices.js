@@ -35,7 +35,8 @@ let samples = [];    // history for the selected range, oldest first
 let labPower = null;   // trailing fleet-draw averages, from /api/lab-power
 let range = '6h';
 let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
-let drives = [];          // Scrutiny's drives, each with the node it matched (or null)
+let drives = [];          // every drive's health, each with its node (or null)
+let driveSource = '';     // 'agents' or 'scrutiny'
 let hardwareWatch = {};   // hostname -> what it is watched for, from /api/inventory
 let ignoredUnits = {};    // hostname -> [systemd units that do not alert], from /api/settings/ignored-units
 let dozzle = { url: '', match_host: true };   // where the containers' "Logs" links go, from /api/settings/dozzle
@@ -1370,13 +1371,14 @@ function storageSection(device) {
     }).join(''), io);
 }
 
-/** Scrutiny's view of this node's drives; none when Scrutiny is not set up. */
+/** This node's drives and their SMART verdicts; none when nothing reads them. */
 function drivesSection(device) {
     const mine = drives.filter((d) => d.node === device.hostname);
     if (!mine.length) return '';
     const failing = mine.filter((d) => d.failing).length;
+    const warned = mine.filter((d) => d.status === 'warning').length;
     return section('Drive health', 'fa-heart-pulse', `<div class="ctr-list">${mine.map((d) => driveRow(d)).join('')}</div>`,
-        failing ? `<span class="drive__count">${failing} failing</span>` : 'SMART, from Scrutiny');
+        failing ? `<span class="drive__count">${failing} failing</span>` : warned ? plural(warned, 'warning') : driveSource === 'agents' ? 'SMART' : 'SMART, from Scrutiny');
 }
 
 /**
@@ -1621,7 +1623,7 @@ async function loadDiskForecasts() {
 }
 
 async function loadDrives() {
-    if (!hasPanel('scrutiny', 'health')) {
+    if (!hasPanel('scrutiny', 'health') && !hasPanel('drives', 'health')) {
         if (drives.length) {
             drives = [];
             redrawDetails();
@@ -1629,7 +1631,9 @@ async function loadDrives() {
         return;
     }
     try {
-        drives = (await getJson('/api/drives')).drives || [];
+        const data = await getJson('/api/drives');
+        drives = data.drives || [];
+        driveSource = data.source || 'scrutiny';
         redrawDetails();
     } catch (err) {
         console.error('Drive health request failed:', err);

@@ -437,9 +437,34 @@ The city file is about 130 MB; `--country` fetches a small country-only file
 instead (countries are shaded, with no city dots). Set `WYRMWATCH_GEOIP` in the
 service's environment to use a database somewhere else.
 
-### 5.2c Drive Health (Scrutiny)
-SMART data is collected by [Scrutiny](https://github.com/AnalogJ/scrutiny),
-which the dashboard reads; keep it running. Under
+### 5.2c Drive Health
+Each Linux agent reads its drives' SMART counters with `smartctl`, at startup
+and every 6 hours (`WYRMWATCH_SMART_HOURS` in `/etc/wyrmwatch-agent.env`).
+Reading them does not touch the data on a drive, and a drive that is spun down
+is left asleep. `install-agent.sh` installs `smartmontools` where it is missing
+(with apt, and not on virtual machines); `--no-smart` turns drive checks off.
+
+A node installed before this needs the package once, then a restart of the
+agent, since updating only pulls code:
+
+```bash
+sudo apt install --no-install-recommends smartmontools
+sudo systemctl restart wyrmwatch-agent
+```
+
+The agent must run as root to read drives. The Health page names the nodes that
+could not. When a drive has a problem you know about, **Accept** it there: it
+then alerts only if it gets worse. Windows agents do not check drives yet.
+
+#### Using Scrutiny instead, or moving off it
+[Scrutiny](https://github.com/AnalogJ/scrutiny) is used for as long as it is
+connected. To move off it, update the agents and let both run for a while: the
+Health page lists where they differ. Then choose **The agents** under
+**Settings → Drive health**, accept what you already know about, and turn
+Scrutiny off. If Scrutiny is one of your monitored services, remove it there
+first, or stopping it raises an alert.
+
+To connect it, under
 **Settings → Scrutiny**, enter the address of Scrutiny's web page
 (e.g. `http://192.168.0.105:8080`), test, and save. Scrutiny's API has no login
 of its own, so keep it on the LAN or tailnet, not behind Authelia: the

@@ -355,6 +355,8 @@ Containers also carry `cpu` (percent of one core), `mem` (bytes) and, when a lim
 
 `reboot_required` is `{ "since": 1797000000.0, "packages": ["linux-image-6.8.0-51-generic", "libc6"] }` while the machine waits for a restart to finish installing updates (Debian and Ubuntu's `/run/reboot-required` and its `.pkgs` list; on Windows, Windows Update's pending-restart registry keys, without a time or packages), `false` when it does not, and `null` where the agent cannot tell (other Linux distributions, older agents). The server moves `since` onto its own clock. It shows on the node's card and in the weekly report; it never alerts.
 
+`drives` is the last SMART reading of each drive, `null` until the first check is done: `[{ "name": "sda", "model": "WDC WD40EFRX", "serial": "WD-1", "wwn": "0x50014ee2b5d1c3f0", "protocol": "ATA", "capacity": 4000787030016, "temp": 36, "power_on_hours": 41210, "passed": true, "checked": 1796897022.1, "counts": { "reallocated": 0, "pending": 0, "uncorrectable": 0, "reported_uncorrectable": 0, "crc": 0 } }]`. NVMe drives count `media_errors`, `critical_warning`, `spare` and `spare_min`; `wear` is the percent of an SSD's rated life used. Leave out a counter the drive does not have. `drive_check` goes with it: `{ "at": 1796897022.1, "error": "", "asleep": ["sdb"] }`, or `{ "off": true }`. The server reads `drives` again only when `drive_check` changes, so a new reading needs a new `at`. Both are optional (3.3e).
+
 `failed_units` lists systemd units in the failed state, `[{ "unit": "restic-backup.service", "description": "Restic backup" }]` (empty when none), asked for once a minute; `null` from Windows and from Linux without systemd (3.3h).
 
 `sent_at` is the agent's clock when it sent the report; the server keeps `clock_offset` (seconds the agent is ahead, negative when behind) in its place (3.3g).
@@ -471,9 +473,24 @@ is switched off (3.3b) gets none.
   ```
   `status` is `learning` (not enough samples yet; only `based_on_hours` is set), `stable` (not filling, or more than a year away) or `filling`. `rate_per_day` is in bytes.
 
-### 3.3e Drive Health (Scrutiny)
-The server reads [Scrutiny](https://github.com/AnalogJ/scrutiny)'s
-`/api/summary` every 10 minutes; it does not collect SMART data itself.
+### 3.3e Drive Health
+Verdicts come from the agents' own readings (`drives` in the report, 3.1) or
+from Scrutiny. Scrutiny is used while it is connected, unless the agents are
+chosen under **Settings → Drive health**.
+
+**From the agents**, a drive is
+
+| `status` | when | alert |
+|---|---|---|
+| `failed` | it fails its own test, has pending or uncorrectable sectors, raises an NVMe critical warning, or has less spare than its limit | crit |
+| `warning` | it has reallocated sectors, reported uncorrectable errors or media errors, has used 90% of its rated life, or its cable (CRC) errors rose | warn |
+| `passed` | none of these, or only what was accepted | |
+
+A drive no longer reported keeps its verdict and its alert. Readings are kept
+for a year.
+
+**From Scrutiny**, the server reads [Scrutiny](https://github.com/AnalogJ/scrutiny)'s
+`/api/summary` every 10 minutes.
 A drive is shown under the node its Scrutiny **host ID** names (exactly,
 ignoring case, or by short name). A failing drive raises a crit alert, *<node>
 <drive> is failing*, through the usual channels; Scrutiny not answering for 30
@@ -491,6 +508,11 @@ Archived drives are left out.
                  "failing": true, "temp": 36, "power_on_hours": 41210, "collected": "2026-12-10T09:00:00Z" }] }
   ```
   `status` is `passed`, `failed_smart` (the drive's own verdict), `failed_scrutiny` (attributes past Backblaze's observed failure rates) or `failed` (both). `node` is `null` when the host ID matches no node. Failing drives come first.
+
+  Beside these: `source` (`agents` or `scrutiny`), `problems` (`[{ "node", "error" }]`, agents that could not check their drives) and `compare` (`[{ "node", "name", "scrutiny", "agent" }]`, where the two differ while both run; else `null`). From the agents, each drive also has `counts`, `accepted`, `rose` (counters that went up in the last 30 days), `missing` and `last_seen`.
+- **`POST /api/drives/accept`** (admin): `{ "node": "griffin", "id": "0x5000...", "accepted": true }` takes the counters as they are, so the drive alerts again only when one goes past them; `false` undoes it.
+- **`POST /api/drives/remove`** (admin): `{ "node", "id" }` stops watching a drive that is gone; `409` while it is still reported.
+- **`GET`/`PUT /api/settings/drives`** (admin): `{ "source": "agents" }`. `GET` adds `scrutiny`: whether it is connected.
 - **`GET /api/settings/scrutiny`** (admin): `{ "enabled": true, "url": "http://192.168.0.105:8080" }`.
 - **`PUT /api/settings/scrutiny`** (admin): the fields present change. Reads Scrutiny at once and records the change in the audit log.
 - **`POST /api/scrutiny/test`** (admin): `{ "url": "..." }`, blank for the saved one: `{ "ok": true, "drives": 4, "failing": 0 }`, or `502` with the reason (unreachable, a redirect, behind a login, not Scrutiny's API).

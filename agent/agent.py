@@ -15,6 +15,7 @@ import psutil
 
 from backup import Backup
 from envvars import env
+from smart import DriveHealth
 import software_updates
 import update_auth
 
@@ -75,6 +76,7 @@ class AgentState:
         self.last_docker_df = 0.0
         self.docker_root = None
         self.usage_running = False
+        self.drive_health = DriveHealth()   # SMART data, every few hours (smart.py)
 
 state = AgentState()
 
@@ -1490,6 +1492,7 @@ def gather_metrics():
     schedule_update_checks(time.time(), bool(docker_containers))
     schedule_vpn_check(time.time(), bool(docker_containers) and platform.system() == "Linux")
     schedule_docker_usage(time.time(), bool(docker_containers))
+    state.drive_health.maybe_start(time.time(), state.is_vm)
 
     return {
         "hostname": hostname,
@@ -1519,6 +1522,7 @@ def gather_metrics():
         "docker_disk": state.docker_disk,
         "pending_updates": state.pending_updates,
         "update_check": update_check_status(bool(docker_containers)),
+        **state.drive_health.report(),
         "is_vm": state.is_vm
     }
 

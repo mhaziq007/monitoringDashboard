@@ -59,9 +59,12 @@
                 <h2 class="section-head__title" id="drives-title"><i class="fa-solid fa-hard-drive" aria-hidden="true"></i>Drive health</h2>
                 <p class="section-head__sub backup__status" id="drives-status">Loading…</p>
             </div>
-            <a class="check-block__link" href="settings.html#scrutiny" data-admin>Settings</a>
+            <a class="check-block__link" href="settings.html#drives" data-admin>Settings</a>
         </div>
         <div class="ctr-list health-tiles" id="drives-list"></div>
+        <p class="field__hint health-hint" id="drives-problems" hidden></p>
+        <details class="monitor-help" id="drives-compare" hidden><summary id="drives-compare-title"></summary>
+            <div class="ctr-list" id="drives-compare-list"></div></details>
     </section>
 
     <section class="health-block" aria-labelledby="backups-title" id="backups-block" hidden>

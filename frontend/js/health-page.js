@@ -8,14 +8,15 @@ import { connectStream } from './stream.js';
 
 function start() {
     mountShell();
-    document.getElementById('drives-title').closest('section').hidden = !hasPanel('scrutiny');
+    const showDrives = hasPanel('scrutiny') || hasPanel('drives');
+    document.getElementById('drives-title').closest('section').hidden = !showDrives;
     const checks = ['dns', 'certs', 'vpn'];
     for (const name of checks) {
         document.getElementById(name + '-title').closest('section').hidden = !hasPanel(name);
     }
     const showChecks = checks.some(name => hasPanel(name));
     document.querySelector('.health-grid').hidden = !showChecks;
-    if (hasPanel('scrutiny')) import('./drives-panel.js').then(m => m.startDrivesPanel());
+    if (showDrives) import('./drives-panel.js').then(m => m.startDrivesPanel());
     if (hasPanel('backrest')) import('./backrest-panel.js').then(m => m.startBackrestPanel());
     if (showChecks) import('./netchecks-panel.js').then(m => m.startNetChecksPanel());
     connectStream({});   // keeps the topbar's link indicator honest

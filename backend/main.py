@@ -24,6 +24,7 @@ import certcheck
 import checkins
 import crowdsec
 import dnscheck
+import drives
 import forecast
 import geo
 import heartbeat
@@ -312,6 +313,7 @@ def init_db():
         authelia.create_tables(cursor)
         forecast.create_tables(cursor)
         inventory.create_tables(cursor)
+        drives.create_tables(cursor)
 
         existing = {row[1] for row in cursor.execute("PRAGMA table_info(power_log)")}
         for column in FLEET_COLUMNS:
@@ -1048,6 +1050,7 @@ async def alerts_round(state: dict) -> bool:
         ("VPN checks", lambda: handle_alert_events(alert_engine.check_vpn(time.time(), devices, VPN_DOWN_HELD))),
         ("Tailscale checks", lambda: handle_alert_events(alert_engine.check_tailscale(time.time(), devices))),
         ("hardware checks", hardware_now),
+        ("drive checks", check_drives_now),
         ("daily digest", maybe_send_digest),
         ("weekly report", lambda: maybe_send_weekly(time.time())),
         ("reminders", lambda: send_reminders(time.time())),
@@ -1674,6 +1677,22 @@ async def cert_check_loop():
             print(f"Error in certificate check loop: {e}")
         await asyncio.sleep(certcheck.POLL_EVERY)
 
+# --- Drive health from the agents (drives.py) ---------------------------------------
+
+drive_health = drives.DriveHealth()
+_drive_save_lock = asyncio.Lock()
+
+async def save_drive_health():
+    async with _drive_save_lock:
+        rows, log = drive_health.pending_save()
+        await asyncio.to_thread(drive_health.save, DB_PATH, rows, log, time.time())
+
+async def check_drives_now():
+    if drive_health.changed:
+        await save_drive_health()
+    if (await asyncio.to_thread(drives.read_source, DB_PATH))["source"] == "agents":
+        await handle_alert_events(alert_engine.check_agent_drives(time.time(), drive_health.view()))
+
 # --- Drive health from Scrutiny (scrutiny.py) ------------------------------------
 
 scrutiny_status = scrutiny.Status()
@@ -1695,8 +1714,10 @@ async def poll_scrutiny():
                 scrutiny_status.failed(str(e), now)
             except Exception as e:
                 scrutiny_status.failed(f"unexpected error: {e}", now)
-        await handle_alert_events(alert_engine.check_drives(now, scrutiny_status, list(devices),
-                                                            scrutiny.DOWN_AFTER))
+        # While the agents are the source, Scrutiny is only read to compare the two.
+        if (await asyncio.to_thread(drives.read_source, DB_PATH))["source"] == "scrutiny":
+            await handle_alert_events(alert_engine.check_drives(now, scrutiny_status, list(devices),
+                                                                scrutiny.DOWN_AFTER))
 
 async def scrutiny_loop():
     while True:
@@ -1714,6 +1735,7 @@ async def startup_event():
     load_power_history_from_db()
     load_devices_from_db()
     hardware.load(DB_PATH)
+    drive_health.load(DB_PATH)
     load_services_config()
     # Start the non-blocking background ping sweep
     asyncio.create_task(ping_background_loop())
@@ -1748,6 +1770,8 @@ async def shutdown_event():
     # The loop only saves once a minute; keep the latest reports on a restart.
     await persist_devices_snapshot()
     await asyncio.to_thread(hardware.save, DB_PATH)
+    if drive_health.changed:
+        await save_drive_health()
 
 def _check_password(username: str, password: str) -> Optional[str]:
     """The stored username when the password is right, else None. Runs in a

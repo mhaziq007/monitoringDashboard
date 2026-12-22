@@ -1319,7 +1319,12 @@ body.is-arranging * {
 .drive:not([data-status='passed']) .ctr__dot { background: var(--crit); }
 .drive:not([data-status='passed']) { border-color: var(--crit-line); }
 .drive:not([data-status='passed']) .ctr__state { color: var(--crit); }
+.drive[data-status='warning'] .ctr__dot { background: var(--warn); }
+.drive[data-status='warning'] { border-color: var(--warn-line); }
+.drive[data-status='warning'] .ctr__state,
+.drive[data-status='warning'] .drive__why { color: var(--warn); }
 .drive .ctr__name b { font-weight: 600; }
+.drive__actions { display: flex; gap: var(--s-3); margin-top: 4px; }
 
 /* Rows of different heights side by side: everything starts at the top. */
 .ctr.drive { align-items: flex-start; }

@@ -1,5 +1,6 @@
-/* Disk-full forecasts (server: backend/forecast.py) and drive health read
-   from Scrutiny (backend/scrutiny.py), drawn the same way on every page. */
+/* Disk-full forecasts (server: backend/forecast.py) and drive health from the
+   agents (backend/drives.py) or Scrutiny (backend/scrutiny.py), drawn the same
+   way on every page. */
 
 import { esc, bytes } from './format.js';
 
@@ -53,14 +54,46 @@ export function driveName(drive) {
     return drive.label || (drive.name ? `/dev/${drive.name}` : drive.model || 'Drive');
 }
 
+const COUNTERS = {
+    pending: 'pending', uncorrectable: 'uncorrectable', reallocated: 'reallocated',
+    reported_uncorrectable: 'reported errors', media_errors: 'media errors', crc: 'cable errors',
+};
+
+/** "+2 reallocated in 30 days", for the counters that rose. */
+function rose(drive) {
+    return Object.entries(drive.rose || {}).filter(([key]) => COUNTERS[key])
+        .map(([key, n]) => `+${Number(n)} ${COUNTERS[key]}`).join(', ');
+}
+
+/** Accept, undo or remove: only on the Health page, for admins, and only for
+ *  drives the agents report. */
+function driveActions(drive) {
+    const button = (action, label, title) => `<button type="button" class="link-btn link-btn--quiet"
+        data-drive-action="${action}" data-node="${esc(drive.node)}" data-id="${esc(drive.id)}"
+        title="${title}">${label}</button>`;
+    return [
+        drive.status !== 'passed' ? button('accept', 'Accept', 'Take it as it is now; alert only if it gets worse') : '',
+        drive.accepted ? button('undo', 'Undo accept', 'Judge it from zero again') : '',
+        drive.missing ? button('remove', 'Remove', 'Stop watching this drive') : '',
+    ].join('');
+}
+
+const VERDICT = { passed: 'Passed', warning: 'Warning' };
+
 /**
  * One drive. `where` adds the node (or Scrutiny's host ID) for lists that
- * span every machine.
+ * span every machine, `actions` the buttons.
  */
-export function driveRow(drive, { where = false } = {}) {
+export function driveRow(drive, { where = false, actions = false } = {}) {
     const host = where ? (drive.node || drive.host || 'No host ID') : '';
     const sub = [drive.model, capacity(drive.capacity), drive.protocol,
         drive.temp != null ? `${drive.temp}°C` : '', age(drive.power_on_hours)].filter(Boolean).join(' · ');
+    const notes = [
+        drive.accepted ? 'Earlier problems accepted' : '',
+        rose(drive) ? `${rose(drive)} in 30 days` : '',
+        drive.missing ? `Not reported since ${new Date(drive.last_seen * 1000).toLocaleString()}` : '',
+    ].filter(Boolean).join(' · ');
+    const buttons = actions ? driveActions(drive) : '';
     return `
         <div class="ctr drive" data-status="${esc(drive.status)}"
             title="${esc([drive.serial && `Serial ${drive.serial}`, drive.collected && `Checked ${new Date(drive.collected).toLocaleString()}`].filter(Boolean).join(' · '))}">
@@ -68,8 +101,10 @@ export function driveRow(drive, { where = false } = {}) {
             <span class="ctr__main">
                 <span class="ctr__name">${host ? `<b>${esc(host)}</b> · ` : ''}${esc(driveName(drive))}</span>
                 ${sub ? `<span class="ctr__image">${esc(sub)}</span>` : ''}
-                ${drive.failing ? `<span class="drive__why">${esc(drive.status_text)}</span>` : ''}
+                ${drive.status !== 'passed' ? `<span class="drive__why">${esc(drive.status_text)}</span>` : ''}
+                ${notes ? `<span class="ctr__image">${esc(notes)}</span>` : ''}
+                ${buttons ? `<span class="drive__actions">${buttons}</span>` : ''}
             </span>
-            <span class="ctr__state">${drive.failing ? 'Failing' : 'Passed'}</span>
+            <span class="ctr__state">${VERDICT[drive.status] || 'Failing'}</span>
         </div>`;
 }
