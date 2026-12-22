@@ -4,7 +4,7 @@ Every WYRMWATCH_SMART_HOURS (6 by default), and once at startup, in the
 background. The agent only reports the counters; the dashboard decides what
 they mean (backend/drives.py). Reading them does not touch the data on a
 drive, and one that is spun down is left asleep: its last result is sent
-again. Needs smartmontools, and root. Linux only for now.
+again. Linux and Windows. Needs smartmontools, and root or an administrator.
 
 WYRMWATCH_SMART=off turns it off.
 """
@@ -23,6 +23,7 @@ from envvars import env
 SCAN_TIMEOUT = 30
 READ_TIMEOUT = 60      # one drive; a dying one can take very long to answer
 ASLEEP = 3             # the exit status smartctl is told to use for a sleeping drive
+NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 MAX_RAW = 10 ** 9      # some makers pack several numbers into one raw value
 
 # SMART attribute id -> the name it is reported under.
@@ -123,12 +124,56 @@ def _messages(data):
 def _run(command, timeout):
     """(exit status, parsed JSON). The status is a set of bits, most of which
     describe the drive and not a failure, so it is never an error by itself."""
-    res = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
+    res = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout,
+                         creationflags=NO_WINDOW)
     try:
         data = json.loads(res.stdout.decode("utf-8", "replace"))
     except ValueError:
         data = {}
     return res.returncode, data if isinstance(data, dict) else {}
+
+
+def _windows():
+    return platform.system() == "Windows"
+
+
+def _find_smartctl():
+    if _windows():
+        # Only where its installer puts it. The agent runs as SYSTEM, and a
+        # search by name on Windows starts in the current folder.
+        for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+            base = os.environ.get(variable)
+            path = os.path.join(base, "smartmontools", "bin", "smartctl.exe") if base else ""
+            if path and os.path.isfile(path):
+                return path
+        return None
+    return shutil.which("smartctl") or shutil.which("smartctl", path="/usr/sbin:/usr/local/sbin:/sbin")
+
+
+def _privileged():
+    try:
+        if _windows():
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        return os.geteuid() == 0
+    except (AttributeError, OSError):
+        return True      # cannot tell: show smartctl's own message
+
+
+def _drive_name(path):
+    """What the drive is called here: sda, or on Windows Disk 0, its number in
+    Disk Management (smartctl's /dev/sda is PhysicalDrive0 there, sdaa is 26)."""
+    name = path[len("/dev/"):]
+    if _windows():
+        letters = re.fullmatch(r"sd([a-z]{1,2})", name)
+        if letters:
+            number = 0
+            for c in letters[1]:
+                number = number * 26 + ord(c) - ord("a") + 1
+            return f"Disk {number - 1}"
+        if re.fullmatch(r"pd\d+", name):
+            return f"Disk {int(name[2:])}"
+    return name
 
 
 def _type_hint(device, sys_block="/sys/block"):
@@ -157,7 +202,7 @@ class DriveHealth:
         return {"drives": self.drives, "drive_check": self.check}
 
     def maybe_start(self, now, is_vm=False):
-        if not self.enabled or self.running or platform.system() != "Linux":
+        if not self.enabled or self.running or platform.system() not in ("Linux", "Windows"):
             return
         if self.last is not None and now - self.last < self.every:
             return
@@ -174,7 +219,7 @@ class DriveHealth:
             self.running = False
 
     def collect(self, is_vm=False):
-        smartctl = shutil.which("smartctl") or shutil.which("smartctl", path="/usr/sbin:/usr/local/sbin:/sbin")
+        smartctl = _find_smartctl()
         if not smartctl:
             # A virtual machine rarely has a drive of its own to read.
             self.check = None if is_vm else {"at": time.time(), "asleep": [],
@@ -185,12 +230,14 @@ class DriveHealth:
         found, asleep, errors = [], [], []
         for device in scan.get("devices") or []:
             path = device.get("name") if isinstance(device, dict) else None
-            if not isinstance(path, str) or not re.fullmatch(r"/dev/[\w/.:-]+", path):
+            if not isinstance(path, str) or not re.fullmatch(r"/dev/[\w/.,:-]+", path):
                 continue
             kind = str(device.get("type") or "")
             raid = "," in kind    # "megaraid,3": one path, several drives behind it
-            name = path[len("/dev/"):] + (f" [{kind}]" if raid else "")
-            kind = kind if raid or kind == "nvme" else _type_hint(path)
+            name = _drive_name(path) + (f" [{kind}]" if raid else "")
+            # Linux's scan calls every other drive "scsi"; Windows's tells them apart.
+            if not raid and kind not in ("nvme", "ata"):
+                kind = (kind if kind != "scsi" else None) if _windows() else _type_hint(path)
             command = [smartctl, "--json", "-a"] + (["-d", kind] if kind else [])
             if kind != "nvme":
                 command += ["-n", f"standby,{ASLEEP}"]
@@ -209,7 +256,7 @@ class DriveHealth:
                 found.append(drive)
             elif status & 2:      # could not be opened, or did not identify itself
                 errors.append(f"{name} could not be read" + (f": {_messages(data)[:150]}" if _messages(data) else ""))
-        if errors and hasattr(os, "geteuid") and os.geteuid() != 0:
-            errors = ["smartctl needs the agent to run as root"]
+        if errors and not _privileged():
+            errors = [f"smartctl needs the agent to run as {'an administrator' if _windows() else 'root'}"]
         self.drives = found
         self.check = {"at": time.time(), "error": "; ".join(errors)[:400], "asleep": asleep}

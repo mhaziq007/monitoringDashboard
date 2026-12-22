@@ -217,6 +217,9 @@ async def forget_device(hostname: str, current_user: str = Depends(main.require_
     main.old_key_hosts.discard(hostname)
     main.hardware.forget(hostname)
     main.drive_health.forget(hostname)
+    for key, alert in list(main.alert_engine.active.items()):
+        if key.startswith("drive:") and alert.get("host") == hostname:
+            await main.handle_alert_events(main.alert_engine.dismiss(time.time(), key, "node removed"))
     await asyncio.to_thread(main.hardware.save, main.DB_PATH)
     await main.persist_devices_snapshot()
 

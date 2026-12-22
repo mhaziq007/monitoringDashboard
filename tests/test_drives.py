@@ -1,4 +1,4 @@
-"""Drive health from the agents (backend/drives.py): verdicts, accepting, alerts, and Scrutiny beside it."""
+"""Drive health from the agents (backend/drives.py): verdicts, accepting and alerts."""
 
 import asyncio
 
@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 
 import drives
 import main
-import scrutiny
 
 DAY = 86400.0
 
@@ -91,7 +90,6 @@ def test_missing_asleep_and_off():
 def c(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "history.db"))
     main.init_db()
-    main.scrutiny_status.reset()
     main.drive_health.reset()
     main.alert_engine.active.clear()
     main.devices.clear()
@@ -108,7 +106,6 @@ def c(tmp_path, monkeypatch):
     yield client
     main.devices.clear()
     main.drive_health.reset()
-    main.scrutiny_status.reset()
 
 
 def report(c, *found, host="griffin", error="", asleep=()):
@@ -123,7 +120,6 @@ def report(c, *found, host="griffin", error="", asleep=()):
 def test_from_report_to_alert_to_accept(c):
     report(c, drive("sdf", reallocated=17, pending=9))
     data = c.get("/api/drives").json()
-    assert data["source"] == "agents" and data["compare"] is None
     shown = data["drives"][0]
     # What the page and the status report have always read.
     assert {"id", "name", "label", "model", "serial", "wwn", "host", "node", "protocol", "capacity", "status",
@@ -175,6 +171,16 @@ def test_an_older_agent_changes_nothing(c):
     assert len(main.drive_health.view()) == 1 and len(c.sent) == 1
 
 
+def test_a_windows_drive_keeps_its_own_name(c):
+    report(c, drive("Disk 0", pending=1), drive("Disk 1", "S2", reallocated=1), host="kraken")
+    assert {t for t, _ in c.sent} == {"kraken Disk 0 is failing", "kraken Disk 1 shows wear or errors"}
+    assert [d["device"] for d in c.get("/api/drives").json()["drives"]] == ["Disk 0", "Disk 1"]
+    c.post("/api/drives/accept", json={"node": "kraken", "id": "S1"})
+    assert c.get("/api/audit").json()[0]["detail"] == "kraken Disk 0: accepted as it is"
+    report(c, drive("sda", "S3", pending=1))
+    assert c.sent[-1][0] == "griffin /dev/sda is failing"
+
+
 def test_what_rose_in_a_month(c):
     now = main.time.time()
     key = ("griffin", "S1")
@@ -184,44 +190,46 @@ def test_what_rose_in_a_month(c):
     assert drives.read_trends(main.DB_PATH, now) == {key: {"reallocated": 3}}
 
 
-def scrutiny_says(**status):
-    main.scrutiny_status.configured = True
-    main.scrutiny_status.succeeded([
-        {"id": n, "name": n, "label": "", "model": "WDC", "serial": n, "host": "griffin", "failing": bad,
-         "status": "failed_scrutiny" if bad else "passed", "status_text": "Failed" if bad else "Passed"}
-        for n, bad in status.items()], main.time.time())
+def scrutiny_alert(host, key="0x5000", node=...):
+    """An alert left open by a version that read Scrutiny."""
+    main.alert_engine.active[f"drive:{host}:{key}"] = {
+        "key": f"drive:{host}:{key}", "kind": "drive", "host": host if node is ... else node, "severity": "crit",
+        "title": f"{host} /dev/sdf is failing", "message": "Failed Scrutiny's checks.", "started": 1.0}
 
 
-def test_scrutiny_stays_in_charge_until_switched(c):
-    scrutiny.write_settings(main.DB_PATH, {"enabled": True, "url": "http://127.0.0.1:9"})
-    scrutiny_says(sda=False, sdd=False, sdf=True, sdx=False)
-    report(c, drive("sda"), drive("sdd", "S2", reported_uncorrectable=270), drive("sdf", "S3", pending=9))
-    data = c.get("/api/drives").json()
-    assert data["source"] == "scrutiny" and len(data["drives"]) == 4 and c.sent == []
-    assert [(d["name"], d["agent"]) for d in data["compare"]] == [
-        ("sdd", "270 reported uncorrectable errors"), ("sdx", "Not checked")]
-
-    assert c.put("/api/settings/drives", json={"source": "agents"}).status_code == 200
-    assert {t for t, _ in c.sent} == {"griffin /dev/sdf is failing", "griffin /dev/sdd shows wear or errors"}
-    asyncio.run(main.poll_scrutiny())                  # unreachable: must not touch the agents' alerts
-    assert len(main.alert_engine.active) == 2 and "scrutiny:api" not in main.alert_engine.active
-
-
-def test_an_alert_scrutiny_opened_stays_open_with_the_agents_reasons(c):
-    scrutiny.write_settings(main.DB_PATH, {"enabled": True, "url": "http://127.0.0.1:9"})
-    scrutiny_says(S3=True)
-    report(c, drive("sdf", "S3", pending=9))
-    asyncio.run(main.handle_alert_events(main.alert_engine.check_drives(
-        main.time.time(), main.scrutiny_status, ["griffin"], scrutiny.DOWN_AFTER)))
-    c.put("/api/settings/drives", json={"source": "agents"})
-    assert len(c.sent) == 1
+def test_scrutinys_alert_stays_until_the_node_has_read_its_drives(c):
+    scrutiny_alert("griffin", "S3")
+    main.alert_engine.active["scrutiny:api"] = {
+        "key": "scrutiny:api", "kind": "drive", "host": None, "severity": "warn",
+        "title": "Scrutiny is not answering", "message": "", "started": 1.0}
+    asyncio.run(main.check_drives_now())                                  # the dashboard is updated first
+    main.alert_engine.check_nodes(main.time.time(), {}, {})
+    assert list(main.alert_engine.active) == ["drive:griffin:S3"]
+    report(c, error="smartctl is not installed (package smartmontools)")  # then the agent
+    assert "drive:griffin:S3" in main.alert_engine.active
+    report(c, drive("sdf", "S3", pending=9))                              # then smartmontools
     assert main.alert_engine.active["drive:griffin:S3"]["message"].startswith("9 pending sectors.")
+    assert c.sent == []                                                   # known already: not sent again
 
 
-def test_settings_and_actions_are_checked_and_for_admins(c):
+def test_scrutinys_alert_closes_when_the_agent_finds_no_such_drive(c):
+    scrutiny_alert("griffin", "old-id")
+    scrutiny_alert("elsewhere", node=None)      # Scrutiny watched it, but it is no node here
+    asyncio.run(main.check_drives_now())
+    assert list(main.alert_engine.active) == ["drive:griffin:old-id"]
+    report(c, drive(pending=0))
+    assert not main.alert_engine.active and c.sent == []
+
+
+def test_removing_a_node_closes_its_drive_alerts(c):
+    report(c, host="griffin", error="could not be read")
+    scrutiny_alert("griffin")
+    c.delete("/api/devices/griffin")
+    assert not main.alert_engine.active
+
+
+def test_actions_are_checked_and_for_admins(c):
     report(c, drive(pending=1))
-    assert c.put("/api/settings/drives", json={"source": "scrutiny"}).status_code == 400   # not connected
-    assert c.put("/api/settings/drives", json={"source": "x"}).status_code == 400
     assert c.post("/api/drives/accept", json={"node": "griffin", "id": "nope"}).status_code == 404
     assert c.post("/api/drives/accept", json={"node": "griffin", "id": "S1", "accepted": 1}).status_code == 400
     assert c.post("/api/drives/remove", json={"node": "griffin", "id": "S1"}).status_code == 409
@@ -232,7 +240,6 @@ def test_settings_and_actions_are_checked_and_for_admins(c):
     assert c.get("/api/drives", headers=viewer).status_code == 200
     for path in ("/api/drives/accept", "/api/drives/remove"):
         assert c.post(path, json={"node": "griffin", "id": "S1"}, headers=viewer).status_code == 403
-    assert c.put("/api/settings/drives", json={"source": "agents"}, headers=viewer).status_code == 403
 
 
 def test_forgetting_a_node_forgets_its_drives(c):

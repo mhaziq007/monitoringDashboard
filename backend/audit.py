@@ -55,7 +55,7 @@ EVENTS: Dict[str, Tuple[str, str]] = {
     "authelia_changed": ("Changed Authelia settings", "info"),
     "statuspage_changed": ("Changed the public status page", "warn"),
     "tdarr_changed": ("Changed Tdarr settings", "info"),
-    "scrutiny_changed": ("Changed Scrutiny settings", "info"),
+    "scrutiny_changed": ("Changed Scrutiny settings", "info"),   # removed since: names old entries
     "drives_changed": ("Changed how a drive is watched", "info"),
     "hardware_changed": ("Changed what a machine is watched for", "info"),
     "units_changed": ("Changed which failed services alert", "info"),

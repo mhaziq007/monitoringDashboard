@@ -14,9 +14,6 @@ when one goes past what was accepted.
 
 A drive that stops being reported (dead, unplugged, or too slow to answer)
 keeps its last verdict, and its alert stays open.
-
-Scrutiny (scrutiny.py) can supply the verdicts instead: it does whenever it is
-connected, until the agents are chosen under Settings.
 """
 
 import json
@@ -26,9 +23,6 @@ import time
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
-import scrutiny
-
-SOURCES = ("scrutiny", "agents")
 MAX_DRIVES = 64            # per node
 KEEP_LOG = 365 * 86400
 TREND_WINDOW = 30 * 86400
@@ -49,34 +43,6 @@ def create_tables(cursor):
     cursor.execute("""CREATE TABLE IF NOT EXISTS drive_log (
         hostname TEXT NOT NULL, id TEXT NOT NULL, timestamp REAL NOT NULL, counts TEXT NOT NULL)""")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_drive_log ON drive_log(hostname, id, timestamp)")
-
-
-# --- Which source is used ---------------------------------------------------------
-
-def _setting(conn, key: str) -> dict:
-    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
-    return json.loads(row[0]) if row else {}
-
-
-def read_source(db_path: str) -> dict:
-    """{"source": the one in use, "scrutiny": whether Scrutiny is connected}."""
-    conn = sqlite3.connect(db_path)
-    try:
-        chosen = _setting(conn, "drives").get("source")
-        connected = scrutiny.ready({**scrutiny.DEFAULT_SETTINGS, **_setting(conn, "scrutiny")})
-    finally:
-        conn.close()
-    return {"source": "scrutiny" if connected and chosen != "agents" else "agents", "scrutiny": connected}
-
-
-def write_source(db_path: str, source: str):
-    conn = sqlite3.connect(db_path)
-    try:
-        with conn:
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('drives', ?)",
-                         (json.dumps({"source": source}),))
-    finally:
-        conn.close()
 
 
 # --- The verdict --------------------------------------------------------------------
@@ -120,6 +86,11 @@ def drive_id(data: dict) -> str:
     """The drive itself, whichever /dev name it has today."""
     name = data.get("wwn") or data.get("serial") or f"{data.get('model') or 'drive'}-{data.get('name')}"
     return re.sub(r"[^\w.-]+", "_", name)[:64]
+
+
+def device(name: str) -> str:
+    """/dev/sda, or as it is for a Windows drive, which is reported as Disk 0."""
+    return name if name.startswith("Disk ") else f"/dev/{name}"
 
 
 class DriveHealth:
@@ -243,7 +214,7 @@ class DriveHealth:
         return any(self.records.values()) or any(c.get("error") for c in self.checks.values())
 
     def view(self, trends: Optional[dict] = None) -> List[dict]:
-        """Every drive, problems first: the fields scrutiny.parse gives, and more."""
+        """Every drive, problems first."""
         out = []
         for host, drives in self.records.items():
             for key, r in drives.items():
@@ -251,8 +222,9 @@ class DriveHealth:
                 text = "; ".join(verdict["reasons"])
                 checked = data.get("checked")
                 out.append({
-                    "id": key, "name": data.get("name") or "", "label": "", "model": data.get("model") or "",
-                    "serial": data.get("serial") or "", "wwn": data.get("wwn") or "", "host": host, "node": host,
+                    "id": key, "name": data.get("name") or "", "device": device(data.get("name") or ""), "label": "",
+                    "model": data.get("model") or "", "serial": data.get("serial") or "", "wwn": data.get("wwn") or "",
+                    "host": host, "node": host,
                     "protocol": data.get("protocol") or "", "capacity": data.get("capacity"),
                     "status": verdict["status"], "status_text": text[:1].upper() + text[1:] if text else "Passed",
                     "failing": verdict["status"] == "failed", "temp": data.get("temp"),
@@ -265,32 +237,19 @@ class DriveHealth:
         out.sort(key=lambda d: (order[d["status"]], d["host"].lower(), d["name"]))
         return out
 
+    def unread(self, host: str) -> bool:
+        """Whether the node's agent has yet to read all of its drives."""
+        check = self.checks.get(host)
+        return check is None or bool(check.get("error"))
+
     def problems(self) -> List[dict]:
         """Nodes whose agent could not check some or all of its drives."""
         return [{"node": host, "error": c["error"]} for host, c in sorted(self.checks.items()) if c.get("error")]
 
     def status(self) -> dict:
-        """The shape of scrutiny.Status.public()."""
+        """Like the integrations' status, with when a node last checked its drives."""
         at = [c["at"] for c in self.checks.values() if c.get("at")]
         return {"configured": True, "ok": True, "error": "", "checked": max(at) if at else None}
-
-    def compare(self, other: List[dict]) -> List[dict]:
-        """Where Scrutiny (`other`: its drives, each with the node it matched)
-        and the agents disagree. Accepted problems still count as problems."""
-        theirs = {(d["node"], d["name"]): d for d in other if d.get("node")}
-        out = []
-        for host, drives in self.records.items():
-            for r in drives.values():
-                name = r["data"].get("name") or ""
-                mine = judge(r["data"], None, r["crc_base"])
-                them = theirs.pop((host, name), None)
-                if them is None or them["failing"] != (mine["status"] == "failed") or mine["status"] == "warning":
-                    out.append({"node": host, "name": name,
-                                "scrutiny": them["status_text"] if them else "Not listed",
-                                "agent": "; ".join(mine["reasons"]) or "Passed"})
-        out += [{"node": node, "name": name, "scrutiny": d["status_text"], "agent": "Not checked"}
-                for (node, name), d in theirs.items()]
-        return sorted(out, key=lambda d: (d["node"].lower(), d["name"]))
 
 
 def _iso(when) -> str:

@@ -33,7 +33,6 @@ import inventory
 import alerting
 import mutes
 import report_shape
-import scrutiny
 import immich
 import downloads
 import jellyfin
@@ -1677,7 +1676,7 @@ async def cert_check_loop():
             print(f"Error in certificate check loop: {e}")
         await asyncio.sleep(certcheck.POLL_EVERY)
 
-# --- Drive health from the agents (drives.py) ---------------------------------------
+# --- Drive health (drives.py) ---------------------------------------
 
 drive_health = drives.DriveHealth()
 _drive_save_lock = asyncio.Lock()
@@ -1690,42 +1689,7 @@ async def save_drive_health():
 async def check_drives_now():
     if drive_health.changed:
         await save_drive_health()
-    if (await asyncio.to_thread(drives.read_source, DB_PATH))["source"] == "agents":
-        await handle_alert_events(alert_engine.check_agent_drives(time.time(), drive_health.view()))
-
-# --- Drive health from Scrutiny (scrutiny.py) ------------------------------------
-
-scrutiny_status = scrutiny.Status()
-_scrutiny_settings_lock = asyncio.Lock()
-_scrutiny_poll_lock = asyncio.Lock()
-
-async def poll_scrutiny():
-    async with _scrutiny_poll_lock:
-        now = time.time()
-        settings = await asyncio.to_thread(scrutiny.read_settings, DB_PATH)
-        if not scrutiny.ready(settings):
-            scrutiny_status.reset()
-        else:
-            scrutiny_status.configured = True
-            try:
-                summary = await asyncio.to_thread(scrutiny.fetch_summary, settings["url"])
-                scrutiny_status.succeeded(scrutiny.parse(summary), now)
-            except scrutiny.ScrutinyError as e:
-                scrutiny_status.failed(str(e), now)
-            except Exception as e:
-                scrutiny_status.failed(f"unexpected error: {e}", now)
-        # While the agents are the source, Scrutiny is only read to compare the two.
-        if (await asyncio.to_thread(drives.read_source, DB_PATH))["source"] == "scrutiny":
-            await handle_alert_events(alert_engine.check_drives(now, scrutiny_status, list(devices),
-                                                                scrutiny.DOWN_AFTER))
-
-async def scrutiny_loop():
-    while True:
-        try:
-            await poll_scrutiny()
-        except Exception as e:
-            print(f"Error in Scrutiny loop: {e}")
-        await asyncio.sleep(scrutiny.POLL_EVERY)
+    await handle_alert_events(alert_engine.check_drives(time.time(), drive_health.view(), drive_health.unread))
 
 async def startup_event():
     init_db()
@@ -1761,7 +1725,6 @@ async def startup_event():
     asyncio.create_task(explo_loop())
     asyncio.create_task(authelia_loop())
     asyncio.create_task(disk_forecast_loop())
-    asyncio.create_task(scrutiny_loop())
     asyncio.create_task(dns_check_loop())
     asyncio.create_task(cert_check_loop())
     asyncio.create_task(api_updater.check_loop())

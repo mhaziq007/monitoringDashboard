@@ -1,8 +1,7 @@
 """The agent's drive reader (agent/smart.py), against a stand-in smartctl."""
 
-import json
-import os
 import subprocess
+import sys
 
 import pytest
 
@@ -74,7 +73,8 @@ def tool(monkeypatch):
     monkeypatch.setattr(smart, "_run", run)
     monkeypatch.setattr(smart, "_type_hint", lambda path: "sat")
     monkeypatch.setattr(smart.shutil, "which", lambda *a, **k: "/usr/sbin/smartctl")
-    monkeypatch.setattr(smart.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(smart.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(smart.os, "geteuid", lambda: 0, raising=False)
     tool.answers, tool.calls = answers, calls
     return tool
 
@@ -108,7 +108,7 @@ def test_one_drive_that_hangs_does_not_hide_the_others(tool):
 
 def test_not_root_and_not_installed_say_so(tool, monkeypatch):
     tool.answers["/dev/sda"] = (2, {})
-    monkeypatch.setattr(smart.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(smart.os, "geteuid", lambda: 1000, raising=False)
     health = smart.DriveHealth(enabled=True)
     health.collect()
     assert "run as root" in health.check["error"]
@@ -144,8 +144,69 @@ def test_the_type_hint_reads_sysfs(tmp_path):
     assert hint("/dev/sda", str(tmp_path)) == "sat" and hint("/dev/sdb", str(tmp_path)) is None
 
 
-def test_the_real_runner_reads_json_whatever_the_exit_status(tmp_path):
-    script = tmp_path / "smartctl"
-    script.write_text("#!/bin/sh\necho '" + json.dumps({"a": 1}) + "'\nexit 72\n")
-    os.chmod(script, 0o755)
-    assert smart._run([str(script)], 5) == (72, {"a": 1})
+def test_the_real_runner_reads_json_whatever_the_exit_status():
+    code = "import json, sys; print(json.dumps({'a': 1})); sys.exit(72)"
+    assert smart._run([sys.executable, "-c", code], 30) == (72, {"a": 1})
+
+
+@pytest.fixture
+def windows(tool, monkeypatch, tmp_path):
+    """The same smartctl where Windows's installer puts it, with the types its scan gives."""
+    program = tmp_path / "smartmontools" / "bin" / "smartctl.exe"
+    program.parent.mkdir(parents=True)
+    program.write_text("")
+    monkeypatch.setattr(smart.platform, "system", lambda: "Windows")
+    for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path))
+    monkeypatch.setattr(smart, "_privileged", lambda: True)
+    answer, types = smart._run, {}
+
+    def run(command, timeout):
+        if "--scan" in command:
+            return 0, {"devices": [{"name": p, "type": types.get(p, "ata")} for p in tool.answers]}
+        return answer(command, timeout)
+    monkeypatch.setattr(smart, "_run", run)
+    tool.types, tool.program = types, program
+    return tool
+
+
+def test_windows_drives(windows):
+    windows.answers.update({"/dev/sda": (0, sata(attribute(5, 1))), "/dev/sdb": (0, NVME), "/dev/sdc": (3, {}),
+                            "/dev/sdd": (0, sata(attribute(5, 0))), "/dev/csmi0,1": (0, sata(attribute(5, 0)))})
+    windows.types.update({"/dev/sdb": "nvme", "/dev/sdd": "scsi"})
+    health = smart.DriveHealth(enabled=True)
+    health.collect()
+    assert [d["name"] for d in health.drives] == ["Disk 0", "Disk 1", "Disk 3", "csmi0,1"]
+    assert health.check["asleep"] == ["Disk 2"] and not health.check["error"]
+    # The type comes from the scan, so nothing is asked of a sleeping drive to work it out.
+    asked = {c[-1]: c[1:-1] for c in windows.calls}
+    assert asked["/dev/sda"] == ["--json", "-a", "-d", "ata", "-n", "standby,3"]
+    assert asked["/dev/sdb"] == ["--json", "-a", "-d", "nvme"]
+    assert asked["/dev/sdd"] == ["--json", "-a", "-n", "standby,3"]
+    assert all(c[0] == str(windows.program) for c in windows.calls)
+
+
+def test_windows_disk_numbers(windows):
+    assert [smart._drive_name(f"/dev/{n}") for n in ("sda", "sdz", "sdaa", "pd12", "csmi0,0")] == [
+        "Disk 0", "Disk 25", "Disk 26", "Disk 12", "csmi0,0"]
+
+
+def test_windows_without_smartctl_or_an_administrator(windows, monkeypatch):
+    windows.answers["/dev/sda"] = (2, {})
+    monkeypatch.setattr(smart, "_privileged", lambda: False)
+    health = smart.DriveHealth(enabled=True)
+    health.collect()
+    assert health.check["error"] == "smartctl needs the agent to run as an administrator"
+    windows.program.unlink()       # one in the PATH or the current folder is not used
+    health.collect()
+    assert "not installed" in health.check["error"]
+
+
+def test_both_systems_check_and_others_do_not(monkeypatch):
+    started = []
+    monkeypatch.setattr(smart.threading, "Thread", lambda **k: type("T", (), {"start": lambda s: started.append(1)})())
+    for system, count in (("Darwin", 0), ("Linux", 1), ("Windows", 2)):
+        monkeypatch.setattr(smart.platform, "system", lambda: system)
+        smart.DriveHealth(enabled=True).maybe_start(NOW)
+        assert len(started) == count

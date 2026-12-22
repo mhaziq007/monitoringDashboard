@@ -1,18 +1,13 @@
-"""Disk-full forecasts, drive health from Scrutiny, and their alerts."""
+"""Disk-full forecasts and their alerts."""
 
 import asyncio
-import json
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 from fastapi.testclient import TestClient
 
 import alerting
-import crowdsec
 import forecast
 import main
-import scrutiny
 
 GB = 1024 ** 3
 DAY = 86400.0
@@ -125,79 +120,19 @@ def test_node_checks_leave_other_kinds_of_alert_alone():
     """check_nodes used to close every alert whose key did not name a node, so
     CrowdSec's alerts were closed and re-sent every minute."""
     engine = alerting.AlertEngine(0)
-    for key in ("crowdsec:lapi", "crowdsec:spike", "diskfill:apu2:/", "drive:scrutiny:abc", "scrutiny:api"):
+    for key in ("crowdsec:lapi", "crowdsec:spike", "diskfill:apu2:/", "drive:apu2:abc"):
         engine.active[key] = {"key": key, "title": key, "severity": "warn", "started": 0}
     events = engine.check_nodes(NOW, {}, {})
     assert [e for e in events if e[1]["key"] != "offline"] == []
-    assert len(engine.active) == 5
+    assert len(engine.active) == 4
 
 
-# --- Scrutiny --------------------------------------------------------------------------
-
-def entry(name, status=0, host="apu2", archived=False, **device):
-    return {"device": {"device_name": name, "model_name": "WDC WD40EFRX", "serial_number": f"SN-{name}",
-                       "wwn": f"0x5{name}", "host_id": host, "device_status": status, "archived": archived,
-                       "capacity": 4 * 1000 ** 4, "device_protocol": "ATA", **device},
-            "smart": {"collector_date": "2026-12-10T03:00:00Z", "temp": 34, "power_on_hours": 21000}}
-
-
-def test_statuses_are_read_from_the_bit_field():
-    drives = scrutiny.parse({"a": entry("sda", 0), "b": entry("sdb", 1), "c": entry("sdc", 2),
-                             "d": entry("sdd", 3), "e": entry("sde", 2 | 8), "f": entry("sdf", archived=True)})
-    by_name = {d["name"]: d for d in drives}
-    assert set(by_name) == {"sda", "sdb", "sdc", "sdd", "sde"}
-    assert [by_name[n]["status"] for n in ("sda", "sdb", "sdc", "sdd", "sde")] == \
-        ["passed", "failed_smart", "failed_scrutiny", "failed", "passed"]
-    assert drives[0]["failing"] and not drives[-1]["failing"]      # failing first
-    assert by_name["sda"]["temp"] == 34 and by_name["sda"]["power_on_hours"] == 21000
-
-
-def test_drives_match_nodes_by_host_id():
-    nodes = ["haziq-apu2", "nas.lan", "phoenix"]
-    assert scrutiny.match_host("HAZIQ-APU2", nodes) == "haziq-apu2"
-    assert scrutiny.match_host("nas", nodes) == "nas.lan"
-    assert scrutiny.match_host("other", nodes) is None
-    assert scrutiny.match_host("", nodes) is None
-
-
-class FakeScrutiny:
-    def __init__(self):
-        self.summary = {}
-        self.status = 200
-        self.body = None
-        fake = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
-                if self.path != "/api/summary":
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                self.send_response(fake.status)
-                self.end_headers()
-                self.wfile.write(fake.body if fake.body is not None
-                                 else json.dumps({"success": True, "data": {"summary": fake.summary}}).encode())
-
-            def log_message(self, *args):
-                pass
-
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-
-@pytest.fixture
-def fake():
-    f = FakeScrutiny()
-    yield f
-    f.server.shutdown()
-
+# --- The endpoint ----------------------------------------------------------------------
 
 @pytest.fixture
 def c(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "history.db"))
     main.init_db()
-    main.scrutiny_status.reset()
     main.alert_engine.active.clear()
     main.devices.clear()
     main.devices["apu2"] = {"hostname": "apu2", "last_seen": 0}
@@ -212,66 +147,6 @@ def c(tmp_path, monkeypatch):
     client.sent = sent
     yield client
     main.devices.clear()
-
-
-def test_scrutiny_drives_show_with_their_node(c, fake):
-    fake.summary = {"u1": entry("sda"), "u2": entry("sdb", host="unknown-box")}
-    assert c.post("/api/scrutiny/test", json={"url": fake.url}).json() == {"ok": True, "drives": 2, "failing": 0}
-    assert c.put("/api/settings/scrutiny", json={"enabled": True, "url": fake.url + "/"}).status_code == 200
-    data = c.get("/api/drives").json()
-    assert data["status"]["ok"] is True and data["url"] == fake.url
-    assert {d["name"]: d["node"] for d in data["drives"]} == {"sda": "apu2", "sdb": None}
-    assert c.get("/api/audit").json()[0]["event"] == "scrutiny_changed"
-
-
-def test_a_failing_drive_alerts_once_and_resolves(c, fake):
-    fake.summary = {"u1": entry("sda", status=2)}
-    c.put("/api/settings/scrutiny", json={"enabled": True, "url": fake.url})
-    asyncio.run(main.poll_scrutiny())                         # again: no second alert
-    assert c.sent == ["apu2 /dev/sda is failing"]
-    alert = main.alert_engine.active["drive:apu2:u1"]
-    assert alert["host"] == "apu2" and "Backblaze" not in alert["message"] and "WDC" in alert["message"]
-    fake.summary = {"u1": entry("sda", status=0)}
-    asyncio.run(main.poll_scrutiny())
-    assert c.sent[-1] == "apu2 /dev/sda passes again"
-
-
-def test_while_scrutiny_is_unreachable_drive_alerts_hold(c, fake, monkeypatch):
-    fake.summary = {"u1": entry("sda", status=1)}
-    c.put("/api/settings/scrutiny", json={"enabled": True, "url": fake.url})
-    fake.status, fake.body = 500, b""
-    clock = {"now": main.time.time()}
-    monkeypatch.setattr(main.time, "time", lambda: clock["now"])
-    asyncio.run(main.poll_scrutiny())
-    assert "drive:apu2:u1" in main.alert_engine.active          # not dropped for want of news
-    clock["now"] += scrutiny.DOWN_AFTER + 1
-    asyncio.run(main.poll_scrutiny())
-    assert main.alert_engine.active["scrutiny:api"]["title"] == "Scrutiny is not answering"
-
-
-@pytest.mark.parametrize("status, body, reason", [
-    (200, b"<html>login</html>", "not JSON"),
-    (200, b'{"hello": 1}', "does not look like Scrutiny"),
-    (302, b"", "redirect"),
-    (401, b"", "behind a login"),
-])
-def test_wrong_answers_explain_themselves(c, fake, status, body, reason):
-    fake.status, fake.body = status, body
-    response = c.post("/api/scrutiny/test", json={"url": fake.url})
-    assert response.status_code == 502 and reason in response.json()["detail"]
-
-
-def test_settings_validate_and_are_for_admins(c):
-    assert c.put("/api/settings/scrutiny", json={"url": "ftp://x"}).status_code == 400
-    assert c.put("/api/settings/scrutiny", json={"enabled": "yes"}).status_code == 400
-    c.post("/api/users", json={"username": "hermes", "password": "viewer-pass-1", "role": "viewer",
-                               "current_password": "first-password"})
-    token = c.post("/api/auth/login", json={"username": "hermes", "password": "viewer-pass-1"}).json()["token"]
-    viewer = {"Authorization": f"Bearer {token}"}
-    assert c.get("/api/drives", headers=viewer).status_code == 200            # health is for everyone
-    assert c.get("/api/disks/forecast", headers=viewer).status_code == 200
-    assert c.put("/api/settings/scrutiny", json={"enabled": True}, headers=viewer).status_code == 403
-    assert c.post("/api/scrutiny/test", json={}, headers=viewer).status_code == 403
 
 
 def test_forecasts_are_served_for_known_nodes(c):
@@ -291,13 +166,3 @@ def test_forecasts_made_before_a_node_reports_are_kept(c):
     assert c.get("/api/disks/forecast").json() == {}
     main.devices["apu2"] = {"hostname": "apu2", "last_seen": main.time.time()}
     assert c.get("/api/disks/forecast").json()["apu2"]["/data"]["status"] == "filling"
-
-
-def test_a_failing_drive_is_not_announced_twice_when_its_node_reports_late(c, fake):
-    # After a restart Scrutiny can be read before the node's first report.
-    main.devices.clear()
-    fake.summary = {"u1": entry("sda", status=2)}
-    c.put("/api/settings/scrutiny", json={"enabled": True, "url": fake.url})
-    main.devices["apu2"] = {"hostname": "apu2", "last_seen": main.time.time()}
-    asyncio.run(main.poll_scrutiny())
-    assert c.sent == ["apu2 /dev/sda is failing"]

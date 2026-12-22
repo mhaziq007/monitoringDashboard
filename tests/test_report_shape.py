@@ -133,7 +133,7 @@ def test_new_nodes_stop_at_the_limit(c, monkeypatch):
 
 # --- Links every account is shown -----------------------------------------------------
 
-@pytest.mark.parametrize("path, field", [("/api/settings/scrutiny", "url"), ("/api/settings/dozzle", "url")])
+@pytest.mark.parametrize("path, field", [("/api/settings/dozzle", "url")])
 def test_links_shown_to_viewers_carry_no_login(c, path, field):
     for url in ("http://admin:hunter2@192.168.0.105:8080", "https://me@dozzle.lan"):
         r = c.put(path, json={field: url})

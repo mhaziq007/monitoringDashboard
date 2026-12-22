@@ -22,7 +22,6 @@ import dnscheck
 import drives
 import geo
 import alerting
-import scrutiny
 
 import main
 
@@ -36,44 +35,13 @@ async def get_disk_forecasts(current_user: str = Depends(main.get_current_user))
     "full_at", "rate_per_day", "based_on_hours"}}}, refreshed hourly."""
     return main.known_forecasts()
 
-def _drive_view(drive: dict) -> dict:
-    return {**drive, "node": scrutiny.match_host(drive["host"], list(main.devices))}
-
 @router.get("/api/drives")
 async def get_drives(current_user: str = Depends(main.get_current_user)):
-    """Drive health from the source in use (drives.py). With Scrutiny, "node" is
-    the dashboard node the drive's host ID matched, or null. "compare" lists
-    where the two disagree while both are running."""
-    settings, source = await asyncio.to_thread(lambda: (scrutiny.read_settings(main.DB_PATH),
-                                                        drives.read_source(main.DB_PATH)))
-    health, theirs = main.drive_health, [_drive_view(d) for d in main.scrutiny_status.drives]
-    out = {"source": source["source"], "url": settings["url"] if source["scrutiny"] else "",
-           "problems": health.problems(),
-           "compare": health.compare(theirs) if source["scrutiny"] and theirs and health.any() else None}
-    if source["source"] == "scrutiny":
-        return {**out, "status": main.scrutiny_status.public(), "drives": theirs}
+    """Every drive the agents read, problems first (drives.py), and the nodes
+    that could not read theirs."""
     trends = await asyncio.to_thread(drives.read_trends, main.DB_PATH)
-    return {**out, "status": health.status(), "drives": health.view(trends)}
-
-@router.get("/api/settings/drives")
-async def get_drive_settings(current_user: str = Depends(main.require_admin)):
-    """{"source": "scrutiny" | "agents", "scrutiny": whether it is connected}."""
-    return await asyncio.to_thread(drives.read_source, main.DB_PATH)
-
-@router.put("/api/settings/drives")
-async def set_drive_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
-    source = payload.get("source")
-    if source not in drives.SOURCES:
-        raise HTTPException(status_code=400, detail="source must be scrutiny or agents")
-    before = await asyncio.to_thread(drives.read_source, main.DB_PATH)
-    if source == "scrutiny" and not before["scrutiny"]:
-        raise HTTPException(status_code=400, detail="Connect Scrutiny first")
-    await asyncio.to_thread(drives.write_source, main.DB_PATH, source)
-    if source != before["source"]:
-        await main.audit_event(request, "drives_changed", username=current_user, actor=current_user,
-                               detail=f"drive health from {source}")
-        await (main.poll_scrutiny() if source == "scrutiny" else main.check_drives_now())
-    return {**before, "source": source}
+    return {"status": main.drive_health.status(), "problems": main.drive_health.problems(),
+            "drives": main.drive_health.view(trends)}
 
 def _drive_named(payload: dict):
     node, key = payload.get("node"), payload.get("id")
@@ -82,7 +50,7 @@ def _drive_named(payload: dict):
     record = (main.drive_health.records.get(node) or {}).get(key)
     if record is None:
         raise HTTPException(status_code=404, detail="Unknown drive")
-    return node, key, f"{node} /dev/{record['data'].get('name')}"
+    return node, key, f"{node} {drives.device(record['data'].get('name') or '')}"
 
 @router.post("/api/drives/accept")
 async def accept_drive(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
@@ -107,68 +75,19 @@ async def remove_drive(payload: dict, request: Request, current_user: str = Depe
     node, key, name = _drive_named(payload)
     if not main.drive_health.remove(node, key):
         raise HTTPException(status_code=409, detail="That drive is still being reported")
+    for alert in (f"drive:{node}:{key}", f"drive:{node}:{key}:warn"):
+        await main.handle_alert_events(main.alert_engine.dismiss(time.time(), alert, "no longer watched"))
     await main.audit_event(request, "drives_changed", username=current_user, actor=current_user,
                            detail=f"{name}: no longer watched")
     await main.check_drives_now()
     return {"status": "ok"}
 
 def no_login_in_link(url: str):
-    """Scrutiny's and Dozzle's addresses are shown to every signed-in account,
-    viewers included, as links: a user:password@ in one would be shown too."""
+    """Dozzle's address is shown to every signed-in account, viewers included,
+    as a link: a user:password@ in it would be shown too."""
     if "@" in urllib.parse.urlsplit(url.strip()).netloc:
         raise HTTPException(status_code=400, detail="Leave the user name and password out of the address: "
                                                     "every account, read-only ones too, is shown it as a link")
-
-def _scrutiny_fields(payload: dict) -> dict:
-    out = {}
-    if "enabled" in payload:
-        if not isinstance(payload["enabled"], bool):
-            raise HTTPException(status_code=400, detail="enabled must be true or false")
-        out["enabled"] = payload["enabled"]
-    if "url" in payload:
-        url = payload["url"]
-        if not isinstance(url, str) or len(url) > 300 or not (
-                url.strip() == "" or (url.strip().startswith(("http://", "https://"))
-                                      and urllib.parse.urlsplit(url.strip()).hostname)):
-            raise HTTPException(status_code=400, detail="Scrutiny's URL must start with http:// or https://")
-        no_login_in_link(url)
-        out["url"] = url.strip().rstrip("/")
-    return out
-
-@router.get("/api/settings/scrutiny")
-async def get_scrutiny_settings(current_user: str = Depends(main.require_admin)):
-    return await asyncio.to_thread(scrutiny.read_settings, main.DB_PATH)
-
-@router.put("/api/settings/scrutiny")
-async def set_scrutiny_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
-    """{"enabled": true, "url": "http://192.168.0.105:8080"}: the fields present change."""
-    change = _scrutiny_fields(payload)
-    async with main._scrutiny_settings_lock:
-        def apply():
-            settings = scrutiny.read_settings(main.DB_PATH)
-            changed = [k for k, v in change.items() if settings.get(k) != v]
-            settings.update(change)
-            scrutiny.write_settings(main.DB_PATH, settings)
-            return settings, changed
-        settings, changed = await asyncio.to_thread(apply)
-    if changed:
-        await main.audit_event(request, "scrutiny_changed", username=current_user, actor=current_user,
-                          detail=", ".join(changed))
-        await main.poll_scrutiny()
-    return settings
-
-@router.post("/api/scrutiny/test")
-async def test_scrutiny(payload: dict, current_user: str = Depends(main.require_admin)):
-    """Read Scrutiny at the typed URL (or the saved one): {"ok": true, "drives": 4, "failing": 0}."""
-    url = _scrutiny_fields({"url": payload.get("url") or ""}).get("url") \
-        or (await asyncio.to_thread(scrutiny.read_settings, main.DB_PATH))["url"]
-    if not url:
-        raise HTTPException(status_code=400, detail="Enter Scrutiny's URL first")
-    try:
-        drives = scrutiny.parse(await asyncio.to_thread(scrutiny.fetch_summary, url))
-    except scrutiny.ScrutinyError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    return {"ok": True, "drives": len(drives), "failing": sum(d["failing"] for d in drives)}
 
 # --- Network checks: DNS, certificates, VPN -------------------------------------------
 

@@ -1,5 +1,5 @@
 /* Settings page (admins): where alerts go, check-ins, the heartbeat, the
-   integrations (CrowdSec, Scrutiny, Immich, Jellyfin, downloads, Backrest, DNS, certificates, Dozzle), the agent key
+   integrations (CrowdSec, Immich, Jellyfin, downloads, Backrest, DNS, certificates, Dozzle), the agent key
    and the backup. Each section's own module does its loading and saving. */
 
 import { ensureAuthenticated } from './auth.js';
@@ -10,7 +10,6 @@ import { startNotifySettings } from './notify-settings.js';
 import { startCheckins } from './checkins.js';
 import { startHeartbeatPanel } from './heartbeat-panel.js';
 import { startCrowdsecSettings } from './crowdsec-panel.js';
-import { startScrutinySettings } from './drives-panel.js';
 import { startImmichSettings } from './immich-settings.js';
 import { startJellyfinSettings } from './jellyfin-settings.js';
 import { startDownloadsSettings } from './downloads-settings.js';
@@ -54,7 +53,6 @@ async function start() {
     startCheckins();
     startHeartbeatPanel();
     startCrowdsecSettings();
-    startScrutinySettings();
     startImmichSettings();
     startJellyfinSettings();
     startDownloadsSettings();

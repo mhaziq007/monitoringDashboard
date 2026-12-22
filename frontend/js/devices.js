@@ -36,7 +36,6 @@ let labPower = null;   // trailing fleet-draw averages, from /api/lab-power
 let range = '6h';
 let diskForecasts = {};   // hostname -> mount -> forecast, from /api/disks/forecast
 let drives = [];          // every drive's health, each with its node (or null)
-let driveSource = '';     // 'agents' or 'scrutiny'
 let hardwareWatch = {};   // hostname -> what it is watched for, from /api/inventory
 let ignoredUnits = {};    // hostname -> [systemd units that do not alert], from /api/settings/ignored-units
 let dozzle = { url: '', match_host: true };   // where the containers' "Logs" links go, from /api/settings/dozzle
@@ -1378,7 +1377,7 @@ function drivesSection(device) {
     const failing = mine.filter((d) => d.failing).length;
     const warned = mine.filter((d) => d.status === 'warning').length;
     return section('Drive health', 'fa-heart-pulse', `<div class="ctr-list">${mine.map((d) => driveRow(d)).join('')}</div>`,
-        failing ? `<span class="drive__count">${failing} failing</span>` : warned ? plural(warned, 'warning') : driveSource === 'agents' ? 'SMART' : 'SMART, from Scrutiny');
+        failing ? `<span class="drive__count">${failing} failing</span>` : warned ? plural(warned, 'warning') : 'SMART');
 }
 
 /**
@@ -1623,7 +1622,7 @@ async function loadDiskForecasts() {
 }
 
 async function loadDrives() {
-    if (!hasPanel('scrutiny', 'health') && !hasPanel('drives', 'health')) {
+    if (!hasPanel('drives', 'health')) {
         if (drives.length) {
             drives = [];
             redrawDetails();
@@ -1631,9 +1630,7 @@ async function loadDrives() {
         return;
     }
     try {
-        const data = await getJson('/api/drives');
-        drives = data.drives || [];
-        driveSource = data.source || 'scrutiny';
+        drives = (await getJson('/api/drives')).drives || [];
         redrawDetails();
     } catch (err) {
         console.error('Drive health request failed:', err);
@@ -1910,7 +1907,7 @@ async function start() {
     // The server records each node once a minute.
     setInterval(() => { loadLabPower(); historyHosts().forEach(loadNodeHistory); }, 60000);
 
-    // Forecasts are worked out hourly and Scrutiny is read every 10 minutes.
+    // Forecasts are worked out hourly, and drives are read every 6 hours.
     setInterval(() => { loadDiskForecasts(); loadDrives(); }, 5 * 60000);
     setInterval(loadHardware, 60000);
 

@@ -6,6 +6,30 @@ on:
   pull_request:
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: The agent's drive reader
+        run: |
+          pip install -r agent/requirements.txt pytest==9.2.0
+          $env:PYTHONPATH = 'agent'
+          pytest -q --noconftest tests/test_smart.py
+
+      - name: PowerShell scripts parse
+        shell: powershell
+        run: |
+          foreach ($f in Get-ChildItem scripts\*.ps1) {
+            $errors = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { $errors | ForEach-Object { Write-Output "::error file=scripts/$($f.Name),line=$($_.Extent.StartLineNumber)::$($_.Message)" }; exit 1 }
+          }
+
   test:
     runs-on: ubuntu-latest
     steps:

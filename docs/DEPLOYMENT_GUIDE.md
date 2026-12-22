@@ -438,11 +438,13 @@ instead (countries are shaded, with no city dots). Set `WYRMWATCH_GEOIP` in the
 service's environment to use a database somewhere else.
 
 ### 5.2c Drive Health
-Each Linux agent reads its drives' SMART counters with `smartctl`, at startup
-and every 6 hours (`WYRMWATCH_SMART_HOURS` in `/etc/wyrmwatch-agent.env`).
+Each Linux and Windows agent reads its drives' SMART counters with `smartctl`,
+at startup and every 6 hours (`WYRMWATCH_SMART_HOURS` in
+`/etc/wyrmwatch-agent.env`, or in `run-agent.cmd` on Windows).
 Reading them does not touch the data on a drive, and a drive that is spun down
 is left asleep. `install-agent.sh` installs `smartmontools` where it is missing
 (with apt, and not on virtual machines); `--no-smart` turns drive checks off.
+`install-agent.ps1` does the same with winget, and `-NoSmart`.
 
 A node installed before this needs the package once, then a restart of the
 agent, since updating only pulls code:
@@ -452,34 +454,26 @@ sudo apt install --no-install-recommends smartmontools
 sudo systemctl restart wyrmwatch-agent
 ```
 
-The agent must run as root to read drives. The Health page names the nodes that
-could not. When a drive has a problem you know about, **Accept** it there: it
-then alerts only if it gets worse. Windows agents do not check drives yet.
+On Windows, from an elevated PowerShell:
 
-#### Using Scrutiny instead, or moving off it
-[Scrutiny](https://github.com/AnalogJ/scrutiny) is used for as long as it is
-connected. To move off it, update the agents and let both run for a while: the
-Health page lists where they differ. Then choose **The agents** under
-**Settings → Drive health**, accept what you already know about, and turn
-Scrutiny off. If Scrutiny is one of your monitored services, remove it there
-first, or stopping it raises an alert.
-
-To connect it, under
-**Settings → Scrutiny**, enter the address of Scrutiny's web page
-(e.g. `http://192.168.0.105:8080`), test, and save. Scrutiny's API has no login
-of its own, so keep it on the LAN or tailnet, not behind Authelia: the
-dashboard would get the login page instead (the test says so).
-
-For each drive to show under its node, start every collector with that node's
-hostname as its host ID:
-
-```bash
-scrutiny-collector-metrics run --api-endpoint http://192.168.0.105:8080 --host-id "$(hostname)"
+```powershell
+winget install --id smartmontools.smartmontools --exact
+Stop-ScheduledTask -TaskName 'Wyrmwatch Agent'
+Start-ScheduledTask -TaskName 'Wyrmwatch Agent'
 ```
 
-In Docker, set `COLLECTOR_HOST_ID=<hostname>` on the collector (or the omnibus
-image). Drives without a host ID are still listed on the Health page and still
-alert, just not under a node.
+The agent must run as root (Linux) or as SYSTEM or an administrator (Windows)
+to read drives. The Health page names the nodes that
+could not. When a drive has a problem you know about, **Accept** it there: it
+then alerts only if it gets worse.
+
+#### Moving from Scrutiny
+Earlier versions could read drive health from Scrutiny; this one no longer
+does. Update the dashboard, then every agent, and check that the Health page
+lists each node's drives before you stop Scrutiny. A drive alert Scrutiny
+raised stays open until that node's agent has read its drives. If Scrutiny is
+one of your monitored services, remove it there first, or stopping it raises
+an alert.
 
 ### 5.2c-2 Immich (the Media page)
 In Immich, open **Account settings → API keys** and make a key. An admin's key
