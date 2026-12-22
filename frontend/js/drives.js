@@ -1,6 +1,5 @@
 /* Disk-full forecasts (server: backend/forecast.py) and drive health from the
-   agents (backend/drives.py) or Scrutiny (backend/scrutiny.py), drawn the same
-   way on every page. */
+   agents (backend/drives.py), drawn the same way on every page. */
 
 import { esc, bytes } from './format.js';
 
@@ -51,7 +50,7 @@ function age(hours) {
 }
 
 export function driveName(drive) {
-    return drive.label || (drive.name ? `/dev/${drive.name}` : drive.model || 'Drive');
+    return drive.device;
 }
 
 const COUNTERS = {
@@ -65,8 +64,7 @@ function rose(drive) {
         .map(([key, n]) => `+${Number(n)} ${COUNTERS[key]}`).join(', ');
 }
 
-/** Accept, undo or remove: only on the Health page, for admins, and only for
- *  drives the agents report. */
+/** Accept, undo or remove: only on the Health page, for admins. */
 function driveActions(drive) {
     const button = (action, label, title) => `<button type="button" class="link-btn link-btn--quiet"
         data-drive-action="${action}" data-node="${esc(drive.node)}" data-id="${esc(drive.id)}"
@@ -81,11 +79,10 @@ function driveActions(drive) {
 const VERDICT = { passed: 'Passed', warning: 'Warning' };
 
 /**
- * One drive. `where` adds the node (or Scrutiny's host ID) for lists that
- * span every machine, `actions` the buttons.
+ * One drive. `where` adds the node for lists that span every machine, `actions` the buttons.
  */
 export function driveRow(drive, { where = false, actions = false } = {}) {
-    const host = where ? (drive.node || drive.host || 'No host ID') : '';
+    const host = where ? drive.node : '';
     const sub = [drive.model, capacity(drive.capacity), drive.protocol,
         drive.temp != null ? `${drive.temp}°C` : '', age(drive.power_on_hours)].filter(Boolean).join(' · ');
     const notes = [

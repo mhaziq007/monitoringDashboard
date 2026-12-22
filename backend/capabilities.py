@@ -19,7 +19,6 @@ import ollama
 import omniroute
 import openwebui
 import router
-import scrutiny
 import seerr
 import speedtest
 import tdarr
@@ -32,7 +31,7 @@ def pages(db_path, admin, services, locator):
         "media": (immich, jellyfin, seerr, tdarr),
         "ai": (omniroute, openwebui, ollama),
         "network": (router, netalertx, speedtest),
-        "health": (scrutiny, backrest, dnscheck),
+        "health": (backrest, dnscheck),
         "security": (crowdsec, authelia) if admin else (),
     }
 

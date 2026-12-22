@@ -70,7 +70,7 @@ TAGS = {"crit": ["rotating_light"], "warn": ["warning"], "resolved": ["white_che
 
 # Alert keys that check_nodes leaves alone: each kind is resolved or dropped
 # by its own check (services, check-ins, CrowdSec, disk forecasts, drives).
-OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:", "scrutiny:",
+OWN_CHECKS = ("service:", "checkin:", "crowdsec:", "diskfill:", "drive:",
               "dns:", "cert:", "vpn:", "tskey:", "tsexpired:", "tsrelay:")
 
 Event = Tuple[str, dict]   # ("fired" | "resolved" | "dropped", alert)
@@ -142,7 +142,7 @@ class AlertEngine:
     def is_muted(self, key: str) -> bool:
         """Keys are "service:<name>" or "<kind>:<host>[:...]"."""
         kind, _, rest = key.partition(":")
-        if kind in ("crowdsec", "scrutiny", "dns", "cert"):
+        if kind in ("crowdsec", "dns", "cert"):
             return False   # belongs to no node
         if kind == "service":
             return rest in self.muted_services
@@ -1171,57 +1171,17 @@ class AlertEngine:
         self._drop(events, now, lambda k: not k.startswith("diskfill:") or k in seen)
         return events
 
-    def check_drives(self, now: float, status, hostnames, down_after: float) -> List[Event]:
-        """Drives Scrutiny (scrutiny.py) says are failing, and Scrutiny not
-        answering for `down_after` seconds. Not configured clears everything."""
-        from scrutiny import match_host   # here, so alerting.py stays importable on its own
-        events: List[Event] = []
-        on = status.configured
-        failing_since = status.failing_since
-        self._hold(
-            events, now, "scrutiny:api",
-            bool(on and failing_since is not None and now - failing_since >= down_after),
-            not on or status.ok is True, 0,
-            fire=lambda: {"kind": "drive", "host": None, "severity": "warn",
-                          "title": "Scrutiny is not answering",
-                          "message": f"No drive health for {duration(now - failing_since)}: {status.error}."},
-            resolve=lambda alert: ("Scrutiny is answering again", ""),
-        )
-        seen = set()
-        if on and status.ok:
-            for drive in status.drives:
-                host = match_host(drive["host"], hostnames)
-                # Keyed on Scrutiny's own host ID, not the matched node: just
-                # after a restart no node has reported yet, and a key that
-                # changed then would resolve the alert and fire it again.
-                key = f"drive:{drive['host'] or 'scrutiny'}:{drive['id']}"
-                seen.add(key)
-                where = host or drive["host"] or "a drive"
-                name = drive["label"] or (f"/dev/{drive['name']}" if drive["name"] else drive["model"])
-                self._hold(
-                    events, now, key, drive["failing"], not drive["failing"], 0,
-                    fire=lambda drive=drive, host=host, where=where, name=name: {
-                        "kind": "drive", "host": host, "severity": "crit",
-                        "title": f"{where} {name} is failing",
-                        "message": f"{drive['status_text']}. {drive['model']} {drive['serial']}".strip()
-                                   + ". Check it in Scrutiny and back it up.",
-                    },
-                    resolve=lambda alert, where=where, name=name: (f"{where} {name} passes again", ""),
-                )
-        # While Scrutiny cannot be read, drive alerts stay as they were.
-        if not on or status.ok:
-            self._drop(events, now, lambda k: not k.startswith("drive:") or k in seen)
-        return events
-
-    def check_agent_drives(self, now: float, drives: List[dict]) -> List[Event]:
-        """The same from the agents (drives.py, DriveHealth.view), when they
-        are the source: failing drives, and warnings under a key of their own
-        so that one which then fails alerts again. A drive no longer reported
-        keeps its alert."""
+    def check_drives(self, now: float, drives: List[dict],
+                     unread: Callable[[str], bool] = lambda host: False) -> List[Event]:
+        """Failing drives (drives.py, DriveHealth.view), and warnings under a
+        key of their own so that one which then fails alerts again. A drive no
+        longer reported keeps its alert, and so does one on a node whose
+        drives could not all be read yet (`unread`): Scrutiny's alerts from
+        before the agents read drives stay until the node's agent has."""
         events: List[Event] = []
         seen = set()
         for drive in drives:
-            host, name = drive["host"], f"/dev/{drive['name']}"
+            host, name = drive["host"], drive["device"]
             key = f"drive:{host}:{drive['id']}"
             why = f"{drive['status_text']}. {drive['model']} {drive['serial']}".strip()
             texts = {key: f"{why}. Back it up and plan to replace it.",
@@ -1244,12 +1204,17 @@ class AlertEngine:
                     "message": text},
                 resolve=lambda alert, host=host, name=name: (f"{host} {name} has no warnings now", ""),
             )
-            # An open alert keeps up with the counters, and with a change of
-            # source: Scrutiny's alert for the same drive has the same key.
+            # An open alert keeps up with the counters.
             for k, tripped in ((key, failing), (f"{key}:warn", warned)):
                 if tripped and k in self.active:
                     self.active[k]["message"] = texts[k]
-        self._drop(events, now, lambda k: not k.startswith(("drive:", "scrutiny:")) or k in seen)
+
+        def keep(k: str) -> bool:
+            if not k.startswith("drive:") or k in seen:
+                return True
+            host = (self.active.get(k) or {}).get("host")
+            return bool(host) and unread(host)
+        self._drop(events, now, keep)
         return events
 
     def check_dns(self, now: float, status, fails_before: int, protection_held: float) -> List[Event]:

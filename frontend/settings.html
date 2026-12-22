@@ -71,8 +71,6 @@
             <a href="#heartbeat">Heartbeat</a>
             <p class="settings-nav__group">Integrations</p>
             <a href="#crowdsec">CrowdSec</a>
-            <a href="#drives">Drive health</a>
-            <a href="#scrutiny">Scrutiny</a>
             <a href="#immich">Immich</a>
             <a href="#jellyfin">Jellyfin</a>
             <a href="#downloads">Downloads</a>
@@ -315,60 +313,6 @@
                 </div>
                 </div>
             </form>
-
-            <section class="set" aria-labelledby="drives">
-                <header class="set__head">
-                    <h2 class="set__title" id="drives">Drive health</h2>
-                    <p class="set__sub">Each Linux agent reads its drives with smartctl every 6 hours. A failing drive raises an alert, and so does one that shows wear or errors.</p>
-                </header>
-                <div class="set__body">
-                <form class="set__form" id="drives-form" autocomplete="off">
-                    <div class="field">
-                        <label for="drives-source">Judge and alert from</label>
-                        <select id="drives-source">
-                            <option value="agents">The agents</option>
-                            <option value="scrutiny">Scrutiny</option>
-                        </select>
-                        <p class="field__hint" id="drives-source-hint"></p>
-                    </div>
-                    <p class="settings__status" id="drives-form-status" hidden></p>
-                    <div class="cs-form-actions">
-                        <button type="submit" class="btn">Save</button>
-                    </div>
-                </form>
-                </div>
-            </section>
-
-            <section class="set" aria-labelledby="scrutiny">
-                <header class="set__head">
-                    <h2 class="set__title" id="scrutiny">Scrutiny</h2>
-                    <p class="set__sub">Each drive's SMART verdict, read every 10 minutes and shown under Alerts. A failing drive raises an alert.</p>
-                </header>
-                <div class="set__body">
-                <form class="set__form" id="scrutiny-form" autocomplete="off">
-                    <ol class="channel__steps">
-                        <li>Enter the address you open Scrutiny's web page at, e.g. <code>http://192.168.0.105:8080</code>. The dashboard only reads its summary.</li>
-                        <li>So each drive shows under its node, give every collector that node's hostname:
-                            <code>scrutiny-collector-metrics run --host-id &lt;hostname&gt;</code>
-                            (in Docker, <code>COLLECTOR_HOST_ID=&lt;hostname&gt;</code>). Drives without one are listed here only.</li>
-                    </ol>
-                    <label class="check">
-                        <input type="checkbox" id="scrutiny-enabled">
-                        <span>Read drive health from Scrutiny</span>
-                    </label>
-                    <div class="field">
-                        <label for="scrutiny-url">Scrutiny URL</label>
-                        <input type="url" id="scrutiny-url" placeholder="http://192.168.0.105:8080">
-                        <p class="field__hint">You are also alerted if Scrutiny stops answering for 30 minutes.</p>
-                    </div>
-                    <p class="settings__status" id="scrutiny-form-status" hidden></p>
-                    <div class="cs-form-actions">
-                        <button type="button" class="btn btn--quiet" id="scrutiny-test">Test the connection</button>
-                        <button type="submit" class="btn">Save</button>
-                    </div>
-                </form>
-                </div>
-            </section>
 
             <section class="set" aria-labelledby="immich">
                 <header class="set__head">

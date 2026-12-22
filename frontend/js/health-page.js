@@ -8,7 +8,7 @@ import { connectStream } from './stream.js';
 
 function start() {
     mountShell();
-    const showDrives = hasPanel('scrutiny') || hasPanel('drives');
+    const showDrives = hasPanel('drives');
     document.getElementById('drives-title').closest('section').hidden = !showDrives;
     const checks = ['dns', 'certs', 'vpn'];
     for (const name of checks) {

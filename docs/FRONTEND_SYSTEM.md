@@ -53,7 +53,7 @@ frontend/
     ├── tailnet-graph.js  # The tailnet as a star: HTML boxes in a grid, SVG curves drawn over the gaps
                           #   after layout (ResizeObserver); below 700 px a list with coloured edges
     ├── settings-page.js  # Controller for settings.html: starts each section's settings module
-    └── *-panel.js        # One per area (CrowdSec, Scrutiny, DNS and certificates, heartbeat, backup, ...):
+    └── *-panel.js        # One per area (CrowdSec, drives, DNS and certificates, heartbeat, backup, ...):
                           #   a status start function for its page and a form start function for Settings
 ```
 
@@ -71,7 +71,7 @@ stream simple.
 
 **Status here, settings there.** Pages show state; every form that changes a
 setting lives on `settings.html`, one `.set` section per area, linked from the
-sidebar by anchor (`#crowdsec`, `#scrutiny`, ...). A page that needs one links
+sidebar by anchor (`#crowdsec`, `#immich`, ...). A page that needs one links
 to it (`settings.html#dns`) rather than opening a form in place. A new
 integration gets its status block on the page where it is read and its section
 on Settings.

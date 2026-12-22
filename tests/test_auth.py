@@ -564,9 +564,9 @@ def test_navigation_groups_enabled_panels(signed_in, monkeypatch):
     monkeypatch.setattr(main, "services_list", [])
     main.downloads.write_settings(main.DB_PATH, {"qbit": {"enabled": True, "url": "http://local"}})
     main.ollama.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
-    main.scrutiny.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
+    main.backrest.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
     main.tdarr.write_settings(main.DB_PATH, {"enabled": True, "url": "http://local"})
     pages = signed_in.get("/api/auth/me?navigation=true").json()["pages"]
     assert pages["media"] == ["tdarr", "downloads"]
     assert pages["ai"] == ["ollama"]
-    assert pages["health"] == ["scrutiny"]
+    assert pages["health"] == ["backrest"]
