@@ -1,9 +1,9 @@
 """Nightly copy of the dashboard's database onto this node.
 
-Off unless HOMELAB_BACKUP_DIR and HOMELAB_BACKUP_KEY (the backup key from the
+Off unless WYRMWATCH_BACKUP_DIR and WYRMWATCH_BACKUP_KEY (the backup key from the
 dashboard's Alerts page) are set in the agent environment. Once a day, after
-HOMELAB_BACKUP_HOUR (local time, default 3), the agent downloads a snapshot,
-checks it, keeps the newest HOMELAB_BACKUP_KEEP (default 14) and tells the
+WYRMWATCH_BACKUP_HOUR (local time, default 3), the agent downloads a snapshot,
+checks it, keeps the newest WYRMWATCH_BACKUP_KEEP (default 14) and tells the
 dashboard how it went. A failed run is tried again an hour later.
 """
 
@@ -17,12 +17,16 @@ import time
 import urllib.error
 import urllib.request
 
-BACKUP_DIR = os.environ.get("HOMELAB_BACKUP_DIR", "").strip()
-BACKUP_KEY = os.environ.get("HOMELAB_BACKUP_KEY", "").strip()
-BACKUP_HOUR = int(os.environ.get("HOMELAB_BACKUP_HOUR", "3"))
-BACKUP_KEEP = max(1, int(os.environ.get("HOMELAB_BACKUP_KEEP", "14")))
+from envvars import env
+
+BACKUP_DIR = env("BACKUP_DIR", "").strip()
+BACKUP_KEY = env("BACKUP_KEY", "").strip()
+BACKUP_HOUR = int(env("BACKUP_HOUR", "3"))
+BACKUP_KEEP = max(1, int(env("BACKUP_KEEP", "14")))
 RETRY_AFTER = 3600
-PREFIX, SUFFIX = "homelab-dashboard-", ".db.gz"
+PREFIX, SUFFIX = "wyrmwatch-", ".db.gz"
+# Copies made before the project was renamed. Pruned with the new ones, by date.
+LEGACY_PREFIX = "homelab-dashboard-"
 
 
 def _size(n):
@@ -112,11 +116,13 @@ class Backup:
 
     def prune(self):
         """Keep the newest `keep` copies (the names sort by date); drop stray partial files."""
-        names = sorted(n for n in os.listdir(self.directory) if n.startswith(PREFIX) and n.endswith(SUFFIX))
+        prefixes = (PREFIX, LEGACY_PREFIX)
+        names = sorted((n for n in os.listdir(self.directory) if n.startswith(prefixes) and n.endswith(SUFFIX)),
+                       key=lambda n: n.split("-", 2 if n.startswith(LEGACY_PREFIX) else 1)[-1])
         for name in names[:-self.keep]:
             os.remove(os.path.join(self.directory, name))
         for name in os.listdir(self.directory):
-            if name.startswith(PREFIX) and name.endswith(".part"):
+            if name.startswith(prefixes) and name.endswith(".part"):
                 os.remove(os.path.join(self.directory, name))
         return min(len(names), self.keep)
 

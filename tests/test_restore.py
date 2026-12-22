@@ -36,7 +36,7 @@ def checkout(tmp_path):
 
 
 def run(repo, *args):
-    env = {k: v for k, v in os.environ.items() if k != "HOMELAB_DB_PATH"}
+    env = {k: v for k, v in os.environ.items() if k != "WYRMWATCH_DB_PATH"}
     return subprocess.run(["bash", str(repo / "scripts" / "restore.sh"), *args],
                           capture_output=True, text=True, env=env, timeout=120)
 
@@ -56,7 +56,7 @@ def snapshot(tmp_path, monkeypatch):
     main.save_devices_to_db(main.device_rows())
     main.devices.clear()
     path, sha, _ = backups.snapshot(str(db), str(tmp_path / "snapshots"))
-    final = tmp_path / "homelab-dashboard-2026-12-13.db.gz"
+    final = tmp_path / "wyrmwatch-2026-12-13.db.gz"
     shutil.move(path, final)
     return final, sha
 

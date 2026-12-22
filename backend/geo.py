@@ -4,7 +4,7 @@ Addresses are looked up in a local MaxMind-format (.mmdb) file, so no address,
 neither an attacker's nor your own, is sent to an outside service. Any of
 these works, and the first one found is used:
 
-- the path in the HOMELAB_GEOIP environment variable;
+- the path in the WYRMWATCH_GEOIP environment variable;
 - a file in backend/geoip/ (scripts/update-geoip.sh downloads DB-IP's free
   "IP to City Lite" database there);
 - the GeoLite2 City database CrowdSec keeps for its own geoip-enrich parser,
@@ -22,6 +22,7 @@ import ipaddress
 import os
 import threading
 from typing import Dict, List, Optional
+from envvars import env
 
 try:
     import maxminddb
@@ -42,9 +43,9 @@ CACHE_SIZE = 20_000
 
 def candidates() -> List[str]:
     found = []
-    env = os.environ.get("HOMELAB_GEOIP")
-    if env:
-        found.append(env)
+    chosen = env("GEOIP")
+    if chosen:
+        found.append(chosen)
     # Newest first: dbip-city-lite-2026-12.mmdb sorts after 2026-11.
     found.extend(sorted(glob.glob(os.path.join(LOCAL_DIR, "*.mmdb")), reverse=True))
     found.extend(SYSTEM_CANDIDATES)

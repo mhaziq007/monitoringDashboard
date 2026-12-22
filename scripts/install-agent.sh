@@ -17,20 +17,29 @@
 #                     ("none" turns it off again); needs --backup-key
 #   --backup-key <key>  the backup key from the dashboard's Alerts page
 #
-# Config is written to /etc/homelab-agent.env, so agent.py itself is never
+# Config is written to /etc/wyrmwatch-agent.env, so agent.py itself is never
 # edited and stays in sync with git.
 #
 set -euo pipefail
 
-SERVICE_NAME="homelab-agent"
-ENV_FILE="/etc/homelab-agent.env"
+SERVICE_NAME="wyrmwatch-agent"
+ENV_FILE="/etc/wyrmwatch-agent.env"
+# What installs made before the project was renamed used. Running this script
+# on such a node moves it to the names above, keeping its settings.
+LEGACY_SERVICE="homelab-agent"
+LEGACY_ENV_FILE="/etc/homelab-agent.env"
 SERVER=""
 KEY=""
-INTERVAL=5
+INTERVAL=""
 RUN_USER="root"
 IS_VM=""
 BACKUP_DIR=""
 BACKUP_KEY=""
+LEGACY_UNIT="/etc/systemd/system/$LEGACY_SERVICE.service"
+if [[ -f "$LEGACY_UNIT" ]]; then
+    LEGACY_USER="$(sed -nE 's/^User=(.+)/\1/p' "$LEGACY_UNIT" | head -n1)"
+    RUN_USER="${LEGACY_USER:-$RUN_USER}"
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -52,15 +61,27 @@ fi
 
 # Fall back to whatever a previous install used, so re-running to pick up a
 # new agent.py does not require passing the arguments again.
+PREVIOUS_ENV=""
+EXTRA_SETTINGS=""
 if [[ -f "$ENV_FILE" ]]; then
-    # shellcheck disable=SC1090
-    source "$ENV_FILE"
-    [[ -z "$SERVER" ]] && SERVER="${HOMELAB_SERVER_URL:-}"
-    [[ -z "$KEY" ]] && KEY="${HOMELAB_AGENT_KEY:-}"
-    [[ -z "$IS_VM" ]] && IS_VM="${HOMELAB_IS_VM:-}"
-    [[ -z "$BACKUP_DIR" ]] && BACKUP_DIR="${HOMELAB_BACKUP_DIR:-}"
-    [[ -z "$BACKUP_KEY" ]] && BACKUP_KEY="${HOMELAB_BACKUP_KEY:-}"
+    PREVIOUS_ENV="$ENV_FILE"
+elif [[ -f "$LEGACY_ENV_FILE" ]]; then
+    PREVIOUS_ENV="$LEGACY_ENV_FILE"
 fi
+if [[ -n "$PREVIOUS_ENV" ]]; then
+    # shellcheck disable=SC1090
+    source "$PREVIOUS_ENV"
+    [[ -z "$SERVER" ]] && SERVER="${WYRMWATCH_SERVER_URL:-${HOMELAB_SERVER_URL:-}}"
+    [[ -z "$KEY" ]] && KEY="${WYRMWATCH_AGENT_KEY:-${HOMELAB_AGENT_KEY:-}}"
+    [[ -z "$INTERVAL" ]] && INTERVAL="${WYRMWATCH_INTERVAL:-${HOMELAB_INTERVAL:-}}"
+    [[ -z "$IS_VM" ]] && IS_VM="${WYRMWATCH_IS_VM:-${HOMELAB_IS_VM:-}}"
+    [[ -z "$BACKUP_DIR" ]] && BACKUP_DIR="${WYRMWATCH_BACKUP_DIR:-${HOMELAB_BACKUP_DIR:-}}"
+    [[ -z "$BACKUP_KEY" ]] && BACKUP_KEY="${WYRMWATCH_BACKUP_KEY:-${HOMELAB_BACKUP_KEY:-}}"
+    # Settings added by hand that this script has no option for.
+    EXTRA_SETTINGS="$(sed -nE 's/^(WYRMWATCH|HOMELAB)_/WYRMWATCH_/p' "$PREVIOUS_ENV" \
+        | sed -E '/^WYRMWATCH_(SERVER_URL|AGENT_KEY|INTERVAL|IS_VM|BACKUP_DIR|BACKUP_KEY)=/d')"
+fi
+INTERVAL="${INTERVAL:-5}"
 IS_VM="${IS_VM:-auto}"
 if [[ "$BACKUP_DIR" == "none" ]]; then
     BACKUP_DIR=""
@@ -143,15 +164,28 @@ if ! "$VENV_DIR/bin/python" -c 'import psutil' 2>/dev/null; then
     exit 1
 fi
 
+if systemctl cat "$LEGACY_SERVICE.service" >/dev/null 2>&1; then
+    echo "==> Replacing $LEGACY_SERVICE with $SERVICE_NAME"
+    systemctl disable --now --quiet "$LEGACY_SERVICE.service" || true
+    rm -f "$LEGACY_UNIT"
+    if grep -rqs "$LEGACY_SERVICE" /etc/sudoers.d; then
+        echo "    A sudoers rule in /etc/sudoers.d still names $LEGACY_SERVICE.service." >&2
+        echo "    Change it to $SERVICE_NAME.service, or dashboard updates cannot restart the agent." >&2
+    fi
+fi
+
 echo "==> Writing $ENV_FILE"
 cat > "$ENV_FILE" <<ENV
-HOMELAB_SERVER_URL=$REPORT_URL
-HOMELAB_AGENT_KEY=$KEY
-HOMELAB_INTERVAL=$INTERVAL
-HOMELAB_IS_VM=$IS_VM
+WYRMWATCH_SERVER_URL=$REPORT_URL
+WYRMWATCH_AGENT_KEY=$KEY
+WYRMWATCH_INTERVAL=$INTERVAL
+WYRMWATCH_IS_VM=$IS_VM
 ENV
+if [[ -n "$EXTRA_SETTINGS" ]]; then
+    printf '%s\n' "$EXTRA_SETTINGS" >> "$ENV_FILE"
+fi
 if [[ -n "$BACKUP_DIR" ]]; then
-    printf 'HOMELAB_BACKUP_DIR=%s\nHOMELAB_BACKUP_KEY=%s\n' "$BACKUP_DIR" "$BACKUP_KEY" >> "$ENV_FILE"
+    printf 'WYRMWATCH_BACKUP_DIR=%s\nWYRMWATCH_BACKUP_KEY=%s\n' "$BACKUP_DIR" "$BACKUP_KEY" >> "$ENV_FILE"
     # Owner-only: the copies hold the dashboard's settings, tokens included.
     install -d -m 700 -o "$RUN_USER" "$BACKUP_DIR"
     echo "==> Dashboard backups will be kept in $BACKUP_DIR"
@@ -159,6 +193,7 @@ fi
 # Contains the shared agent key.
 chmod 600 "$ENV_FILE"
 chown "$RUN_USER" "$ENV_FILE"
+rm -f "$LEGACY_ENV_FILE"
 
 echo "==> Writing /etc/systemd/system/$SERVICE_NAME.service"
 cat > "/etc/systemd/system/$SERVICE_NAME.service" <<UNIT

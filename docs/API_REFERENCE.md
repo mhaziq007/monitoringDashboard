@@ -1193,9 +1193,9 @@ back: responses carry its host only.
 ### 3.11 Dashboard Backups
 Copies of this dashboard's own database. A node's agent (see the agent guide, 2.10) downloads one each night with the **backup key**, which can do nothing else; the shared agent key cannot read the database.
 
-- **`GET /api/backup`** (admin): `{ "key": "...", "last": { "ok": true, "at": 1792838942.3, "detail": "homelab-dashboard-2026-10-24.db.gz, 48.6 MB, 14 kept in /var/backups/homelab-dashboard", "host": "haziq-apu2" }, "checkin_id": 3 }`. The key is made on first use; `last` is `null` until a node reports.
+- **`GET /api/backup`** (admin): `{ "key": "...", "last": { "ok": true, "at": 1792838942.3, "detail": "wyrmwatch-2026-10-24.db.gz, 48.6 MB, 14 kept in /var/backups/wyrmwatch", "host": "haziq-apu2" }, "checkin_id": 3 }`. The key is made on first use; `last` is `null` until a node reports.
 - **`POST /api/backup/key`** (admin): makes a new key and answers as above. The old key stops working at once.
-- **`GET /api/backup/snapshot`** (header `X-Backup-Key: <key>`): a consistent, integrity-checked, gzipped copy of the database (`application/gzip`, named `homelab-dashboard-YYYY-MM-DD.db.gz`), with its SHA-256 in the `X-Backup-SHA256` header. `401` without a valid key; a session is not enough.
+- **`GET /api/backup/snapshot`** (header `X-Backup-Key: <key>`): a consistent, integrity-checked, gzipped copy of the database (`application/gzip`, named `wyrmwatch-YYYY-MM-DD.db.gz`), with its SHA-256 in the `X-Backup-SHA256` header. `401` without a valid key; a session is not enough.
 - **`POST /api/backup/download`** (admin): `{ "current_password": "..." }`, the same copy for a browser. The database holds every secret the dashboard has (password hashes, notification tokens, the agent and backup keys), so a session alone cannot take it: `400` without the password, `403` when it is wrong, `429` past the rate limit.
 - **`POST /api/backup/report`** (header `X-Backup-Key`): `{ "ok": true, "detail": "...", "host": "haziq-apu2" }`. Kept as `last`, and pinged into a built-in check-in, *Dashboard backup to <host>* (every day, 2 hours' grace), made on the first report: a failure alerts at once, and no successful report for 26 hours alerts as late.
 
@@ -1209,7 +1209,7 @@ not answering** (crit) after 3 minutes of failed reads, and **Surge of CrowdSec
 bans** (warn) when `spike` or more new bans arrive within 10 minutes; it
 resolves under half that.
 
-Make the key on the CrowdSec host with `sudo cscli bouncers add homelab-dashboard`.
+Make the key on the CrowdSec host with `sudo cscli bouncers add wyrmwatch`.
 
 - **`GET /api/crowdsec?limit=200`**: `limit` is 1–1000.
   ```json
@@ -1231,7 +1231,7 @@ Make the key on the CrowdSec host with `sudo cscli bouncers add homelab-dashboar
 ### 3.13 Where Addresses Come From (the map)
 Admin only. Addresses are located in a MaxMind-format database **on this
 server** (`backend/geo.py`): nothing is sent to an outside service. The first of
-these found is used: `$HOMELAB_GEOIP`; the newest `.mmdb` in `backend/geoip/`
+these found is used: `$WYRMWATCH_GEOIP`; the newest `.mmdb` in `backend/geoip/`
 (`scripts/update-geoip.sh` downloads DB-IP's free City Lite there);
 CrowdSec's `/var/lib/crowdsec/data/GeoLite2-City.mmdb`; a GeoLite2 City or
 Country file in `/usr/share/GeoIP` or `/var/lib/GeoIP`. A replaced file is

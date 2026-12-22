@@ -4,8 +4,8 @@
 # proves that a backup could be: the restore drill. Run it on the dashboard
 # server, from its checkout:
 #
-#   ./scripts/restore.sh --check /path/to/homelab-dashboard-2026-12-13.db.gz
-#   sudo ./scripts/restore.sh /path/to/homelab-dashboard-2026-12-13.db.gz
+#   ./scripts/restore.sh --check /path/to/wyrmwatch-2026-12-13.db.gz
+#   sudo ./scripts/restore.sh /path/to/wyrmwatch-2026-12-13.db.gz
 #
 # The backups are the nightly copies an agent keeps (see "Dashboard backup"
 # on the Alerts page, and docs/DEPLOYMENT_GUIDE.md 5.1); copy one over first,
@@ -66,7 +66,11 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKEND="$(cd "$SCRIPT_DIR/../backend" && pwd)"
 LIVE="$BACKEND/history.db"
-SERVICE="homelab-dashboard"
+SERVICE="wyrmwatch"
+# An install made before the project was renamed, not yet reinstalled.
+if ! systemctl cat "$SERVICE.service" >/dev/null 2>&1 && systemctl cat homelab-dashboard.service >/dev/null 2>&1; then
+    SERVICE="homelab-dashboard"
+fi
 PY="$BACKEND/.venv/bin/python"
 [[ -x "$PY" ]] || PY="$(command -v python3)"
 
@@ -108,7 +112,7 @@ PY
 # SQLite's full integrity check, then this checkout's code opening a scratch
 # copy the way the server does at startup.
 cp "$WORK/restored.db" "$WORK/opened.db"
-(cd "$BACKEND" && HOMELAB_DB_PATH="$WORK/opened.db" "$PY" - "$WORK/restored.db" <<'PY'
+(cd "$BACKEND" && WYRMWATCH_DB_PATH="$WORK/opened.db" "$PY" - "$WORK/restored.db" <<'PY'
 import datetime, json, sqlite3, sys
 
 try:
@@ -121,7 +125,7 @@ if result != "ok":
     sys.exit(f"    SQLite's integrity check failed: {result}")
 print("    Integrity check passed.")
 
-import main   # reads HOMELAB_DB_PATH: the scratch copy, not the live database
+import main   # reads WYRMWATCH_DB_PATH: the scratch copy, not the live database
 main.init_db()
 main.load_devices_from_db()
 conn = sqlite3.connect(main.DB_PATH)

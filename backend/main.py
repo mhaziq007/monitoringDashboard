@@ -18,6 +18,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 import audit
+from envvars import env
 import auth
 import certcheck
 import checkins
@@ -51,9 +52,9 @@ import statuspage
 import apiclient
 import sessions as session_store
 
-# HOMELAB_DB_PATH points the code at another copy: scripts/restore.sh opens
+# WYRMWATCH_DB_PATH points the code at another copy: scripts/restore.sh opens
 # a backup with it to prove this version can read it, without serving it.
-DB_PATH = os.environ.get("HOMELAB_DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
+DB_PATH = env("DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def read_git_commit() -> str:
@@ -91,7 +92,7 @@ async def lifespan(_app):
     await shutdown_event()
 
 
-app = FastAPI(title="Home Lab Dashboard API", docs_url=None, redoc_url=None, openapi_url=None,
+app = FastAPI(title="Wyrmwatch API", docs_url=None, redoc_url=None, openapi_url=None,
               lifespan=lifespan)
 
 # The pages are served from this same origin, so no CORS: other websites'
@@ -585,7 +586,7 @@ async def ping_service(service: dict):
     def run() -> float:
         # Timed inside the worker so waiting for a free thread is not counted.
         start = time.time()
-        req = urllib.request.Request(url, headers={"User-Agent": "HomeLab-Dashboard-Monitor"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Wyrmwatch-Monitor"})
         try:
             with _service_opener.open(req, timeout=2.0) as response:
                 response.read(1)

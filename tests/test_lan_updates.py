@@ -17,7 +17,7 @@ import update_auth as wire
 def lab(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DB_PATH", str(tmp_path / "history.db"))
     monkeypatch.setattr(main, "devices", {})
-    monkeypatch.setenv("HOMELAB_LAN_KEYS", str(tmp_path / "keys"))
+    monkeypatch.setenv("WYRMWATCH_LAN_KEYS", str(tmp_path / "keys"))
     main.init_db()
     client = TestClient(main.app, client=("192.168.0.55", 9876))
     key = lan_auth.provision("example")

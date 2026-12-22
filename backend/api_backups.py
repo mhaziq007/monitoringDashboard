@@ -133,7 +133,7 @@ async def _snapshot_response() -> FileResponse:
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Could not make a snapshot: {e}")
     return FileResponse(path, media_type="application/gzip",
-                        filename=f"homelab-dashboard-{time.strftime('%Y-%m-%d')}.db.gz",
+                        filename=f"wyrmwatch-{time.strftime('%Y-%m-%d')}.db.gz",
                         headers={"X-Backup-SHA256": digest},
                         background=BackgroundTask(os.remove, path))
 

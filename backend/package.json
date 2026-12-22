@@ -1,7 +1,7 @@
 {
-  "name": "homelab-dashboard-backend",
+  "name": "wyrmwatch-backend",
   "version": "1.0.0",
-  "description": "Backend API and SSE server for home lab dashboard",
+  "description": "Backend API and SSE server for Wyrmwatch",
   "main": "server.js",
   "type": "module",
   "scripts": {

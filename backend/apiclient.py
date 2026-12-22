@@ -41,7 +41,7 @@ def call(app: str, base: str, path: str, headers: Optional[dict] = None, body=No
     """Ask `base` + `path`. `body` goes as JSON, `form` as a form; either makes
     it a POST. Returns the JSON (or (bytes, content type) when `binary`), and
     with `want_headers` the response's headers as well."""
-    sent = {"User-Agent": "homelab-dashboard", "Accept": "*/*" if binary else "application/json",
+    sent = {"User-Agent": "wyrmwatch", "Accept": "*/*" if binary else "application/json",
             **(headers or {})}
     data = None
     if body is not None:
@@ -117,7 +117,7 @@ def open_stream(app: str, base: str, path: str, headers: Optional[dict] = None, 
                 timeout: float = TIMEOUT):
     """POST `body` as JSON like call(), but return the open response, to be
     read as it arrives (line by line) and closed by the caller."""
-    sent = {"User-Agent": "homelab-dashboard", "Accept": "text/event-stream, application/json",
+    sent = {"User-Agent": "wyrmwatch", "Accept": "text/event-stream, application/json",
             "Content-Type": "application/json", **(headers or {})}
     request = urllib.request.Request(base.rstrip("/") + path, data=json.dumps(body).encode(), headers=sent,
                                      method="POST")

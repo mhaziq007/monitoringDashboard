@@ -13,6 +13,7 @@ import sqlite3
 import time
 from contextlib import closing, contextmanager
 from typing import Literal
+from envvars import env
 
 from fastapi import Request, APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
@@ -222,7 +223,7 @@ def enqueue(body: Batch, background: BackgroundTasks, user: str = Depends(main.r
 def dispatch_server():
     command = take(SERVER)
     if command:
-        command.update(name=SERVER, url="http://127.0.0.1:" + os.getenv("HOMELAB_UPDATE_PORT", "8000"))
+        command.update(name=SERVER, url="http://127.0.0.1:" + env("UPDATE_PORT", "8000"))
         helper = os.path.join(main.REPO_ROOT, "scripts", "update_worker.py")
         try:
             subprocess.run([sys.executable, helper], input=json.dumps(command), text=True, check=True)

@@ -16,10 +16,22 @@
 #
 set -euo pipefail
 
-SERVICE_NAME="homelab-dashboard"
+SERVICE_NAME="wyrmwatch"
+# What installs made before the project was renamed used. Running this script
+# on such a server moves it to the name above, keeping its port and proxy.
+LEGACY_SERVICE="homelab-dashboard"
+LEGACY_UNIT="/etc/systemd/system/$LEGACY_SERVICE.service"
 PORT=8000
 RUN_USER="${SUDO_USER:-$(id -un)}"
 TRUSTED_PROXY="127.0.0.1"
+if [[ -f "$LEGACY_UNIT" ]]; then
+    PORT="$(sed -nE 's/.* --port ([0-9]+).*/\1/p' "$LEGACY_UNIT" | head -n1)"
+    PORT="${PORT:-8000}"
+    TRUSTED_PROXY="$(sed -nE 's/.* --forwarded-allow-ips ([^ ]+).*/\1/p' "$LEGACY_UNIT" | head -n1)"
+    TRUSTED_PROXY="${TRUSTED_PROXY:-127.0.0.1}"
+    LEGACY_USER="$(sed -nE 's/^User=(.+)/\1/p' "$LEGACY_UNIT" | head -n1)"
+    RUN_USER="${LEGACY_USER:-$RUN_USER}"
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -103,6 +115,16 @@ fi
 # sessions and the agent key, so the service user must own the directory.
 chown -R "$RUN_USER" "$BACKEND_DIR"
 
+if systemctl cat "$LEGACY_SERVICE.service" >/dev/null 2>&1; then
+    echo "==> Replacing $LEGACY_SERVICE with $SERVICE_NAME"
+    systemctl disable --now --quiet "$LEGACY_SERVICE.service" || true
+    rm -f "$LEGACY_UNIT"
+    if grep -rqs "$LEGACY_SERVICE" /etc/sudoers.d; then
+        echo "    A sudoers rule in /etc/sudoers.d still names $LEGACY_SERVICE.service." >&2
+        echo "    Change it to $SERVICE_NAME.service, or dashboard updates cannot restart the server." >&2
+    fi
+fi
+
 echo "==> Writing /etc/systemd/system/$SERVICE_NAME.service"
 cat > "/etc/systemd/system/$SERVICE_NAME.service" <<UNIT
 [Unit]
@@ -113,7 +135,7 @@ After=network.target
 Type=simple
 User=$RUN_USER
 WorkingDirectory=$BACKEND_DIR
-Environment=HOMELAB_UPDATE_PORT=$PORT
+Environment=WYRMWATCH_UPDATE_PORT=$PORT
 ExecStart=$VENV_DIR/bin/uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips $TRUSTED_PROXY --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=5

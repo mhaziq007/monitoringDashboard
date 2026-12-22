@@ -1,7 +1,7 @@
 # Reference template. scripts/install-agent.sh generates this file with real
 # paths filled in; prefer that over editing this by hand.
 [Unit]
-Description=HomeLab Dashboard Agent Service
+Description=Wyrmwatch Agent
 After=network.target
 
 [Service]
@@ -9,10 +9,10 @@ Type=simple
 # Change this to the user you want to run the service under (e.g. pi, ubuntu, or root)
 User=root
 # Adjust these paths to point to your actual agent installation directory
-WorkingDirectory=/path/to/homelab-dashboard/agent
-# Supplies HOMELAB_SERVER_URL, HOMELAB_AGENT_KEY and HOMELAB_INTERVAL.
-EnvironmentFile=/etc/homelab-agent.env
-ExecStart=/path/to/homelab-dashboard/agent/.venv/bin/python -u agent.py
+WorkingDirectory=/path/to/wyrmwatch/agent
+# Supplies WYRMWATCH_SERVER_URL, WYRMWATCH_AGENT_KEY and WYRMWATCH_INTERVAL.
+EnvironmentFile=/etc/wyrmwatch-agent.env
+ExecStart=/path/to/wyrmwatch/agent/.venv/bin/python -u agent.py
 Restart=always
 RestartSec=5
 

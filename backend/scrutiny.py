@@ -65,7 +65,7 @@ class ScrutinyError(Exception):
 
 def fetch_summary(url: str) -> dict:
     endpoint = url.rstrip("/") + "/api/summary"
-    request = urllib.request.Request(endpoint, headers={"User-Agent": "homelab-dashboard",
+    request = urllib.request.Request(endpoint, headers={"User-Agent": "wyrmwatch",
                                                         "Accept": "application/json"})
     try:
         with _opener.open(request, timeout=TIMEOUT) as response:

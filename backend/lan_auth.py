@@ -8,6 +8,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+from envvars import env
 
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -19,7 +20,7 @@ import update_auth as wire  # noqa: E402
 
 
 def key_file(name):
-    directory = Path(os.getenv("HOMELAB_LAN_KEYS") or Path.home() / ".config/wyrmwatch/lan-keys")
+    directory = Path(env("LAN_KEYS") or Path.home() / ".config/wyrmwatch/lan-keys")
     return directory / (hashlib.sha256(name.encode()).hexdigest() + ".key")
 
 
