@@ -38,6 +38,7 @@ const ICONS = {
     seerr_changed: 'fa-inbox',
     tdarr_changed: 'fa-film',
     scrutiny_changed: 'fa-heart-pulse',
+    drives_changed: 'fa-heart-pulse',
     hardware_changed: 'fa-microchip',
     units_changed: 'fa-gears',
     heartbeat_changed: 'fa-heart',

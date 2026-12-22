@@ -70,7 +70,7 @@ def pages(db_path, admin, services, locator):
     return result
 
 
-def add_reports(result, devices):
+def add_reports(result, devices, drives=False):
     # Read the live device dictionary on the event loop, not in the DB thread.
     if any(d.get("gpu") for d in devices.values()):
         result["ai"].append("gpu")
@@ -78,3 +78,5 @@ def add_reports(result, devices):
         result["network"].append("tailscale")
     if any(d.get("vpn_checks") for d in devices.values()):
         result["health"].append("vpn")
+    if drives:
+        result["health"].append("drives")

@@ -1213,6 +1213,44 @@ class AlertEngine:
             self._drop(events, now, lambda k: not k.startswith("drive:") or k in seen)
         return events
 
+    def check_agent_drives(self, now: float, drives: List[dict]) -> List[Event]:
+        """The same from the agents (drives.py, DriveHealth.view), when they
+        are the source: failing drives, and warnings under a key of their own
+        so that one which then fails alerts again. A drive no longer reported
+        keeps its alert."""
+        events: List[Event] = []
+        seen = set()
+        for drive in drives:
+            host, name = drive["host"], f"/dev/{drive['name']}"
+            key = f"drive:{host}:{drive['id']}"
+            why = f"{drive['status_text']}. {drive['model']} {drive['serial']}".strip()
+            texts = {key: f"{why}. Back it up and plan to replace it.",
+                     f"{key}:warn": f"{why}. Accept it on the Health page to hear only if it gets worse."}
+            seen.update(texts)
+            failing, warned = drive["status"] == "failed", drive["status"] == "warning"
+            if failing:
+                events += self.dismiss(now, f"{key}:warn", "it is failing now")
+            self._hold(
+                events, now, key, failing, not failing and not drive["missing"], 0,
+                fire=lambda host=host, name=name, text=texts[key]: {
+                    "kind": "drive", "host": host, "severity": "crit", "title": f"{host} {name} is failing",
+                    "message": text},
+                resolve=lambda alert, host=host, name=name: (f"{host} {name} is no longer failing", ""),
+            )
+            self._hold(
+                events, now, f"{key}:warn", warned, not warned and not drive["missing"], 0,
+                fire=lambda host=host, name=name, text=texts[f"{key}:warn"]: {
+                    "kind": "drive", "host": host, "severity": "warn", "title": f"{host} {name} shows wear or errors",
+                    "message": text},
+                resolve=lambda alert, host=host, name=name: (f"{host} {name} has no warnings now", ""),
+            )
+            # An open alert keeps up with the counters, and with a change of
+            # source: Scrutiny's alert for the same drive has the same key.
+            for k, tripped in ((key, failing), (f"{key}:warn", warned)):
+                if tripped and k in self.active:
+                    self.active[k]["message"] = texts[k]
+        self._drop(events, now, lambda k: not k.startswith(("drive:", "scrutiny:")) or k in seen)
+        return events
 
     def check_dns(self, now: float, status, fails_before: int, protection_held: float) -> List[Event]:
         """DNS servers (dnscheck.py) that stop answering or give the wrong

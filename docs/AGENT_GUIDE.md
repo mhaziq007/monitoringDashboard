@@ -217,6 +217,14 @@ One node's agent can keep nightly copies of the dashboard's database. It is off 
 
 Once a day, after the hour and only if `wyrmwatch-<today>.db.gz` is not there yet, a background thread downloads `GET /api/backup/snapshot` into a `.part` file, checks the SHA-256 the server sent and that the file unpacks to an SQLite database, and only then moves it into place. It then prunes old copies and reports the outcome to `POST /api/backup/report`. A failed run is retried an hour later.
 
+### 2.11 Drive Health (`smart.py`)
+On Linux the agent runs `smartctl --scan`, then `smartctl --json -a` on each drive, in the background with a 60-second limit per drive. It reports the counters only; the dashboard judges them. `-n standby` leaves a sleeping drive asleep and its last result is sent again. Drives without SMART data (USB sticks, virtual disks) are left out. Needs `smartmontools` and root.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WYRMWATCH_SMART` | `auto` | `off` turns drive checks off (`install-agent.sh --no-smart` writes it) |
+| `WYRMWATCH_SMART_HOURS` | `6` | Hours between checks, 1 to 168; one also runs at startup |
+
 ---
 
 ## 3. Installation & Daemon Configuration

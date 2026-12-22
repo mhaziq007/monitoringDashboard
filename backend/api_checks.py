@@ -19,6 +19,7 @@ import audit
 import certcheck
 import crowdsec
 import dnscheck
+import drives
 import geo
 import alerting
 import scrutiny
@@ -40,11 +41,76 @@ def _drive_view(drive: dict) -> dict:
 
 @router.get("/api/drives")
 async def get_drives(current_user: str = Depends(main.get_current_user)):
-    """Drive health as Scrutiny last reported it; "node" is the dashboard node
-    the drive's host ID matched, or null."""
-    settings = await asyncio.to_thread(scrutiny.read_settings, main.DB_PATH)
-    return {"status": main.scrutiny_status.public(), "url": settings["url"] if scrutiny.ready(settings) else "",
-            "drives": [_drive_view(d) for d in main.scrutiny_status.drives]}
+    """Drive health from the source in use (drives.py). With Scrutiny, "node" is
+    the dashboard node the drive's host ID matched, or null. "compare" lists
+    where the two disagree while both are running."""
+    settings, source = await asyncio.to_thread(lambda: (scrutiny.read_settings(main.DB_PATH),
+                                                        drives.read_source(main.DB_PATH)))
+    health, theirs = main.drive_health, [_drive_view(d) for d in main.scrutiny_status.drives]
+    out = {"source": source["source"], "url": settings["url"] if source["scrutiny"] else "",
+           "problems": health.problems(),
+           "compare": health.compare(theirs) if source["scrutiny"] and theirs and health.any() else None}
+    if source["source"] == "scrutiny":
+        return {**out, "status": main.scrutiny_status.public(), "drives": theirs}
+    trends = await asyncio.to_thread(drives.read_trends, main.DB_PATH)
+    return {**out, "status": health.status(), "drives": health.view(trends)}
+
+@router.get("/api/settings/drives")
+async def get_drive_settings(current_user: str = Depends(main.require_admin)):
+    """{"source": "scrutiny" | "agents", "scrutiny": whether it is connected}."""
+    return await asyncio.to_thread(drives.read_source, main.DB_PATH)
+
+@router.put("/api/settings/drives")
+async def set_drive_settings(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
+    source = payload.get("source")
+    if source not in drives.SOURCES:
+        raise HTTPException(status_code=400, detail="source must be scrutiny or agents")
+    before = await asyncio.to_thread(drives.read_source, main.DB_PATH)
+    if source == "scrutiny" and not before["scrutiny"]:
+        raise HTTPException(status_code=400, detail="Connect Scrutiny first")
+    await asyncio.to_thread(drives.write_source, main.DB_PATH, source)
+    if source != before["source"]:
+        await main.audit_event(request, "drives_changed", username=current_user, actor=current_user,
+                               detail=f"drive health from {source}")
+        await (main.poll_scrutiny() if source == "scrutiny" else main.check_drives_now())
+    return {**before, "source": source}
+
+def _drive_named(payload: dict):
+    node, key = payload.get("node"), payload.get("id")
+    if not isinstance(node, str) or not isinstance(key, str):
+        raise HTTPException(status_code=400, detail="Give the drive's node and id")
+    record = (main.drive_health.records.get(node) or {}).get(key)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Unknown drive")
+    return node, key, f"{node} /dev/{record['data'].get('name')}"
+
+@router.post("/api/drives/accept")
+async def accept_drive(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
+    """{"node": "griffin", "id": "0x5000...", "accepted": true}: take its counters
+    as they are, so it alerts only when they get worse. false undoes that."""
+    accepted = payload.get("accepted", True)
+    if not isinstance(accepted, bool):
+        raise HTTPException(status_code=400, detail="accepted must be true or false")
+    node, key, name = _drive_named(payload)
+    main.drive_health.accept(node, key, accepted)
+    if accepted:
+        for alert in (f"drive:{node}:{key}", f"drive:{node}:{key}:warn"):
+            await main.handle_alert_events(main.alert_engine.dismiss(time.time(), alert))
+    await main.audit_event(request, "drives_changed", username=current_user, actor=current_user,
+                           detail=f"{name}: {'accepted as it is' if accepted else 'judged from zero again'}")
+    await main.check_drives_now()
+    return {"status": "ok"}
+
+@router.post("/api/drives/remove")
+async def remove_drive(payload: dict, request: Request, current_user: str = Depends(main.require_admin)):
+    """{"node", "id"}: stop watching a drive that is no longer there."""
+    node, key, name = _drive_named(payload)
+    if not main.drive_health.remove(node, key):
+        raise HTTPException(status_code=409, detail="That drive is still being reported")
+    await main.audit_event(request, "drives_changed", username=current_user, actor=current_user,
+                           detail=f"{name}: no longer watched")
+    await main.check_drives_now()
+    return {"status": "ok"}
 
 def no_login_in_link(url: str):
     """Scrutiny's and Dozzle's addresses are shown to every signed-in account,

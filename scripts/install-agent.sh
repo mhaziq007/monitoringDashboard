@@ -16,6 +16,8 @@
 #   --backup-dir <dir>  keep nightly copies of the dashboard's database here
 #                     ("none" turns it off again); needs --backup-key
 #   --backup-key <key>  the backup key from the dashboard's Alerts page
+#   --no-smart        do not check drive health, nor install smartmontools
+#                     for it (--smart turns it on again)
 #
 # Config is written to /etc/wyrmwatch-agent.env, so agent.py itself is never
 # edited and stays in sync with git.
@@ -35,6 +37,7 @@ RUN_USER="root"
 IS_VM=""
 BACKUP_DIR=""
 BACKUP_KEY=""
+SMART=""
 LEGACY_UNIT="/etc/systemd/system/$LEGACY_SERVICE.service"
 if [[ -f "$LEGACY_UNIT" ]]; then
     LEGACY_USER="$(sed -nE 's/^User=(.+)/\1/p' "$LEGACY_UNIT" | head -n1)"
@@ -50,6 +53,8 @@ while [[ $# -gt 0 ]]; do
         --vm)       IS_VM="$2";    shift 2 ;;
         --backup-dir) BACKUP_DIR="$2"; shift 2 ;;
         --backup-key) BACKUP_KEY="$2"; shift 2 ;;
+        --no-smart) SMART="off";  shift ;;
+        --smart)    SMART="auto"; shift ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
@@ -77,12 +82,14 @@ if [[ -n "$PREVIOUS_ENV" ]]; then
     [[ -z "$IS_VM" ]] && IS_VM="${WYRMWATCH_IS_VM:-${HOMELAB_IS_VM:-}}"
     [[ -z "$BACKUP_DIR" ]] && BACKUP_DIR="${WYRMWATCH_BACKUP_DIR:-${HOMELAB_BACKUP_DIR:-}}"
     [[ -z "$BACKUP_KEY" ]] && BACKUP_KEY="${WYRMWATCH_BACKUP_KEY:-${HOMELAB_BACKUP_KEY:-}}"
+    [[ -z "$SMART" ]] && SMART="${WYRMWATCH_SMART:-}"
     # Settings added by hand that this script has no option for.
     EXTRA_SETTINGS="$(sed -nE 's/^(WYRMWATCH|HOMELAB)_/WYRMWATCH_/p' "$PREVIOUS_ENV" \
-        | sed -E '/^WYRMWATCH_(SERVER_URL|AGENT_KEY|INTERVAL|IS_VM|BACKUP_DIR|BACKUP_KEY)=/d')"
+        | sed -E '/^WYRMWATCH_(SERVER_URL|AGENT_KEY|INTERVAL|IS_VM|BACKUP_DIR|BACKUP_KEY|SMART)=/d')"
 fi
 INTERVAL="${INTERVAL:-5}"
 IS_VM="${IS_VM:-auto}"
+SMART="${SMART:-auto}"
 if [[ "$BACKUP_DIR" == "none" ]]; then
     BACKUP_DIR=""
     BACKUP_KEY=""
@@ -164,6 +171,21 @@ if ! "$VENV_DIR/bin/python" -c 'import psutil' 2>/dev/null; then
     exit 1
 fi
 
+# Drive health needs smartctl. Virtual machines and containers have no drives
+# of their own to read (--vm no says this one does). Nothing else depends on
+# it, so a failure here does not stop the install.
+if [[ "$SMART" != "off" ]] && ! command -v smartctl >/dev/null 2>&1 \
+        && { [[ "$IS_VM" == "no" ]] || { [[ "$IS_VM" == "auto" ]] && ! systemd-detect-virt --quiet; }; }; then
+    if command -v apt-get >/dev/null 2>&1; then
+        echo "==> Installing smartmontools (drive health; --no-smart leaves it out)"
+        apt_smart() { DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends smartmontools >/dev/null; }
+        apt_smart || { apt-get update -qq && apt_smart; } \
+            || echo "    Could not install it; drive health stays off until it is there." >&2
+    else
+        echo "    For drive health, install the smartmontools package and restart $SERVICE_NAME."
+    fi
+fi
+
 if systemctl cat "$LEGACY_SERVICE.service" >/dev/null 2>&1; then
     echo "==> Replacing $LEGACY_SERVICE with $SERVICE_NAME"
     systemctl disable --now --quiet "$LEGACY_SERVICE.service" || true
@@ -180,6 +202,7 @@ WYRMWATCH_SERVER_URL=$REPORT_URL
 WYRMWATCH_AGENT_KEY=$KEY
 WYRMWATCH_INTERVAL=$INTERVAL
 WYRMWATCH_IS_VM=$IS_VM
+WYRMWATCH_SMART=$SMART
 ENV
 if [[ -n "$EXTRA_SETTINGS" ]]; then
     printf '%s\n' "$EXTRA_SETTINGS" >> "$ENV_FILE"
