@@ -14,26 +14,27 @@ import urllib.error
 import psutil
 
 from backup import Backup
+from envvars import env
 import software_updates
 import update_auth
 
 # Configuration. The install script writes these into an environment file
-# (/etc/homelab-agent.env on Linux) so this source file stays identical on
+# (/etc/wyrmwatch-agent.env on Linux) so this source file stays identical on
 # every node and can be updated with a plain git pull.
-SERVER_URL = os.environ.get("HOMELAB_SERVER_URL", "http://192.168.1.106:8000/api/report")
-AGENT_KEY = os.environ.get("HOMELAB_AGENT_KEY", "")
-INTERVAL = int(os.environ.get("HOMELAB_INTERVAL", "5"))  # Reporting interval in seconds
+SERVER_URL = env("SERVER_URL", "http://192.168.1.106:8000/api/report")
+AGENT_KEY = env("AGENT_KEY", "")
+INTERVAL = int(env("INTERVAL", "5"))  # Reporting interval in seconds
 # yes / no / auto (default). VMs are left out of the dashboard's power and cost
 # totals; auto-detection covers local hypervisors and cloud instances alike.
-IS_VM_SETTING = os.environ.get("HOMELAB_IS_VM", "auto").strip().lower()
+IS_VM_SETTING = env("IS_VM", "auto").strip().lower()
 # VPN containers whose traffic must never leave through the home connection:
 # "auto" (default) checks every running gluetun container, "off" none, or
 # list container names, comma-separated.
-VPN_CONTAINERS = os.environ.get("HOMELAB_VPN_CONTAINERS", "auto").strip()
+VPN_CONTAINERS = env("VPN_CONTAINERS", "auto").strip()
 # auto (default) / on / off: ping every machine on the tailnet from this one.
 # auto does it only on the machine the dashboard runs on, so the links are all
 # measured from one place.
-TS_PING_SETTING = os.environ.get("HOMELAB_TS_PING", "auto").strip().lower()
+TS_PING_SETTING = env("TS_PING", "auto").strip().lower()
 
 # Prevent console window popping up/stealing focus when spawning subprocesses on Windows
 creationflags = 0x08000000 if os.name == 'nt' else 0
@@ -185,13 +186,13 @@ def detect_vm():
     return None
 
 def resolve_is_vm():
-    """Return (is_vm, reason), with HOMELAB_IS_VM overriding detection."""
+    """Return (is_vm, reason), with WYRMWATCH_IS_VM overriding detection."""
     if IS_VM_SETTING in ("yes", "true", "1", "on"):
-        return True, "HOMELAB_IS_VM"
+        return True, "WYRMWATCH_IS_VM"
     if IS_VM_SETTING in ("no", "false", "0", "off"):
-        return False, "HOMELAB_IS_VM"
+        return False, "WYRMWATCH_IS_VM"
     if IS_VM_SETTING not in ("", "auto"):
-        print(f"Ignoring HOMELAB_IS_VM={IS_VM_SETTING!r}; expected yes, no or auto.")
+        print(f"Ignoring WYRMWATCH_IS_VM={IS_VM_SETTING!r}; expected yes, no or auto.")
     found = detect_vm()
     return found is not None, f"detected: {found}" if found else "detected"
 
@@ -968,8 +969,8 @@ TS_PING_COUNT = 5     # tailscale ping stops at the first direct answer; 5 relay
 _ts_hub = {"value": None}
 
 def is_ts_hub():
-    """Whether this agent runs on the dashboard's own machine (HOMELAB_TS_PING=auto):
-    the server address in HOMELAB_SERVER_URL is this machine's loopback or one of
+    """Whether this agent runs on the dashboard's own machine (WYRMWATCH_TS_PING=auto):
+    the server address in WYRMWATCH_SERVER_URL is this machine's loopback or one of
     its own interface addresses."""
     if TS_PING_SETTING in ("on", "yes", "true", "1"):
         return True
@@ -1323,7 +1324,7 @@ def _bearer_token(challenge, cache):
         return None
     url = f"{realm}?{urllib.parse.urlencode(params)}"
     if url not in cache:
-        req = urllib.request.Request(url, headers={"User-Agent": "HomeLab-Dashboard-Agent"})
+        req = urllib.request.Request(url, headers={"User-Agent": "Wyrmwatch-Agent"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = json.loads(resp.read())
         cache[url] = body.get("token") or body.get("access_token")
@@ -1335,7 +1336,7 @@ def registry_digest(ref, tokens):
     url = f"https://{registry}/v2/{repo}/manifests/{tag}"
     token = None
     for _ in range(5):
-        headers = {"Accept": MANIFEST_TYPES, "User-Agent": "HomeLab-Dashboard-Agent"}
+        headers = {"Accept": MANIFEST_TYPES, "User-Agent": "Wyrmwatch-Agent"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(url, method="HEAD", headers=headers)
@@ -1631,14 +1632,14 @@ def send_metrics(data):
 
 def main():
     if not AGENT_KEY:
-        print("HOMELAB_AGENT_KEY is not set. The server will reject every report.")
+        print("WYRMWATCH_AGENT_KEY is not set. The server will reject every report.")
         print("Set it in the agent environment file, or re-run the install script.")
         return
 
     software_updates.revision()
     state.is_vm, reason = resolve_is_vm()
 
-    print(f"Starting Enhanced Home Lab Dashboard Agent...")
+    print(f"Starting Wyrmwatch agent...")
     print(f"Target Server: {SERVER_URL}")
     print(f"Node type: {'virtual machine' if state.is_vm else 'physical'} ({reason})")
     backup = Backup(SERVER_URL)

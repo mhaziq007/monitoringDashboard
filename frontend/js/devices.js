@@ -841,7 +841,7 @@ async function saveDiskAlert(select) {
             // the request falls through to the static files, which answer
             // 405 to a PUT. The page itself is new, so this is easy to hit.
             throw new Error(response.status === 404 || response.status === 405
-                ? 'the dashboard server is running older code. Restart it: sudo systemctl restart homelab-dashboard'
+                ? 'the dashboard server is running older code. Restart it: sudo systemctl restart wyrmwatch'
                 : `the server answered ${response.status}`);
         }
         applyDiskAlerts(await response.json());
@@ -1042,7 +1042,7 @@ async function requestUpdateCheck() {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) {
             throw new Error(response.status === 404 || response.status === 405
-                ? 'the dashboard server is running older code. Restart it: sudo systemctl restart homelab-dashboard'
+                ? 'the dashboard server is running older code. Restart it: sudo systemctl restart wyrmwatch'
                 : data.detail || `the server answered ${response.status}`);
         }
         updateCheck = data;

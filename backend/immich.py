@@ -120,7 +120,7 @@ class ImmichError(Exception):
 def _call(url: str, key: str, path: str, body: Optional[dict] = None, binary: bool = False,
           limit: int = 4 * 1024 * 1024):
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"x-api-key": key, "User-Agent": "homelab-dashboard",
+    headers = {"x-api-key": key, "User-Agent": "wyrmwatch",
                "Accept": "*/*" if binary else "application/json"}
     if data is not None:
         headers["Content-Type"] = "application/json"

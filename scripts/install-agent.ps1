@@ -31,7 +31,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$TaskName = 'HomeLab Dashboard Agent'
+$TaskName = 'Wyrmwatch Agent'
+# The task's name before the project was renamed; replaced by the one above.
+$LegacyTaskName = 'HomeLab Dashboard Agent'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole(
@@ -149,15 +151,21 @@ if ($LASTEXITCODE -ne 0) { throw 'psutil did not install correctly; the agent ca
 Write-Host "==> Writing $launcher"
 @"
 @echo off
-set HOMELAB_SERVER_URL=$reportUrl
-set HOMELAB_AGENT_KEY=$Key
-set HOMELAB_INTERVAL=$Interval
-set HOMELAB_IS_VM=$Vm
+set WYRMWATCH_SERVER_URL=$reportUrl
+set WYRMWATCH_AGENT_KEY=$Key
+set WYRMWATCH_INTERVAL=$Interval
+set WYRMWATCH_IS_VM=$Vm
 "$pythonw" "$(Join-Path $agentDir 'agent.py')"
 "@ | Set-Content -Path $launcher -Encoding ASCII
 
 # The launcher holds the shared agent key: restrict it to admins and SYSTEM.
 icacls $launcher /inheritance:r /grant:r 'BUILTIN\Administrators:(F)' 'NT AUTHORITY\SYSTEM:(F)' | Out-Null
+
+if (Get-ScheduledTask -TaskName $LegacyTaskName -ErrorAction SilentlyContinue) {
+    Write-Host "==> Replacing scheduled task '$LegacyTaskName' with '$TaskName'"
+    Stop-ScheduledTask -TaskName $LegacyTaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $LegacyTaskName -Confirm:$false
+}
 
 Write-Host "==> Registering scheduled task '$TaskName'"
 $action = New-ScheduledTaskAction -Execute $launcher -WorkingDirectory $agentDir
@@ -202,7 +210,7 @@ if ($running) {
     Write-Host 'Reproduce the failure with output visible:'
     Write-Host "    cd `"$agentDir`""
     Write-Host "    `"$venvPython`" -u agent.py"
-    Write-Host '(set HOMELAB_SERVER_URL and HOMELAB_AGENT_KEY in that shell first)'
+    Write-Host '(set WYRMWATCH_SERVER_URL and WYRMWATCH_AGENT_KEY in that shell first)'
 }
 Write-Host ''
 Write-Host "To stop it:   Stop-ScheduledTask -TaskName '$TaskName'"

@@ -81,11 +81,11 @@ def test_a_replaced_file_is_picked_up_without_a_restart(tmp_path):
 
 def test_the_newest_local_file_comes_first(tmp_path, monkeypatch):
     monkeypatch.setattr(geo, "LOCAL_DIR", str(tmp_path))
-    monkeypatch.delenv("HOMELAB_GEOIP", raising=False)
+    monkeypatch.delenv("WYRMWATCH_GEOIP", raising=False)
     for month in ("2026-10", "2026-12", "2026-11"):
         (tmp_path / f"dbip-city-lite-{month}.mmdb").write_bytes(b"")
     assert os.path.basename(geo.candidates()[0]) == "dbip-city-lite-2026-12.mmdb"
-    monkeypatch.setenv("HOMELAB_GEOIP", "/srv/my.mmdb")
+    monkeypatch.setenv("WYRMWATCH_GEOIP", "/srv/my.mmdb")
     assert geo.candidates()[0] == "/srv/my.mmdb"
 
 

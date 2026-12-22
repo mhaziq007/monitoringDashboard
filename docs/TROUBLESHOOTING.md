@@ -14,7 +14,7 @@ This document provides resolutions for common operational issues, hardware senso
 - **Cause 3: Backend Process Crashed**:
   - **Resolution**: Check backend service logs:
     ```bash
-    sudo journalctl -u homelab-dashboard.service -f -n 50
+    sudo journalctl -u wyrmwatch.service -f -n 50
     ```
 
 ---
@@ -24,7 +24,7 @@ This document provides resolutions for common operational issues, hardware senso
 - **Diagnosis Checklist**:
   1. Check if `agent.py` is actively running on the client machine:
      ```bash
-     sudo systemctl status homelab-agent.service
+     sudo systemctl status wyrmwatch-agent.service
      ```
   2. Verify that the agent can reach the server URL:
      ```bash
@@ -42,7 +42,7 @@ This document provides resolutions for common operational issues, hardware senso
   1. Log in to the Web UI as administrator.
   2. Click the **Agent key** badge in the top right header to copy the master Agent Key. On plain HTTP away from localhost the browser blocks the clipboard, so the key is shown on the badge for 15 seconds to copy by hand.
   3. Update `AGENT_KEY = "<COPIED_KEY>"` in `agent.py` on the client host.
-  4. Restart the agent: `sudo systemctl restart homelab-agent.service`.
+  4. Restart the agent: `sudo systemctl restart wyrmwatch-agent.service`.
 
 ---
 
@@ -50,15 +50,15 @@ This document provides resolutions for common operational issues, hardware senso
 If you forget your administrator password or need to re-run the first-run setup wizard:
 1. Stop the backend server:
    ```bash
-   sudo systemctl stop homelab-dashboard.service
+   sudo systemctl stop wyrmwatch.service
    ```
 2. Delete the existing users from the SQLite database:
    ```bash
-   sqlite3 /opt/homelab-dashboard/backend/history.db "DELETE FROM users; DELETE FROM sessions;"
+   sqlite3 /opt/wyrmwatch/backend/history.db "DELETE FROM users; DELETE FROM sessions;"
    ```
 3. Restart the backend server:
    ```bash
-   sudo systemctl start homelab-dashboard.service
+   sudo systemctl start wyrmwatch.service
    ```
 4. Open the Web UI in your browser. The **Create Admin Account** registration overlay will automatically appear.
 

@@ -31,7 +31,7 @@ LISTS_EVERY = 600
 REFUSED_AFTER = 600
 ALBUMS = 12
 COVER_MAX = 4 * 1024 * 1024
-CLIENT = "homelab-dashboard"
+CLIENT = "wyrmwatch"
 SETTINGS_KEY = "navidrome"
 DEFAULT_SETTINGS = {"enabled": False, "url": "", "username": "", "password": "", "api_key": "",
                     "alerts": "notify", "names": "admins"}

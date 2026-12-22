@@ -9,7 +9,7 @@ import { copy } from './clipboard.js';
 const $ = (id) => document.getElementById(id);
 let backup = null;
 
-const command = (key) => 'sudo ./scripts/install-agent.sh --backup-dir /var/backups/homelab-dashboard '
+const command = (key) => 'sudo ./scripts/install-agent.sh --backup-dir /var/backups/wyrmwatch '
     + `--backup-key ${key}`;
 
 function render() {
@@ -48,7 +48,7 @@ async function download(event) {
             throw new Error(data.detail || `the server answered ${response.status}`);
         }
         const name = /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') || '')?.[1]
-            || 'homelab-dashboard.db.gz';
+            || 'wyrmwatch.db.gz';
         const link = Object.assign(document.createElement('a'), {
             href: URL.createObjectURL(await response.blob()), download: name,
         });

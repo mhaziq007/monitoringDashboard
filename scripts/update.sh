@@ -87,11 +87,23 @@ restart() {
     fi
 }
 
-restart homelab-dashboard "$REPO_ROOT/backend"
-restart homelab-agent "$REPO_ROOT/agent"
+# Installs made before the project was renamed run as homelab-dashboard and
+# homelab-agent until their install script runs again.
+restart_named() {
+    local current="$1" legacy="$2" dir="$3" script="$4"
+    if ! systemctl cat "$current.service" >/dev/null 2>&1 && systemctl cat "$legacy.service" >/dev/null 2>&1; then
+        restart "$legacy" "$dir"
+        echo "    Still installed under its old name, $legacy. Run scripts/$script once to rename it to $current."
+    else
+        restart "$current" "$dir"
+    fi
+}
+
+restart_named wyrmwatch homelab-dashboard "$REPO_ROOT/backend" install-server.sh
+restart_named wyrmwatch-agent homelab-agent "$REPO_ROOT/agent" install-agent.sh
 
 if [[ $FOUND -eq 0 ]]; then
-    echo "Neither homelab-dashboard nor homelab-agent is installed on this node." >&2
+    echo "Neither wyrmwatch nor wyrmwatch-agent is installed on this node." >&2
     echo "Install one with scripts/install-server.sh or scripts/install-agent.sh." >&2
     exit 1
 fi

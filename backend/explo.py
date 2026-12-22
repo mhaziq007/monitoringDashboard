@@ -78,7 +78,7 @@ class Session:
         self.signed_in = False
 
     def request(self, base: str, path: str, form: Optional[dict] = None, csrf: str = "", binary: bool = False):
-        headers = {"User-Agent": "homelab-dashboard", "Accept": "*/*" if binary else "application/json"}
+        headers = {"User-Agent": "wyrmwatch", "Accept": "*/*" if binary else "application/json"}
         data = None
         if form is not None:
             data = urllib.parse.urlencode(form).encode()

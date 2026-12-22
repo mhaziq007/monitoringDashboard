@@ -192,7 +192,7 @@ async function checkServerVersion() {
     }
     banner.innerHTML = `<i class="fa-solid fa-rotate"></i><span>The dashboard server is still running older
         code (${version.running}) than is installed (${version.installed}). On the server, run
-        <code>sudo ./scripts/update.sh</code> or <code>sudo systemctl restart homelab-dashboard</code>.</span>`;
+        <code>sudo ./scripts/update.sh</code> or <code>sudo systemctl restart wyrmwatch</code>.</span>`;
 }
 
 /** Reflect stream health in the topbar: connecting / live / down. */

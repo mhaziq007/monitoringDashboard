@@ -25,10 +25,10 @@ virtualenv, generates the systemd unit with the real absolute paths of your
 checkout, starts the service, and prints the agent key the nodes will need.
 
 ```bash
-sudo mkdir -p /opt/homelab-dashboard
-sudo chown -R $USER:$USER /opt/homelab-dashboard
-git clone https://github.com/yourusername/homelab-dashboard.git /opt/homelab-dashboard
-sudo /opt/homelab-dashboard/scripts/install-server.sh
+sudo mkdir -p /opt/wyrmwatch
+sudo chown -R $USER:$USER /opt/wyrmwatch
+git clone https://github.com/mhaziq007/wyrmwatch.git /opt/wyrmwatch
+sudo /opt/wyrmwatch/scripts/install-server.sh
 ```
 
 Options: `--user <name>` to pick the service account, `--port <port>` to change
@@ -41,11 +41,11 @@ The manual steps below are the same thing by hand.
 
 ### Step 1: Clone Repository & Create Virtual Environment
 ```bash
-sudo mkdir -p /opt/homelab-dashboard
-sudo chown -R $USER:$USER /opt/homelab-dashboard
-cd /opt/homelab-dashboard
+sudo mkdir -p /opt/wyrmwatch
+sudo chown -R $USER:$USER /opt/wyrmwatch
+cd /opt/wyrmwatch
 
-git clone https://github.com/yourusername/homelab-dashboard.git .
+git clone https://github.com/mhaziq007/wyrmwatch.git .
 cd backend
 
 python3 -m venv .venv
@@ -55,19 +55,19 @@ pip install -r requirements.txt
 ```
 
 ### Step 2: Configure Systemd Service
-Create `/etc/systemd/system/homelab-dashboard.service`:
+Create `/etc/systemd/system/wyrmwatch.service`:
 
 ```ini
 [Unit]
-Description=HomeLab Dashboard Central Server
+Description=Wyrmwatch Dashboard
 After=network.target
 
 [Service]
 Type=simple
 User=www-data
 Group=www-data
-WorkingDirectory=/opt/homelab-dashboard/backend
-ExecStart=/opt/homelab-dashboard/backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 1
+WorkingDirectory=/opt/wyrmwatch/backend
+ExecStart=/opt/wyrmwatch/backend/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=5
 
@@ -82,14 +82,14 @@ WantedBy=multi-user.target
 
 Ensure permissions are assigned:
 ```bash
-sudo chown -R www-data:www-data /opt/homelab-dashboard
+sudo chown -R www-data:www-data /opt/wyrmwatch
 sudo systemctl daemon-reload
-sudo systemctl enable --now homelab-dashboard.service
+sudo systemctl enable --now wyrmwatch.service
 ```
 
 Check service status:
 ```bash
-sudo systemctl status homelab-dashboard.service
+sudo systemctl status wyrmwatch.service
 ```
 
 ---
@@ -99,7 +99,7 @@ sudo systemctl status homelab-dashboard.service
 Because the dashboard uses **Server-Sent Events (SSE)**, reverse proxies must be explicitly configured to **disable proxy buffering**. If buffering is enabled, SSE chunks will be delayed or stalled until a buffer fills.
 
 ### 3.1 Nginx Configuration
-Create `/etc/nginx/sites-available/homelab-dashboard`:
+Create `/etc/nginx/sites-available/wyrmwatch`:
 
 ```nginx
 server {
@@ -140,7 +140,7 @@ server {
 
 Enable the configuration and reload Nginx:
 ```bash
-sudo ln -s /etc/nginx/sites-available/homelab-dashboard /etc/nginx/sites-enabled/
+sudo ln -s /etc/nginx/sites-available/wyrmwatch /etc/nginx/sites-enabled/
 sudo nginx -t
 sudo systemctl reload nginx
 ```
@@ -165,17 +165,17 @@ server box itself — the server does not collect its own metrics.
 
 ### Scripted install (recommended)
 ```bash
-git clone https://github.com/yourusername/homelab-dashboard.git /opt/homelab-agent
-sudo /opt/homelab-agent/scripts/install-agent.sh --server http://<server-ip>:8000 --key <agent-key>
+git clone https://github.com/mhaziq007/wyrmwatch.git /opt/wyrmwatch-agent
+sudo /opt/wyrmwatch-agent/scripts/install-agent.sh --server http://<server-ip>:8000 --key <agent-key>
 ```
 
 On Windows nodes, from an elevated PowerShell prompt:
 ```powershell
-git clone https://github.com/yourusername/homelab-dashboard.git C:\Tools\homelab-agent
-C:\Tools\homelab-agent\scripts\install-agent.ps1 -Server http://<server-ip>:8000 -Key <agent-key>
+git clone https://github.com/mhaziq007/wyrmwatch.git C:\Tools\wyrmwatch-agent
+C:\Tools\wyrmwatch-agent\scripts\install-agent.ps1 -Server http://<server-ip>:8000 -Key <agent-key>
 ```
 
-Both write the configuration outside `agent.py` (`/etc/homelab-agent.env` on
+Both write the configuration outside `agent.py` (`/etc/wyrmwatch-agent.env` on
 Linux, a generated `run-agent.cmd` on Windows), so the checkout stays clean.
 Re-running either install script restarts a service that is already running,
 so new settings always take effect.
@@ -183,8 +183,8 @@ so new settings always take effect.
 ### Updating a node
 
 On Linux nodes, `sudo ./scripts/update.sh` pulls the latest code, updates the
-virtualenv's packages and restarts whichever of `homelab-dashboard` and
-`homelab-agent` is installed there. It restarts even when there was nothing
+virtualenv's packages and restarts whichever of `wyrmwatch` and
+`wyrmwatch-agent` is installed there. It restarts even when there was nothing
 new, and refuses to run over local changes to tracked files. `--branch <name>`
 switches to a branch first. On Windows, `git pull` and re-run
 `install-agent.ps1`.
@@ -195,40 +195,68 @@ banner with the command to run.
 
 The manual steps below are the same thing by hand.
 
+### Moving an install from the old names
+
+Before the rename, the services were `homelab-dashboard` and
+`homelab-agent`, the agent's settings lived in `/etc/homelab-agent.env` as
+`HOMELAB_*` variables, and the Windows task was *HomeLab Dashboard Agent*.
+Such an install keeps working after an update: `HOMELAB_*` variables are still
+read, `update.sh`, `restore.sh` and dashboard updates restart the old service
+names, and old `homelab-dashboard-*.db.gz` backups are pruned with the new
+`wyrmwatch-*` ones.
+
+To move a node to the new names, pull and re-run its install script once:
+
+```bash
+sudo ./scripts/install-server.sh   # on the server: keeps its port, proxy and user
+sudo ./scripts/install-agent.sh    # on each Linux node: keeps its settings
+```
+
+Each stops and removes the old service, writes the new one, and moves the
+agent's settings to `/etc/wyrmwatch-agent.env`. On Windows, re-run
+`install-agent.ps1`; it replaces the old task. If a sudoers rule lets a
+non-root service restart itself for dashboard updates, change
+`homelab-*.service` in it to `wyrmwatch.service` / `wyrmwatch-agent.service`.
+If the repository was cloned from the old URL, point it at the new one:
+
+```bash
+git remote set-url origin https://github.com/mhaziq007/wyrmwatch.git
+```
+
 ### 4.1 Linux Nodes (Ubuntu / Debian / Arch)
-1. Copy the `agent/` folder to `/opt/homelab-agent`:
+1. Copy the `agent/` folder to `/opt/wyrmwatch-agent`:
    ```bash
-   sudo mkdir -p /opt/homelab-agent
-   sudo cp -r agent/* /opt/homelab-agent/
-   cd /opt/homelab-agent
+   sudo mkdir -p /opt/wyrmwatch-agent
+   sudo cp -r agent/* /opt/wyrmwatch-agent/
+   cd /opt/wyrmwatch-agent
    python3 -m venv .venv
    source .venv/bin/activate
    pip install -r requirements.txt
    ```
-2. Write the config to `/etc/homelab-agent.env` (the agent reads it from the
+2. Write the config to `/etc/wyrmwatch-agent.env` (the agent reads it from the
    environment; do not edit `agent.py`):
    ```bash
-   sudo tee /etc/homelab-agent.env >/dev/null <<'ENV'
-   HOMELAB_SERVER_URL=https://dashboard.homelab.local/api/report
-   HOMELAB_AGENT_KEY=<YOUR_SERVER_AGENT_KEY>
-   HOMELAB_INTERVAL=5
+   sudo tee /etc/wyrmwatch-agent.env >/dev/null <<'ENV'
+   WYRMWATCH_SERVER_URL=https://dashboard.homelab.local/api/report
+   WYRMWATCH_AGENT_KEY=<YOUR_SERVER_AGENT_KEY>
+   WYRMWATCH_INTERVAL=5
    # yes / no / auto: VMs are left out of the power and cost totals
-   HOMELAB_IS_VM=auto
+   WYRMWATCH_IS_VM=auto
    ENV
-   sudo chmod 600 /etc/homelab-agent.env
+   sudo chmod 600 /etc/wyrmwatch-agent.env
    ```
-3. Set up the systemd unit `/etc/systemd/system/homelab-agent.service`:
+3. Set up the systemd unit `/etc/systemd/system/wyrmwatch-agent.service`:
    ```ini
    [Unit]
-   Description=HomeLab Dashboard Agent
+   Description=Wyrmwatch Agent
    After=network.target
 
    [Service]
    Type=simple
    User=root
-   WorkingDirectory=/opt/homelab-agent
-   EnvironmentFile=/etc/homelab-agent.env
-   ExecStart=/opt/homelab-agent/.venv/bin/python agent.py
+   WorkingDirectory=/opt/wyrmwatch-agent
+   EnvironmentFile=/etc/wyrmwatch-agent.env
+   ExecStart=/opt/wyrmwatch-agent/.venv/bin/python agent.py
    Restart=always
    RestartSec=5
 
@@ -238,28 +266,28 @@ The manual steps below are the same thing by hand.
 4. Enable and start the agent:
    ```bash
    sudo systemctl daemon-reload
-   sudo systemctl enable --now homelab-agent.service
+   sudo systemctl enable --now wyrmwatch-agent.service
    ```
 
 ---
 
 ### 4.2 Windows Nodes (Gaming Rig / Workstation)
 1. Install Python 3.10+ on Windows.
-2. Clone or copy `agent/` to `C:\Tools\homelab-agent`.
+2. Clone or copy `agent/` to `C:\Tools\wyrmwatch-agent`.
 3. Open PowerShell:
    ```powershell
-   cd C:\Tools\homelab-agent
+   cd C:\Tools\wyrmwatch-agent
    python -m venv .venv
    .\.venv\Scripts\pip.exe install -r requirements.txt
    ```
-4. Set `HOMELAB_SERVER_URL` and `HOMELAB_AGENT_KEY` in the environment the task
+4. Set `WYRMWATCH_SERVER_URL` and `WYRMWATCH_AGENT_KEY` in the environment the task
    runs under (the PowerShell installer generates a `run-agent.cmd` that does
    this). Do not edit `agent.py`.
 5. Add to **Windows Task Scheduler**:
    - Action: `Start a Program`
-   - Program/script: `C:\Tools\homelab-agent\.venv\Scripts\pythonw.exe` (executes silently without console).
+   - Program/script: `C:\Tools\wyrmwatch-agent\.venv\Scripts\pythonw.exe` (executes silently without console).
    - Add arguments: `agent.py`
-   - Start in: `C:\Tools\homelab-agent`
+   - Start in: `C:\Tools\wyrmwatch-agent`
    - Trigger: `At log on` of user.
 
 ---
@@ -270,11 +298,11 @@ The manual steps below are the same thing by hand.
 The SQLite database stores user password hashes, active sessions, and power history in `backend/history.db`.
 - Restrict file permissions:
   ```bash
-  chmod 600 /opt/homelab-dashboard/backend/history.db
+  chmod 600 /opt/wyrmwatch/backend/history.db
   ```
 - Backup SQLite safely online using `.backup`:
   ```bash
-  sqlite3 /opt/homelab-dashboard/backend/history.db ".backup '/backup/history-$(date +%F).db'"
+  sqlite3 /opt/wyrmwatch/backend/history.db ".backup '/backup/history-$(date +%F).db'"
   ```
   Or let another node's agent keep nightly copies (README, *Backing up the
   dashboard*): no cron job, and a failed or missing copy alerts.
@@ -282,14 +310,14 @@ The SQLite database stores user password hashes, active sessions, and power hist
 #### Restoring, and the restore drill
 A backup is only as good as the last time it was restored. `scripts/restore.sh`
 does both, on the dashboard server, from its checkout. Copy a backup over
-first (the agent's `homelab-dashboard-YYYY-MM-DD.db.gz`, or a plain `.db`):
+first (the agent's `wyrmwatch-YYYY-MM-DD.db.gz`, or a plain `.db`):
 ```bash
-scp nas:/var/backups/homelab-dashboard/homelab-dashboard-2026-12-13.db.gz /tmp/
+scp nas:/var/backups/wyrmwatch/wyrmwatch-2026-12-13.db.gz /tmp/
 ```
 **The drill** (changes nothing, needs no root; do it after setting up backups
 and now and then, e.g. monthly):
 ```bash
-./scripts/restore.sh --check /tmp/homelab-dashboard-2026-12-13.db.gz
+./scripts/restore.sh --check /tmp/wyrmwatch-2026-12-13.db.gz
 ```
 It unpacks the copy, runs SQLite's full integrity check, opens a scratch copy
 with this checkout's code the way the server does at startup (upgrading it
@@ -300,14 +328,14 @@ against a checksum.
 
 **A real restore** runs the same checks, asks before going on (`--yes` skips
 the question), then:
-1. stops `homelab-dashboard`,
+1. stops `wyrmwatch`,
 2. keeps the current database (and any journal file) as
    `backend/history.db.before-restore-<time>`,
 3. moves the backup into place, owned by the service user, mode 600,
 4. starts the dashboard; if it does not come back, puts the kept database
    back and starts that instead.
 ```bash
-sudo ./scripts/restore.sh /tmp/homelab-dashboard-2026-12-13.db.gz
+sudo ./scripts/restore.sh /tmp/wyrmwatch-2026-12-13.db.gz
 ```
 Everything since the backup was made is lost: history, alerts, and accounts or
 settings changed since. Browsers signed in after the backup must sign in
@@ -364,7 +392,7 @@ page can show its bans:
 
 1. On the CrowdSec host, make a read-only bouncer key:
    ```bash
-   sudo cscli bouncers add homelab-dashboard
+   sudo cscli bouncers add wyrmwatch
    ```
 2. Open **Settings → CrowdSec**, enter the local API URL
    and the key, **Test the connection**, tick **Read bans from CrowdSec** and
@@ -402,11 +430,11 @@ Otherwise download DB-IP's free database:
 and refresh it monthly from cron (DB-IP publishes at the start of each month):
 
 ```bash
-17 4 3 * * /path/to/homelab-dashboard/scripts/update-geoip.sh --quiet
+17 4 3 * * /path/to/wyrmwatch/scripts/update-geoip.sh --quiet
 ```
 
 The city file is about 130 MB; `--country` fetches a small country-only file
-instead (countries are shaded, with no city dots). Set `HOMELAB_GEOIP` in the
+instead (countries are shaded, with no city dots). Set `WYRMWATCH_GEOIP` in the
 service's environment to use a database somewhere else.
 
 ### 5.2c Drive Health (Scrutiny)

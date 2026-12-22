@@ -205,7 +205,7 @@ _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def _adguard_get(url: str, path: str, username: str, password: str):
     token = base64.b64encode(f"{username}:{password}".encode()).decode()
     request = urllib.request.Request(url + path, headers={
-        "Authorization": f"Basic {token}", "Accept": "application/json", "User-Agent": "homelab-dashboard"})
+        "Authorization": f"Basic {token}", "Accept": "application/json", "User-Agent": "wyrmwatch"})
     try:
         with _opener.open(request, timeout=8) as response:
             return json.loads(response.read(4 * 1024 * 1024))

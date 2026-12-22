@@ -113,7 +113,7 @@ def test_check_docker_updates_classifies_each_container(monkeypatch):
 def test_is_vm_setting_overrides_detection(monkeypatch, setting, expected):
     monkeypatch.setattr(agent, "IS_VM_SETTING", setting)
     monkeypatch.setattr(agent, "detect_vm", lambda: pytest.fail("detection should not run"))
-    assert agent.resolve_is_vm() == (expected, "HOMELAB_IS_VM")
+    assert agent.resolve_is_vm() == (expected, "WYRMWATCH_IS_VM")
 
 
 def test_is_vm_auto_falls_back_to_detection(monkeypatch):

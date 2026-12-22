@@ -319,10 +319,30 @@ def test_restart_targets(monkeypatch):
     monkeypatch.setattr(worker, "run", lambda *args: calls.append(args))
     monkeypatch.setattr(worker.platform, "system", lambda: "Linux")
     worker.restart("both")
+    assert [c[-1] for c in calls if "restart" in c] == ["wyrmwatch.service", "wyrmwatch-agent.service"]
+    monkeypatch.setattr(worker.platform, "system", lambda: "Windows")
+    worker.restart("agent")
+    assert [c[1:] for c in calls if c[0] == "schtasks.exe"] == [
+        ("/Query", "/TN", "Wyrmwatch Agent"), ("/End", "/TN", "Wyrmwatch Agent"), ("/Run", "/TN", "Wyrmwatch Agent")]
+
+
+def test_restart_targets_installs_from_before_the_rename(monkeypatch):
+    """A node still running homelab-dashboard / homelab-agent restarts those."""
+    calls = []
+
+    def run(*args):
+        if args[1:3] == ("cat", "wyrmwatch.service") or args[1:3] == ("cat", "wyrmwatch-agent.service") \
+                or args[1:] == ("/Query", "/TN", "Wyrmwatch Agent"):
+            raise subprocess.CalledProcessError(1, args)
+        calls.append(args)
+
+    monkeypatch.setattr(worker, "run", run)
+    monkeypatch.setattr(worker.platform, "system", lambda: "Linux")
+    worker.restart("both")
     assert [c[-1] for c in calls if "restart" in c] == ["homelab-dashboard.service", "homelab-agent.service"]
     monkeypatch.setattr(worker.platform, "system", lambda: "Windows")
     worker.restart("agent")
-    assert [c[1] for c in calls if c[0] == "schtasks.exe"] == ["/End", "/Run"]
+    assert [c[-1] for c in calls if c[1] == "/Run"] == ["HomeLab Dashboard Agent"]
 
 
 def test_report_to_signed_install(client, repo, monkeypatch):
@@ -339,7 +359,7 @@ def test_report_to_signed_install(client, repo, monkeypatch):
     monkeypatch.setattr(agent, "AGENT_KEY", main.get_agent_auth_key())
     monkeypatch.setattr(software_updates.socket, "gethostname", lambda: host)
     monkeypatch.setattr(software_updates, "revision", lambda: base)
-    monkeypatch.delenv("HOMELAB_UPDATE_SIGNERS", raising=False)
+    monkeypatch.delenv("WYRMWATCH_UPDATE_SIGNERS", raising=False)
     monkeypatch.setattr(Path, "home", lambda: allowed.parent)
     monkeypatch.setattr(worker, "system_signers", lambda: allowed.parent / "missing")
     assert worker.trusted_signers() == worker.ROOT / "scripts/release_signers"
@@ -395,3 +415,13 @@ def test_report_to_signed_install(client, repo, monkeypatch):
     assert client.get(URL).json()["jobs"][0]["state"] == "done"
     assert worker.git("rev-parse", "HEAD") == tip
     assert restarts == ["agent"]
+
+
+def test_transient_passes_signers_set_under_the_old_name(monkeypatch):
+    seen = {}
+    monkeypatch.delenv("WYRMWATCH_UPDATE_SIGNERS", raising=False)
+    monkeypatch.setenv("HOMELAB_UPDATE_SIGNERS", "/etc/old/allowed_signers")
+    monkeypatch.setattr(worker.subprocess, "run", lambda args, **kw: seen.update(args=args, env=kw["env"]))
+    worker.transient({"action": "install"})
+    assert "--setenv=WYRMWATCH_UPDATE_SIGNERS=/etc/old/allowed_signers" in seen["args"]
+    assert seen["env"]["HOMELAB_UPDATE_SIGNERS"] == "/etc/old/allowed_signers"

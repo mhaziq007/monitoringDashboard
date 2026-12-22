@@ -1,7 +1,7 @@
 # Reference template. scripts/install-server.sh generates this file with real
 # paths filled in; prefer that over editing this by hand.
 [Unit]
-Description=HomeLab Dashboard Service
+Description=Wyrmwatch Dashboard
 After=network.target
 
 [Service]
@@ -9,8 +9,8 @@ Type=simple
 # Change this to the user you want to run the service under (e.g. pi, ubuntu, or root)
 User=root
 # Adjust these paths to point to your actual installation directory
-WorkingDirectory=/path/to/homelab-dashboard/backend
-ExecStart=/path/to/homelab-dashboard/backend/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 1
+WorkingDirectory=/path/to/wyrmwatch/backend
+ExecStart=/path/to/wyrmwatch/backend/.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 1
 Restart=always
 RestartSec=5
 

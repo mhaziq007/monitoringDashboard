@@ -99,7 +99,7 @@ def fetch_decisions(url: str, key: str) -> List[dict]:
     """Active decisions from CrowdSec itself, as the LAPI returns them."""
     endpoint = url.rstrip("/") + "/v1/decisions?" + urllib.parse.urlencode({"origins": ORIGINS})
     request = urllib.request.Request(endpoint, headers={
-        "X-Api-Key": key, "User-Agent": "homelab-dashboard", "Accept": "application/json"})
+        "X-Api-Key": key, "User-Agent": "wyrmwatch", "Accept": "application/json"})
     try:
         with _opener.open(request, timeout=TIMEOUT) as response:
             body = response.read(32 * 1024 * 1024)

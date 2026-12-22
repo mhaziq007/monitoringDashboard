@@ -75,7 +75,7 @@ def test_reports_feed_a_built_in_check_in_that_alerts_on_failure(client):
     report = lambda body, k=key: TestClient(main.app).post("/api/backup/report", json=body, headers={"X-Backup-Key": k})
     assert report({"ok": True, "detail": "x", "host": "apu2"}, "wrong").status_code == 401
     assert report({"ok": "yes", "detail": "x", "host": "apu2"}).status_code == 400
-    assert report({"ok": True, "detail": "homelab-dashboard-2026-10-24.db.gz, 48.0 MB, 1 kept",
+    assert report({"ok": True, "detail": "wyrmwatch-2026-10-24.db.gz, 48.0 MB, 1 kept",
                    "host": "haziq-apu2"}).status_code == 200
     status = client.get("/api/backup").json()
     assert status["last"]["ok"] and status["last"]["host"] == "haziq-apu2"
@@ -130,11 +130,11 @@ def test_the_agent_keeps_a_checked_copy_and_reports_it(client, tmp_path, monkeyp
     assert not keeper.due(NIGHT - 3600)        # 02:30: not yet
     assert keeper.due(NIGHT)
     keeper.run(NIGHT)
-    saved = tmp_path / "copies" / "homelab-dashboard-2026-10-24.db.gz"
+    saved = tmp_path / "copies" / "wyrmwatch-2026-10-24.db.gz"
     assert gzip.decompress(saved.read_bytes())[:16] == b"SQLite format 3\x00"
     assert not keeper.due(NIGHT + 7200)        # today's copy is there
     last = client.get("/api/backup").json()["last"]
-    assert last["ok"] and last["detail"].startswith("homelab-dashboard-2026-10-24.db.gz, ")
+    assert last["ok"] and last["detail"].startswith("wyrmwatch-2026-10-24.db.gz, ")
 
 
 def test_a_damaged_or_refused_download_leaves_nothing_behind(client, tmp_path, monkeypatch):
@@ -155,12 +155,23 @@ def test_a_damaged_or_refused_download_leaves_nothing_behind(client, tmp_path, m
 def test_only_the_newest_copies_are_kept(tmp_path):
     keeper = agent_backup.Backup("http://x/api/report", str(tmp_path), "k", 3, 14)
     for day in range(1, 17):
-        (tmp_path / f"homelab-dashboard-2026-10-{day:02d}.db.gz").write_bytes(b"x")
-    (tmp_path / "homelab-dashboard-2026-10-17.db.gz.part").write_bytes(b"x")
+        (tmp_path / f"wyrmwatch-2026-10-{day:02d}.db.gz").write_bytes(b"x")
+    (tmp_path / "wyrmwatch-2026-10-17.db.gz.part").write_bytes(b"x")
     (tmp_path / "notes.txt").write_text("mine")
     assert keeper.prune() == 14
-    assert sorted(os.listdir(tmp_path))[0] == "homelab-dashboard-2026-10-03.db.gz"
+    assert sorted(n for n in os.listdir(tmp_path) if n.endswith(".db.gz"))[0] == "wyrmwatch-2026-10-03.db.gz"
     assert "notes.txt" in os.listdir(tmp_path) and len(os.listdir(tmp_path)) == 15
+
+
+def test_copies_from_before_the_rename_are_pruned_by_date(tmp_path):
+    keeper = agent_backup.Backup("http://x/api/report", str(tmp_path), "k", 3, 3)
+    for day in (1, 2, 3):
+        (tmp_path / f"homelab-dashboard-2026-10-{day:02d}.db.gz").write_bytes(b"x")
+    for day in (4, 5):
+        (tmp_path / f"wyrmwatch-2026-10-{day:02d}.db.gz").write_bytes(b"x")
+    assert keeper.prune() == 3
+    assert sorted(os.listdir(tmp_path)) == [
+        "homelab-dashboard-2026-10-03.db.gz", "wyrmwatch-2026-10-04.db.gz", "wyrmwatch-2026-10-05.db.gz"]
 
 
 def test_backups_are_off_unless_configured():

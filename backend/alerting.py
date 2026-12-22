@@ -1455,7 +1455,7 @@ def match_node(peer: dict, by_name: Dict[str, str]) -> Optional[str]:
 
 def tailnet_hub(reports: Dict[str, dict]) -> Optional[str]:
     """The node the tailnet is measured from: the one whose agent pings (it runs
-    on the dashboard's machine; agent.py, HOMELAB_TS_PING), or else the node
+    on the dashboard's machine; agent.py, WYRMWATCH_TS_PING), or else the node
     named like the machine this server runs on."""
     pinging = sorted(h for h, ts in reports.items() if ts.get("hub"))
     if pinging:
@@ -1745,7 +1745,7 @@ def ntfy_publish(url: str, token: str, title: str, message: str, tone: str, clic
             "priority": PRIORITY[tone], "tags": TAGS[tone]}
     if click:
         body["click"] = click
-    headers = {"Content-Type": "application/json", "User-Agent": "HomeLab-Dashboard"}
+    headers = {"Content-Type": "application/json", "User-Agent": "Wyrmwatch"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(base, data=json.dumps(body).encode(), headers=headers, method="POST")
@@ -1786,7 +1786,7 @@ def _telegram_call(token: str, method: str, payload: dict, retry: bool = True):
         raise ValueError("that does not look like a bot token from @BotFather (digits, a colon, then letters)")
     req = urllib.request.Request(
         f"{TELEGRAM_API}/bot{token}/{method}", data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "HomeLab-Dashboard"}, method="POST")
+        headers={"Content-Type": "application/json", "User-Agent": "Wyrmwatch"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             body = json.loads(resp.read())

@@ -13,10 +13,14 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "agent"))
 import update_auth  # noqa: E402
+from envvars import env  # noqa: E402
 import software_updates  # noqa: E402
 TAG = re.compile(r"v([0-9]{1,8})\.([0-9]{1,8})\.([0-9]{1,8})")
 SHA = re.compile("[0-9a-f]{40}")
-TASK = "HomeLab Dashboard Agent"
+# The first name is current; the second is what installs made before the
+# project was renamed still use until install-*.sh runs again.
+SERVICES = {"server": ("wyrmwatch", "homelab-dashboard"), "agent": ("wyrmwatch-agent", "homelab-agent")}
+TASKS = ("Wyrmwatch Agent", "HomeLab Dashboard Agent")
 
 
 class Blocked(Exception):
@@ -89,15 +93,31 @@ def release(signers):
     return tag, target
 
 
+def installed(names, probe):
+    """The first of `names` this machine has, or the current one if none."""
+    for name in names:
+        try:
+            run(*probe(name))
+            return name
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return names[0]
+
+
+def services(role):
+    roles = {"server": ["server"], "agent": ["agent"], "both": ["server", "agent"]}[role]
+    return [installed(SERVICES[r], lambda n: ("/usr/bin/systemctl", "cat", n + ".service")) for r in roles]
+
+
 def restart(role):
     if platform.system() == "Windows":
         if role != "agent":
             raise Blocked("Windows supports the scheduled agent only")
-        run("schtasks.exe", "/End", "/TN", TASK)
-        run("schtasks.exe", "/Run", "/TN", TASK)
+        task = installed(TASKS, lambda n: ("schtasks.exe", "/Query", "/TN", n))
+        run("schtasks.exe", "/End", "/TN", task)
+        run("schtasks.exe", "/Run", "/TN", task)
         return
-    for service in (["homelab-dashboard"] if role != "agent" else []) + (
-            ["homelab-agent"] if role != "server" else []):
+    for service in services(role):
         prefix = () if os.name == "posix" and os.getuid() == 0 else ("sudo", "-n")
         run(*prefix, "/usr/bin/systemctl", "restart", service + ".service")
         run("/usr/bin/systemctl", "is-active", "--quiet", service + ".service")
@@ -105,10 +125,9 @@ def restart(role):
 
 def check_permission(role):
     if platform.system() == "Linux" and os.getuid() != 0:
-        names = {"server": ["dashboard"], "both": ["dashboard", "agent"], "agent": ["agent"]}
-        for service in names[role]:
+        for service in services(role):
             try:
-                run("sudo", "-n", "-l", "/usr/bin/systemctl", "restart", "homelab-" + service + ".service")
+                run("sudo", "-n", "-l", "/usr/bin/systemctl", "restart", service + ".service")
             except (OSError, subprocess.CalledProcessError):
                 raise Blocked("Grant service restart permission before installing") from None
 
@@ -223,7 +242,7 @@ def system_signers():
 
 
 def trusted_signers():
-    explicit = os.getenv("HOMELAB_UPDATE_SIGNERS")
+    explicit = env("UPDATE_SIGNERS")
     if explicit:
         return explicit
     default = Path.home() / ".config/wyrmwatch/allowed_signers"
@@ -238,15 +257,16 @@ def trusted_signers():
 
 def transient(command):
     """An install must outlive systemctl restarting the calling service."""
-    env = dict(os.environ)
+    environment = dict(os.environ)
     args = ["systemd-run", "--quiet", "--collect", "--pipe", "--wait"]
     if os.getuid() != 0:
         args.append("--user")
-        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    if os.getenv("HOMELAB_UPDATE_SIGNERS"):
-        args.append("--setenv=HOMELAB_UPDATE_SIGNERS")
+        environment.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    signers = env("UPDATE_SIGNERS")
+    if signers:
+        args.append("--setenv=WYRMWATCH_UPDATE_SIGNERS=" + signers)
     subprocess.run([*args, sys.executable, str(Path(__file__).resolve()), "--once"],
-                   input=json.dumps(command), text=True, env=env, check=True)
+                   input=json.dumps(command), text=True, env=environment, check=True)
 
 
 def once(command):
